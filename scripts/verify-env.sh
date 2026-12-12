@@ -105,11 +105,15 @@ elif [[ "$OS" == "Darwin" ]]; then
     echo "[안내] project.yml 이 아직 없어 xcodebuild 단계를 건너뜁니다 (M0 이전 기획 단계)."
   fi
 
-  if command -v swiftformat >/dev/null 2>&1; then
-    swiftformat --lint . || true
-  fi
-  if command -v swiftlint >/dev/null 2>&1; then
-    swiftlint lint --strict
+  if find . -maxdepth 4 -name '*.swift' -not -path './.derived-data/*' -not -path './.build/*' | grep -q .; then
+    if command -v swiftformat >/dev/null 2>&1; then
+      swiftformat --lint .
+    fi
+    if command -v swiftlint >/dev/null 2>&1; then
+      swiftlint lint --strict
+    fi
+  else
+    echo "[안내] 아직 .swift 소스 파일이 없어 swiftformat/swiftlint 를 건너뜁니다 (M0 이전 기획 단계)."
   fi
 else
   echo "지원하지 않는 OS: $OS (Linux 또는 macOS 에서 실행하세요)"
