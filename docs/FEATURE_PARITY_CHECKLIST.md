@@ -18,13 +18,13 @@
 - [ ] (선택) MEGA 계정 연결 및 2FA 코드 입력
 
 ## 2. `rclone crypt` 100% 호환 코어 (`VaultCrypto`)
-- [ ] `scrypt(N=16384, r=8, p=1, dkLen=80)` 키 파생 (`password2` 빈 값 시 기본 솔트 처리 포함)
-- [ ] `filename_encryption = standard` (PKCS#7 + AES-256-EME + Base32 lowercase 무패딩)
-- [ ] `directory_name_encryption = true` (폴더 경로 세그먼트별 독립 암복호화)
-- [ ] `RCLONE\0\0` 32B 헤더 + 64KiB(`65,536B`) 청크 + 16B Poly1305 태그 (`NaCl SecretBox`) 암복호화
-- [ ] 24바이트 리틀엔디언 블록 논스 증가 및 O(1) 임의 바이트 오프셋 Seek 복호화
-- [ ] `rclone obscure` 암복호화 (복구 키트 / `rclone.conf` 가져오기 지원)
-- [ ] `rclone` CLI로 암호화한 실제 파일·폴더·한글/이모지/장문 파일명 양방향 교차 검증 통과
+- [x] `scrypt(N=16384, r=8, p=1, dkLen=80)` 키 파생 (`password2` 빈 값 시 기본 솔트 처리 포함)
+- [x] `filename_encryption = standard` (PKCS#7 + AES-256-EME + Base32 lowercase 무패딩)
+- [x] `directory_name_encryption = true` (폴더 경로 세그먼트별 독립 암복호화)
+- [x] `RCLONE\0\0` 32B 헤더 + 64KiB(`65,536B`) 청크 + 16B Poly1305 태그 (`NaCl SecretBox`) 암복호화
+- [x] 24바이트 리틀엔디언 블록 논스 증가 및 O(1) 임의 바이트 오프셋 Seek 복호화
+- [x] `rclone obscure` 암복호화 (복구 키트 / `rclone.conf` 가져오기 지원)
+- [x] `rclone` CLI로 암호화한 실제 파일·폴더·한글/이모지/장문 파일명 양방향 교차 검증 통과
 
 ## 3. 보관함 탐색기 (`VaultBrowser`)
 - [ ] 폴더 트리 사이드바(iPad) 및 클릭 가능한 브레드크럼 바
