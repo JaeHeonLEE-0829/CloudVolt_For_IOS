@@ -1,0 +1,86 @@
+# CloudVault for iOS & iPadOS
+
+> **Google Drive `rclone crypt` 암호화 보관함 — iOS / iPadOS 네이티브 포팅 프로젝트**  
+> 데스크톱 `CloudVault` (`JaeHeonLEE-0829/CloudVault`, v13.13)의 모든 기능과 암호화 규격을 100% 호환하면서, iPhone 및 iPadOS 환경에 최적화된 세련된 네이티브 UX/UI로 재탄생시키는 프로젝트입니다.
+
+---
+
+## 핵심 목표
+
+1. **100% 암호화·데이터 호환성**: 데스크톱 `CloudVault`와 동일한 Google Drive `rclone crypt` (`standard` 파일명 암호화, `base32` 인코딩, 폴더명 암호화, `NaCl SecretBox` 64KiB 청크 암호화) 규격을 준수하여, PC·iPhone·iPad 간 동일한 보관함을 실시간으로 공유합니다.
+2. **100% 기능 동등성**: 탐색기, 초고속 로컬 색인 검색, 즐겨찾기, 이미지·동영상 썸네일, 재생 캐시, 통합 전송 매니저, 원격 압축 해제 & 암호 금고, Google Drive 휴지통 복원, MEGA 마이그레이션, 3단계 무결성 검증, 안전장치·로컬 백업·진단 리포트, Google 저장 용량 구독 알림까지 누락 없이 구현합니다.
+3. **세련된 iOS / iPadOS 네이티브 UX/UI**:
+   - **iPhone**: 한 손 조작 중심의 하단 탭 바, 플로팅 미니 전송 바, 롱프레스 미리보기, Dynamic Island / Live Activity 전송 진행률, Face ID 앱 잠금.
+   - **iPadOS**: `NavigationSplitView` 3-컬럼 레이아웃, 우측 인스펙터 패널, 다중 창(`WindowGroup`), 트랙패드 호버 미리보기, 키보드 단축키, Split View 드래그 앤 드롭.
+   - **OS 깊은 통합**: Apple `파일` 앱 연동(`NSFileProviderReplicatedExtension`), 시스템 공유 시트(`Share Extension`), 백그라운드 전송(`BGProcessingTask`).
+
+---
+
+## 문서 인덱스
+
+| 문서 | 설명 |
+| --- | --- |
+| [AGENTS.md](AGENTS.md) | **Meta Muse Code** 루트 프로젝트 지침서 (아키텍처·보안·테스트·서브에이전트 규칙) |
+| [docs/PRD_AND_ARCHITECTURE.md](docs/PRD_AND_ARCHITECTURE.md) | 마스터 기획서: 호환성 스펙, 플랫폼 매핑, UX/UI, 화면별 기능, 추천 오픈소스, 로드맵 |
+| [docs/FEATURE_PARITY_CHECKLIST.md](docs/FEATURE_PARITY_CHECKLIST.md) | 원본 데스크톱 기능 100% 대조 체크리스트 |
+| [.agents/memory/MEMORY.md](.agents/memory/MEMORY.md) | Muse Code가 세션 시작 시 참조하는 프로젝트 메모리 인덱스 |
+| [.agents/agents/](.agents/agents/) | 역할별 커스텀 서브에이전트 정의 (`swift-architect`, `ios-worker`, `crypto-verifier`, `ui-polisher`) |
+| [.agents/skills/](.agents/skills/) | 반복 검증 작업 스킬 (`ios-build-verify`, `rclone-crypt-test-vectors`) |
+
+---
+
+## Meta Muse Code 시작 가이드
+
+이 저장소는 **Meta Muse Code** (`muse`) 에이전트 환경에 맞추어 설계되었습니다.
+
+### 1. macOS 환경 준비 (Xcode & CLI 도구)
+
+```bash
+# 1) Meta Muse Code 설치
+curl -fsSL https://dev.meta.ai/install.sh | bash
+muse --version
+
+# 2) iOS 개발 및 에이전트 자동화 필수 도구 설치 (Homebrew)
+brew install xcodegen swiftformat swiftlint
+```
+
+### 2. 권장 Muse Code 전역 설정 (`~/.config/muse/settings.json`)
+
+macOS에서 Xcode 빌드/테스트/시뮬레이터 제어를 에이전트가 직접 수행할 수 있도록 [`getsentry/MobileBuildMCP`](https://github.com/getsentry/MobileBuildMCP)를 MCP 서버로 연결하는 것을 권장합니다.
+
+```json
+{
+  "schema_version": 1,
+  "permissions": {
+    "default_profile": "auto-review"
+  },
+  "mcp_servers": {
+    "mobile-build": {
+      "transport": "stdio",
+      "command": "npx",
+      "args": ["-y", "mobile-build-mcp@latest"],
+      "mode": "optional"
+    }
+  }
+}
+```
+
+> **주의**: `settings.json`에는 반드시 `"schema_version": 1`이 포함되어야 합니다.
+
+### 3. 세션 시작 및 첫 실행 프롬프트
+
+```bash
+cd /path/to/CloudVolt_For_IOS
+muse --model muse-wonder-1.0 --reasoning-effort high
+```
+
+처음 실행 시 워크스페이스 신뢰(**Trust workspace**)를 승인하면 `AGENTS.md`, `.agents/memory/`, `.agents/agents/`, `.agents/skills/`가 자동으로 활성화됩니다.
+
+#### 추천 첫 프롬프트 (M0~M1 시작)
+
+```text
+@AGENTS.md 와 @docs/PRD_AND_ARCHITECTURE.md 를 먼저 읽고 전체 구조를 파악해줘.
+우선 M0(XcodeGen project.yml 및 로컬 Swift Package 골격 생성)를 @swift-architect 와 함께 설계·생성한 뒤,
+M1(VaultCrypto 모듈의 rclone crypt 순수 Swift 구현 및 테스트 벡터 검증)을 진행하자.
+빌드와 테스트는 항상 로컬 DerivedData(./.derived-data)를 사용해 확인해줘.
+```
