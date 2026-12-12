@@ -21,6 +21,7 @@
 | 문서 | 설명 |
 | --- | --- |
 | [AGENTS.md](AGENTS.md) | **Meta Muse Code** 루트 프로젝트 지침서 (아키텍처·보안·테스트·서브에이전트 규칙) |
+| [docs/MUSE_RUNBOOK.md](docs/MUSE_RUNBOOK.md) | **짧은 명령 실행 런북** (아이폰 Muse 앱 등에서 한 줄 명령으로 M0~M8 실행) |
 | [docs/PRD_AND_ARCHITECTURE.md](docs/PRD_AND_ARCHITECTURE.md) | 마스터 기획서: 호환성 스펙, 플랫폼 매핑, UX/UI, 화면별 기능, 추천 오픈소스, 로드맵 |
 | [docs/FEATURE_PARITY_CHECKLIST.md](docs/FEATURE_PARITY_CHECKLIST.md) | 원본 데스크톱 기능 100% 대조 체크리스트 |
 | [docs/RISK_AND_CROSS_PLATFORM_MITIGATION.md](docs/RISK_AND_CROSS_PLATFORM_MITIGATION.md) | 설계 취약점 및 Linux/Ubuntu 크로스플랫폼 환경 10대 실패 케이스 대응 매뉴얼 |

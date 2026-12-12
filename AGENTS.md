@@ -16,6 +16,7 @@
 - **언어 및 UX 원칙**:
   - 사용자에게 노출되는 모든 UI 문자열, 알림, 오류 메시지, 접근성 라벨은 자연스러운 **한국어**로 작성합니다(한글 조사 `은/는`, `이/가`, `을/를` 처리 포함).
   - 기획 세부 사항은 반드시 [docs/PRD_AND_ARCHITECTURE.md](docs/PRD_AND_ARCHITECTURE.md)와 [docs/FEATURE_PARITY_CHECKLIST.md](docs/FEATURE_PARITY_CHECKLIST.md)를 먼저 확인하십시오.
+  - 사용자가 **"M0~M1 시작해줘"**, **"M2 진행해줘"**, **"다음 단계 진행해줘"**처럼 짧게 지시하면, 반드시 [docs/MUSE_RUNBOOK.md](docs/MUSE_RUNBOOK.md)의 해당 마일스톤 지침을 전체 프롬프트로 간주해 순서대로 실행하십시오.
 
 ---
 
