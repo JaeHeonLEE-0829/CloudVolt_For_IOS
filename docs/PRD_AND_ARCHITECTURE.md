@@ -50,11 +50,12 @@
   - `nameTweak` (16바이트, `64..<80`): 파일/폴더명 EME Tweak용
 
 #### 2.2.2 파일명 및 폴더명 암복호화 (AES-256 EME + Base32)
-1. 평문 이름(UTF-8 바이트)에 PKCS#7 패딩 적용(블록 크기 16바이트).
-2. **AES-256-EME** (ECB-Mix-ECB, Halevi-Rogaway EME 모드)로 `nameKey`(32B)와 `nameTweak`(16B)을 사용하여 암호화.
-3. 결과를 소문자 Base32(패딩 `=` 없음)로 인코딩.
-4. 경로의 각 세그먼트(`folder/sub/file.jpg`)를 독립적으로 암복호화하여 연결.
-5. `standard` 모드에서 복호화에 실패한 Drive 내 파일/폴더(다른 비밀번호로 올라간 파일 등)는 목록에서 무시하되, **"보관함이 비어 있는지(`vaultIsEmpty`)" 검사할 때는 반드시 암호화 레이어가 아닌 Drive 원본 폴더를 직접 조회**하여 기존 데이터 덮어쓰기를 방지합니다.
+1. **Unicode NFC 정규화 선행 (필수)**: Apple APFS/iOS(`UIDocumentPicker`, `FileProvider`)는 한글 파일명을 NFD(자모 분해형)로 반환하는 경우가 있으므로, 암호화 전 반드시 **Unicode NFC**(`.precomposedStringWithCanonicalMapping`)로 정규화한 뒤 UTF-8 바이트로 변환합니다(Windows/Linux 데스크톱과 동일한 암호화 파일명 생성 보장).
+2. 정규화된 평문 이름(UTF-8 바이트)에 PKCS#7 패딩 적용(블록 크기 16바이트).
+3. **AES-256-EME** (ECB-Mix-ECB, Halevi-Rogaway EME 모드)로 `nameKey`(32B)와 `nameTweak`(16B)을 사용하여 암호화.
+4. 결과를 소문자 Base32(패딩 `=` 없음)로 인코딩.
+5. 경로의 각 세그먼트(`folder/sub/file.jpg`)를 독립적으로 암복호화하여 연결.
+6. `standard` 모드에서 복호화에 실패한 Drive 내 파일/폴더(다른 비밀번호로 올라간 파일 등)는 목록에서 무시하되, **"보관함이 비어 있는지(`vaultIsEmpty`)" 검사할 때는 반드시 암호화 레이어가 아닌 Drive 원본 폴더를 직접 조회**하여 기존 데이터 덮어쓰기를 방지합니다.
 
 #### 2.2.3 파일 내용 암복호화 (`NaCl SecretBox`)
 - **파일 헤더 (32바이트)**:
@@ -90,9 +91,9 @@
 
 ### 2.4 Google Drive OAuth 2.0 인증 규격
 - 요청 스코프: `https://www.googleapis.com/auth/drive` (데스크톱 `scope=drive`와 동일. 기존 보관함 및 휴지통 전체 접근 필요).
-- **클라이언트 ID 정책**:
-  - 사용자 본인의 Google Cloud OAuth Client ID (iOS 타입, Custom URL Scheme 리다이렉트, PKCE 지원 — Secret 불필요) 입력 및 연결 지원.
-  - 또한 데스크톱 `rclone.conf`나 사용자 정의 Desktop OAuth Client ID/Secret을 가져와 토큰을 갱신하는 경로도 호환 지원.
+- **클라이언트 ID 및 Restricted Scope 대응 정책**:
+  - `https://www.googleapis.com/auth/drive`는 Google Restricted Scope에 해당하므로, 개인 사용/TestFlight 배포 모델에서는 **사용자 본인의 Google Cloud OAuth Client ID (iOS 타입, Custom URL Scheme 리다이렉트, PKCE 지원)**를 `*.xcconfig.local` (`CLOUDVAULT_OAUTH_REVERSED_CLIENT_ID`) 또는 앱 내 설정으로 연결하는 것을 기본으로 합니다.
+  - 또한 데스크톱 `rclone.conf`나 사용자 정의 Desktop OAuth Client ID/Secret/Refresh Token을 가져와 토큰을 갱신하는 경로도 호환 지원합니다.
 - **토큰 만료 감지**:
   - Google Cloud 테스트 모드 앱의 Refresh Token 7일 만료(`invalid_grant`) 및 사용자 권한 철회를 `SetupStatus.driveLoginExpiry` (`none | expires | expired | unknown`)로 추적하여, 만료 시 전송/탐색을 안전하게 일시 정지하고 재로그인 배너를 띄웁니다.
 
@@ -121,10 +122,13 @@
 1. iOS Extension(특히 `FileProviderExtension`)은 메모리 상한이 매우 엄격(약 15~60MB)하여 Go 런타임을 내장한 `librclone`을 상주시키면 Jetsam(OOM)으로 즉시 종료됩니다.
 2. Swift URLSession + `AVAssetResourceLoader` / 로컬 Loopback 서버 + Apple Crypto/libsodium 조합이 iOS 배터리, 백그라운드 전송(`URLSessionConfiguration.background`), 썸네일 하드웨어 가속 측면에서 압도적으로 우수합니다.
 
-따라서 아키텍처를 다음과 같이 2계층으로 구성합니다:
-- **코어 엔진 (100% 순수 Swift — 메인 앱 & 모든 Extension 공용)**:
-  - `VaultCrypto`: `rclone crypt` 암복호화, 스트리밍 암호화 리더/라이터, Range 복호화.
-  - `DriveClient`: Google Drive REST API v3 직접 연동 (`files.list`, `files.get?alt=media` with `Range`, `upload/drive/v3/files?uploadType=resumable`, `files.update` trashed/parents/name, `files.delete`, `changes`, `about`).
+따라서 아키텍처를 다음과 같이 **2-Tier 크로스플랫폼 경계**로 구성하여, Linux/Ubuntu 환경에서도 핵심 로직을 100% 컴파일·테스트할 수 있도록 설계합니다:
+- **Tier 1 — Linux 테스트 가능 순수 Swift 코어 (메인 앱 & 모든 Extension 공용, Apple SDK `import` 금지)**:
+  - `VaultCrypto`: `rclone crypt` 암복호화, 스트리밍 암호화 리더/라이터, Range 복호화, NFC 정규화.
+  - `DriveClient`: Google Drive REST API v3 직접 연동 (`#if canImport(FoundationNetworking)` 가드 필수).
+  - `VaultCore`: SQLite FTS5 이름 색인(`GRDB.swift`), 전송 매니저 상태 머신, 휴지통·즐겨찾기·백업·구독 평가.
+- **Tier 2 — Apple 전용 어댑터 & UI (`VaultAppleAdapters`, `VaultMedia`, `VaultUI`, `Apps/` — macOS/CI 검증)**:
+  - Keychain, AppAuth PKCE, Biometric Lock, `AVAssetResourceLoaderDelegate` / `VLCKit`, SwiftUI, `FileProviderExtension`, `ShareExtension`.
 - **보조 엔진 (메인 앱 전용, 선택적)**:
   - **MEGA 마이그레이션**: 데스크톱과 동일한 `MEGA → gcrypt` 마이그레이션을 위해, 메인 앱 타깃에만 `librclone.xcframework`(`drive`, `crypt`, `mega` 백엔드만 컴파일해 경량화한 `gomobile` 빌드) 또는 독립 MEGA Swift SDK 브리지를 탑재합니다.
 
@@ -236,10 +240,10 @@
   - 썸네일 캐시 상한: **`1GB`, `2GB`(기본), `4GB`, `8GB`** 중 선택, `90%` 상한선 LRU 정리 (큰 미리보기 `1024px`는 전체 상한의 최대 `50%`까지 점유).
   - 화면 내 보이는 행(`wantNow`) 최우선 생성 + 스크롤 지나간 행은 백그라운드로 강등(`demote`), 폴더 내 나머지 항목은 낮은 레이트 리밋으로 백그라운드 프리필.
   - Google API `403/429 rate limit` 감지 시 즉시 자동 백오프.
-- **동영상 썸네일 (Range Read 프록시)**:
-  - **1MB 블록 캐시 (`HEAD 2블록` + `TAIL 1블록` + `SPAN 2블록`, 최대 64MB 읽기 제한)**를 로컬 Loopback HTTP 서버(`127.0.0.1`)로 노출.
-  - 1차 **`AVAssetImageGenerator`**가 영상 길이의 **10% 지점** 키프레임을 추출(타임아웃 30~40초, 실패 시 재시도).
-  - MP4/MOV 외 MKV/AVI/WMV/FLV 등은 2차 **`VLCKit`**으로 폴백 추출.
+- **동영상 썸네일 & 스트리밍 보안 설계 (`AVAssetResourceLoaderDelegate` 1차 + 토큰 보호 Loopback 2차)**:
+  - **1MB 블록 캐시 (`HEAD 2블록` + `TAIL 1블록` + `SPAN 2블록`, 최대 64MB 읽기 제한)**를 사용합니다.
+  - **1차 경로 (소켓 미사용, `AVAssetImageGenerator` / `AVPlayer`)**: 네트워크 포트를 열지 않는 **`AVAssetResourceLoaderDelegate` (`cloudvault-stream://` 커스텀 스킴)**로 인메모리 Range 복호화 스트리밍 및 10% 지점 키프레임 추출을 수행합니다(백그라운드 소켓 회수·로컬 포트 탈취 원천 차단).
+  - **2차 경로 (`VLCKit` 폴백 전용)**: MKV/AVI/WMV/FLV 등 비표준 코덱만 `127.0.0.1` 루프백 HTTP 서버로 폴백하되, **세션별 256-bit 랜덤 토큰 경로(`/stream/<token>/...`) 검증** 및 포그라운드 복귀 시 자동 소켓 재바인딩을 적용합니다.
 - **인앱 뷰어 & 스트리밍 플레이어**:
   - **사진**: 핀치 줌/스와이프 갤러리, EXIF 정보, 공유/사진앱 저장.
   - **동영상 / 오디오**: 로컬 Range 복호화 HTTP 프록시를 통한 **`AVPlayer` / `VLCKit` 즉시 스트리밍 재생** (전체 다운로드 대기 없음, 시크바 탐색 지원, 백그라운드 오디오 재생 및 제어 센터 연동).
@@ -389,3 +393,9 @@ Muse Code는 기본적으로 macOS Seatbelt 샌드박스 안에서 실행되며,
 
 ### 8.3 공개 Apple Silicon 빌드(`aarch64-apple-darwin`) 참고 사항
 현재 공개된 `aarch64-apple-darwin` Muse Code 바이너리에는 V8 Workflow 스크립트 엔진이 제외되어 있을 수 있습니다. 이 경우 `/workflows` 대신 **일반 서브에이전트(`subagents`)를 병렬로 호출**하고, 각 워커가 수정하는 Swift 패키지/폴더 소유권을 겹치지 않게(예: 워커 A는 `Packages/VaultCrypto`, 워커 B는 `Packages/DriveClient`) 분리해 지시하십시오.
+
+### 8.4 Linux / Ubuntu · 원격 크로스플랫폼 Muse Code 운용 전략
+Muse Code가 macOS가 아닌 **Linux (Ubuntu) / 원격 컨테이너**에서 실행될 때는 다음 원칙을 따릅니다. 상세 케이스(Case 1~10)는 [RISK_AND_CROSS_PLATFORM_MITIGATION.md](RISK_AND_CROSS_PLATFORM_MITIGATION.md)를 참고하십시오.
+- **부트스트랩**: `./scripts/setup-ubuntu.sh`로 `libsodium-dev`, `libsqlite3-dev`, `rclone` 등을 설치하고, `./scripts/verify-env.sh`로 코어 패키지 `swift test` + Apple SDK 오염 검사를 실행합니다.
+- **실시간 `rclone` 오라클 테스트**: Ubuntu에 설치된 `rclone` 바이너리를 이용해 `VaultCrypto` 암복호화 결과를 실시간 교차 검증합니다.
+- **iOS UI / Xcode 빌드 검증 위임**: Linux에서는 `xcodebuild`가 불가능하므로 `VaultAppleAdapters` / `VaultUI` / `Apps/` 변경 사항은 **GitHub Actions `macos-15` CI (`.github/workflows/ci.yml`)**에 푸시 후 `gh run watch`로 실제 Xcode 빌드·테스트 통과를 확인합니다.

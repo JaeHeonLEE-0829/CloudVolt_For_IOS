@@ -1,0 +1,80 @@
+name: CloudVault CI (Linux Core + macOS iOS)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  linux-core-verify:
+    name: Linux Ubuntu Core Swift 6 Verify
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux system libraries & rclone oracle
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsodium-dev libsqlite3-dev libcurl4-openssl-dev rclone python3-yaml
+
+      - name: Setup Swift 6
+        uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: "6.0"
+
+      - name: Verify Core Swift Packages & Cross-Platform Guardrails
+        run: |
+          chmod +x scripts/verify-env.sh
+          ./scripts/verify-env.sh --ci
+
+      - name: Validate project.yml syntax (if present)
+        run: |
+          if [ -f "project.yml" ]; then
+            python3 -c "import yaml; yaml.safe_load(open('project.yml'))"
+            echo "project.yml YAML OK"
+          else
+            echo "project.yml not yet created (pre-M0), skipping YAML validation."
+          fi
+
+  macos-ios-verify:
+    name: macOS iOS/iPadOS Build & Guardrails
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen, SwiftFormat, SwiftLint
+        run: |
+          brew install xcodegen swiftformat swiftlint
+
+      - name: Extension Guardrail Check (No Go/librclone or VLCKit in Extensions)
+        run: |
+          if [ -f "project.yml" ]; then
+            python3 - <<'PY'
+          import yaml, sys
+          with open("project.yml") as f:
+              proj = yaml.safe_load(f) or {}
+          targets = proj.get("targets", {})
+          forbidden = {"vlckit", "librclone", "rclone", "rclonewrapper"}
+          for ext in ("CloudVaultFileProvider", "CloudVaultShare"):
+              t = targets.get(ext, {})
+              deps = t.get("dependencies", [])
+              for d in deps:
+                  val = str(d).lower()
+                  for bad in forbidden:
+                      if bad in val:
+                          print(f"ERROR: Forbidden dependency '{bad}' in {ext}: {d}", file=sys.stderr)
+                          sys.exit(1)
+          print("Extension dependency guardrail passed.")
+          PY
+          else
+            echo "project.yml not yet created (pre-M0), skipping extension check."
+          fi
+
+      - name: Run macOS verification (when Xcode project/packages exist)
+        run: |
+          chmod +x scripts/verify-env.sh
+          ./scripts/verify-env.sh --ci

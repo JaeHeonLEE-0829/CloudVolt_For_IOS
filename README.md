@@ -23,6 +23,9 @@
 | [AGENTS.md](AGENTS.md) | **Meta Muse Code** 루트 프로젝트 지침서 (아키텍처·보안·테스트·서브에이전트 규칙) |
 | [docs/PRD_AND_ARCHITECTURE.md](docs/PRD_AND_ARCHITECTURE.md) | 마스터 기획서: 호환성 스펙, 플랫폼 매핑, UX/UI, 화면별 기능, 추천 오픈소스, 로드맵 |
 | [docs/FEATURE_PARITY_CHECKLIST.md](docs/FEATURE_PARITY_CHECKLIST.md) | 원본 데스크톱 기능 100% 대조 체크리스트 |
+| [docs/RISK_AND_CROSS_PLATFORM_MITIGATION.md](docs/RISK_AND_CROSS_PLATFORM_MITIGATION.md) | 설계 취약점 및 Linux/Ubuntu 크로스플랫폼 환경 10대 실패 케이스 대응 매뉴얼 |
+| [.github/workflows/ci.yml](.github/workflows/ci.yml) | 이중 CI 파이프라인 (Ubuntu 코어 `swift test` + `macos-15` Xcode iOS 빌드/가드레일) |
+| [scripts/verify-env.sh](scripts/verify-env.sh) | Linux/macOS 자동 분기 검증 스크립트 |
 | [.agents/memory/MEMORY.md](.agents/memory/MEMORY.md) | Muse Code가 세션 시작 시 참조하는 프로젝트 메모리 인덱스 |
 | [.agents/agents/](.agents/agents/) | 역할별 커스텀 서브에이전트 정의 (`swift-architect`, `ios-worker`, `crypto-verifier`, `ui-polisher`) |
 | [.agents/skills/](.agents/skills/) | 반복 검증 작업 스킬 (`ios-build-verify`, `rclone-crypt-test-vectors`) |
@@ -33,8 +36,9 @@
 
 이 저장소는 **Meta Muse Code** (`muse`) 에이전트 환경에 맞추어 설계되었습니다.
 
-### 1. macOS 환경 준비 (Xcode & CLI 도구)
+### 1. 개발 환경 준비 (macOS 또는 Ubuntu/Linux 원격)
 
+**macOS (전체 iOS 빌드 & 시뮬레이터)**
 ```bash
 # 1) Meta Muse Code 설치
 curl -fsSL https://dev.meta.ai/install.sh | bash
@@ -43,6 +47,15 @@ muse --version
 # 2) iOS 개발 및 에이전트 자동화 필수 도구 설치 (Homebrew)
 brew install xcodegen swiftformat swiftlint
 ```
+
+**Ubuntu / Linux 원격 환경 (코어 패키지 `VaultCrypto`·`DriveClient`·`VaultCore` 개발 & `rclone` 교차 검증)**
+```bash
+curl -fsSL https://dev.meta.ai/install.sh | bash
+chmod +x scripts/setup-ubuntu.sh scripts/verify-env.sh
+./scripts/setup-ubuntu.sh
+./scripts/verify-env.sh
+```
+> Linux 환경에서 수정한 iOS UI/어댑터 코드는 GitHub Actions `macos-15` CI(`.github/workflows/ci.yml`)로 자동 검증됩니다.
 
 ### 2. 권장 Muse Code 전역 설정 (`~/.config/muse/settings.json`)
 

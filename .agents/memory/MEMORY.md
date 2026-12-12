@@ -1,5 +1,6 @@
 # CloudVault for iOS & iPadOS — 프로젝트 메모리 인덱스
 
-- [rclone-crypt-compat.md](rclone-crypt-compat.md) — 데스크톱 CloudVault와 100% 호환되는 `rclone crypt` 바이너리 포맷·키 파생·복구 키트 불변식
+- [rclone-crypt-compat.md](rclone-crypt-compat.md) — 데스크톱 CloudVault와 100% 호환되는 `rclone crypt` 바이너리 포맷·NFC 정규화·복구 키트 불변식
 - [ios-extensions-constraints.md](ios-extensions-constraints.md) — File Provider / Share Extension 메모리 상한, App Group 공유 컨테이너, 백그라운드 전송 제약
-- [muse-environment.md](muse-environment.md) — Meta Muse Code macOS Seatbelt 샌드박스 대응(`-derivedDataPath ./.derived-data`), XcodeGen 및 MobileBuildMCP 활용법
+- [muse-environment.md](muse-environment.md) — Linux/Ubuntu 크로스플랫폼 2-Tier 경계, macOS Seatbelt 대응(`-derivedDataPath ./.derived-data`), GitHub Actions CI 루프
+- [../../docs/RISK_AND_CROSS_PLATFORM_MITIGATION.md](../../docs/RISK_AND_CROSS_PLATFORM_MITIGATION.md) — 취약점 및 Linux/원격 가상환경 10대 실패 케이스 대응 매뉴얼

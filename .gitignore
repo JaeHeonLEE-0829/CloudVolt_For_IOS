@@ -23,11 +23,11 @@ build/
 # Swift Package Manager & Tuist & CocoaPods
 .build/
 .swiftpm/
-Packages/
 Package.resolved
 *.xcodeproj
 !*.xcodeproj/project.pbxproj
 Pods/
+*.xcconfig.local
 
 # Note: XcodeGen 사용 시 .xcodeproj를 커밋하지 않거나, 필요 시 아래 라인을 조정하세요.
 # 초기 기획 단계에서는 project.yml을 기준으로 .xcodeproj 생성을 권장합니다.

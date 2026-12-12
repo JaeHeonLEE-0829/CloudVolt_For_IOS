@@ -10,8 +10,9 @@
 - **절대 호환성 원칙**:
   1. Google Drive의 암호화 보관함(`gdrive:vault` 기본 경로)은 데스크톱 `CloudVault`와 **바이트 단위로 100% 호환**되어야 합니다.
   2. `rclone crypt` 규격(`filename_encryption = standard`, `directory_name_encryption = true`, `filename_encoding = base32`, `scrypt` 키 파생, 32B 헤더 + 64KiB SecretBox 청크)을 절대 변경하지 마십시오.
-  3. **복구 키트(`CloudVault-복구키트.txt`)** 형식을 데스크톱과 양방향 호환으로 유지하십시오.
-  4. Google Drive 안에는 **암호화된 보관함 파일과 폴더만** 저장합니다. 즐겨찾기, 로컬 이름 인덱스, 썸네일 캐시, 최근 검색어, 다운로드 기록, 설정, 백업 등 모든 앱 메타데이터는 기기 로컬(App Group 공유 컨테이너)에만 저장합니다.
+  3. **한글 파일명 Unicode NFC 정규화 불변식**: Apple APFS/iOS(`UIDocumentPicker`, `FileProvider`)는 NFD(자모 분해형) 문자열을 반환할 수 있으므로, `VaultCrypto` 파일명 암호화·이름 비교·FTS5 색인·충돌 검사 입력 전 반드시 **Unicode NFC**로 정규화하십시오.
+  4. **복구 키트(`CloudVault-복구키트.txt`)** 형식을 데스크톱과 양방향 호환으로 유지하십시오.
+  5. Google Drive 안에는 **암호화된 보관함 파일과 폴더만** 저장합니다. 즐겨찾기, 로컬 이름 인덱스, 썸네일 캐시, 최근 검색어, 다운로드 기록, 설정, 백업 등 모든 앱 메타데이터는 기기 로컬(App Group 공유 컨테이너)에만 저장합니다.
 - **언어 및 UX 원칙**:
   - 사용자에게 노출되는 모든 UI 문자열, 알림, 오류 메시지, 접근성 라벨은 자연스러운 **한국어**로 작성합니다(한글 조사 `은/는`, `이/가`, `을/를` 처리 포함).
   - 기획 세부 사항은 반드시 [docs/PRD_AND_ARCHITECTURE.md](docs/PRD_AND_ARCHITECTURE.md)와 [docs/FEATURE_PARITY_CHECKLIST.md](docs/FEATURE_PARITY_CHECKLIST.md)를 먼저 확인하십시오.
@@ -23,13 +24,17 @@
 - **언어 / 동시성**: Swift 6 (`StrictConcurrency` 활성화, `Sendable` 및 Actor 격리 준수)
 - **UI 프레임워크**: SwiftUI + Observation (`@Observable`), iOS 18.0+ / iPadOS 18.0+
 - **프로젝트 관리**: `XcodeGen` (`project.yml`을 단일 진실 공급원으로 유지하며 `.xcodeproj`를 수동 편집하지 않음)
-- **모듈 경계 (로컬 Swift Packages under `Packages/`)**:
-  - `VaultCrypto`: 순수 Swift `rclone crypt` 암복호화, `rclone obscure` 복호화, 키 파생(`scrypt`), 파일명 EME/Base32 변환, 복구 키트 파서/생성기.
-  - `DriveClient`: Google Drive REST API v3 클라이언트, OAuth 2.0 PKCE 토큰 관리, Range Read, Resumable Upload, Changes/Trash API.
-  - `VaultCore`: 로컬 이름 인덱스(`GRDB.swift` SQLite + FTS5), 전송 매니저 상태 머신, 휴지통 복원 엔진, 즐겨찾기/최근검색/설정/안전백업/진단, 구독 상태 평가.
-  - `VaultMedia`: 4단계 썸네일(64/256/512/1024px WebP/HEIC) 스토어, 로컬 Loopback HTTP Range 복호화 프록시, `AVAssetImageGenerator` + `VLCKit` 동영상 썸네일/스트리밍.
-  - `VaultArchive`: ZIP(`ZIPFoundation`), 7z(`PLzmaSDK`), RAR(`UnrarKit`), TAR/GZ/BZ2/XZ(`SWCompression`) 해제, Zip Slip·파일명 충돌 검증, Keychain 비밀번호 금고(최대 50개).
-  - `VaultUI`: iPhone/iPadOS 적응형 뷰, 디자인 토큰, SF Symbols 및 파일 종류별 컬러 시스템, Dynamic Type.
+- **2-Tier 크로스플랫폼 모듈 경계 (Linux Ubuntu ↔ macOS iOS 공존 원칙)**:
+  - **Tier 1 — Linux 완전 테스트 가능 코어 (Apple 전용 SDK `import` 절대 금지)**:
+    - `VaultCrypto`: 순수 Swift `rclone crypt` 암복호화, `rclone obscure` 복호화, 키 파생(`scrypt`), 파일명 EME/Base32/NFC 변환, 복구 키트 파서/생성기.
+    - `DriveClient`: Google Drive REST API v3 클라이언트, Range Read, Resumable Upload, Changes/Trash API. **네트워크 파일에는 반드시 `#if canImport(FoundationNetworking) import FoundationNetworking #endif`를 포함하십시오.**
+    - `VaultCore`: 로컬 이름 인덱스(`GRDB.swift` SQLite + FTS5), 전송 매니저 상태 머신, 휴지통 복원 엔진, 즐겨찾기/최근검색/설정/안전백업/진단, 구독 상태 평가.
+    - **엄격 금지**: 위 3개 코어 패키지에는 `UIKit`, `SwiftUI`, `Security`, `FileProvider`, `AVFoundation`, `AppAuth`, `KeychainAccess`, `VLCKit`, `LocalAuthentication` 등 Apple 전용 프레임워크를 절대 `import`하지 마십시오. Keychain·OAuth·생체잠금·문서피커 등은 코어에서 `Sendable` Protocol로 추상화하십시오.
+  - **Tier 2 — Apple 전용 어댑터 & UI (macOS / GitHub Actions `macos-15`에서 빌드·검증)**:
+    - `VaultAppleAdapters`: Keychain(`KeychainAccess`), OAuth PKCE(`AppAuth-iOS`), Face ID/Touch ID, `BGProcessingTask`, Live Activity.
+    - `VaultMedia`: 4단계 썸네일(64/256/512/1024px) 스토어, `AVAssetResourceLoaderDelegate` Range 복호화 스트리밍(1차) + 토큰 보호 `127.0.0.1` Loopback HTTP 프록시 & `VLCKit` 폴백(2차).
+    - `VaultArchive`: ZIP(`ZIPFoundation`), 7z(`PLzmaSDK`), RAR(`UnrarKit`), TAR/GZ/BZ2/XZ(`SWCompression`) 해제, Zip Slip·파일명 충돌 검증, Keychain 비밀번호 금고(최대 50개).
+    - `VaultUI`: iPhone/iPadOS 적응형 뷰, 디자인 토큰, SF Symbols 및 파일 종류별 컬러 시스템, Dynamic Type.
 - **앱 및 익스텐션 타깃 (`Apps/`)**:
   - `CloudVaultApp`: 메인 앱 (선택적으로 MEGA 마이그레이션용 슬림 `librclone.xcframework` 포함 가능).
   - `CloudVaultFileProvider`: `NSFileProviderReplicatedExtension` (`파일` 앱 통합).
@@ -39,32 +44,35 @@
 
 ---
 
-## 3. 빌드, 린트, 테스트 명령 규약
+## 3. 빌드, 린트, 테스트 명령 규약 (Linux / macOS 자동 분기)
 
-macOS Seatbelt 샌드박스 환경에서 안정적으로 동작하도록 **DerivedData를 반드시 저장소 내부 경로로 지정**하십시오.
+실행 중인 환경(Ubuntu/Linux 또는 macOS)에 따라 **`./scripts/verify-env.sh`**를 우선 실행하십시오. 세부 대응 시나리오는 [docs/RISK_AND_CROSS_PLATFORM_MITIGATION.md](docs/RISK_AND_CROSS_PLATFORM_MITIGATION.md)를 확인하십시오.
 
 ```bash
-# Xcode 프로젝트 생성 (project.yml 변경 후 항상 실행)
+# 0) 크로스플랫폼 자동 검증 (Linux: 코어 swift test + Apple import 오염 검사 / macOS: 전체 Xcode 빌드)
+./scripts/verify-env.sh
+
+# 1) Ubuntu/Linux 환경 초기 부트스트랩 (최초 1회)
+./scripts/setup-ubuntu.sh
+
+# 2) macOS 전용: Xcode 프로젝트 생성 및 시뮬레이터 테스트 (Seatbelt 안전 경로 필수)
 xcodegen generate
-
-# 순수 Swift 패키지 단위 테스트 (macOS에서 가장 빠름)
-swift test --package-path Packages/VaultCrypto
-swift test --package-path Packages/VaultCore
-
-# iOS 시뮬레이터 빌드 및 전체 테스트
 xcodebuild test \
   -project CloudVault.xcodeproj \
   -scheme CloudVaultApp \
   -destination 'platform=iOS Simulator,name=iPhone 16 Pro' \
   -derivedDataPath ./.derived-data
 
-# 포맷 및 린트 확인
+# 3) 포맷 및 린트 확인
 swiftformat --lint .
 swiftlint lint --strict
 ```
 
+- **Linux / Ubuntu 환경 제한 원칙**:
+  - Linux 환경에서는 코어 패키지(`VaultCrypto`, `DriveClient`, `VaultCore`)의 `swift test`와 `rclone` CLI 오라클 교차 검증만 직접 수행할 수 있습니다.
+  - **Linux 컨테이너 안에서 macOS VM(KVM/Hackintosh)을 띄우려 하지 마십시오.** Tier 2(`VaultAppleAdapters`, `VaultUI`, `Apps/`) 컴파일 검증은 GitHub Actions `macos-15` CI(`.github/workflows/ci.yml`, `gh run watch`) 또는 원격 Mac 빌더를 통해 확인하고, 미검증 iOS UI 코드를 "빌드 통과"로 보고하지 마십시오.
 - Xcode/시뮬레이터 제어를 위해 `MobileBuildMCP` 도구가 연결되어 있다면 우선 활용하십시오.
-- 한 번의 작업 완료 보고 전에 관련 `swift test` 또는 `xcodebuild test`를 실제로 실행해 통과 여부를 검증하십시오.
+- 한 번의 작업 완료 보고 전에 관련 `swift test`, `./scripts/verify-env.sh`, 또는 `xcodebuild test`를 실제로 실행해 통과 여부를 검증하십시오.
 
 ---
 

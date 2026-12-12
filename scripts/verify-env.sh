@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# CloudVault for iOS & iPadOS — 크로스플랫폼(Linux/macOS) 자동 분기 검증 스크립트
+# 사용법: ./scripts/verify-env.sh [--ci]
+
+CI_MODE=false
+if [[ "${1:-}" == "--ci" ]]; then
+  CI_MODE=true
+fi
+
+OS="$(uname -s)"
+CORE_PACKAGES=("VaultCrypto" "DriveClient" "VaultCore")
+FORBIDDEN_APPLE_IMPORTS='^\s*(import|@testable import)\s+(UIKit|SwiftUI|AppKit|Security|FileProvider|AVFoundation|AVKit|QuickLook|QuickLookThumbnailing|AppAuth|GoogleSignIn|KeychainAccess|VLCKit|MobileVLCKit|Nuke|NukeUI|UnrarKit|PLzmaSDK|LocalAuthentication|BackgroundTasks|ActivityKit)\b'
+
+echo "=== CloudVault Cross-Platform Verifier ==="
+echo "OS: $OS | CI_MODE: $CI_MODE | PWD: $(pwd)"
+
+check_core_apple_leak() {
+  local leaked=0
+  for pkg in "${CORE_PACKAGES[@]}"; do
+    local pkg_dir="Packages/$pkg"
+    if [[ -d "$pkg_dir" ]]; then
+      if grep -rnE "$FORBIDDEN_APPLE_IMPORTS" "$pkg_dir/Sources" "$pkg_dir/Tests" 2>/dev/null; then
+        echo "::error::코어 패키지 $pkg 에 Linux 비호환 Apple 전용 프레임워크 import가 포함되어 있습니다!"
+        leaked=1
+      fi
+    fi
+  done
+  if [[ "$leaked" -ne 0 ]]; then
+    echo "실패: VaultCrypto, DriveClient, VaultCore 는 순수 Swift/크로스플랫폼 의존성만 허용됩니다."
+    echo "Apple SDK 구현체는 Packages/VaultAppleAdapters 로 분리하세요."
+    exit 1
+  fi
+}
+
+check_foundation_networking() {
+  if [[ -d "Packages/DriveClient/Sources" ]]; then
+    if grep -rnE '\bURLSession|URLRequest|HTTPURLResponse\b' "Packages/DriveClient/Sources" >/dev/null 2>&1; then
+      while IFS= read -r file; do
+        if grep -qE '\bURLSession|URLRequest|HTTPURLResponse\b' "$file" && ! grep -q 'FoundationNetworking' "$file"; then
+          echo "::error::$file 에서 URLSession/URLRequest 를 사용하지만 '#if canImport(FoundationNetworking)' 가 누락되었습니다."
+          exit 1
+        fi
+      done < <(find "Packages/DriveClient/Sources" -name '*.swift')
+    fi
+  fi
+}
+
+run_core_swift_tests() {
+  local tested=0
+  for pkg in "${CORE_PACKAGES[@]}"; do
+    if [[ -f "Packages/$pkg/Package.swift" ]]; then
+      echo "--- swift test: Packages/$pkg ---"
+      swift test --package-path "Packages/$pkg"
+      tested=$((tested + 1))
+    fi
+  done
+  if [[ "$tested" -eq 0 ]]; then
+    echo "[안내] 아직 생성된 코어 패키지(Packages/VaultCrypto 등)가 없습니다 (M0 이전 기획 단계)."
+  fi
+}
+
+if [[ "$OS" == "Linux" ]]; then
+  echo "[Linux/Ubuntu 모드]"
+  command -v swift >/dev/null 2>&1 || { echo "오류: swift 툴체인이 설치되어 있지 않습니다."; exit 1; }
+  swift --version
+
+  if ! command -v rclone >/dev/null 2>&1; then
+    echo "[경고] rclone CLI가 설치되어 있지 않습니다. 암호화 오라클 테스트를 위해 './scripts/setup-ubuntu.sh'를 실행하세요."
+  else
+    echo "rclone: $(rclone version | head -n 1)"
+  fi
+
+  check_core_apple_leak
+  check_foundation_networking
+  run_core_swift_tests
+
+  if [[ -f "project.yml" ]] && [[ "$CI_MODE" == false ]]; then
+    echo ""
+    echo "[중요] Linux 환경에서는 Xcode/iOS 시뮬레이터 빌드가 불가능합니다."
+    echo "       VaultUI / VaultMedia / Apps/ 변경 사항은 GitHub Actions macos-15 CI(gh run watch) 또는 원격 Mac으로 검증하세요."
+  fi
+
+elif [[ "$OS" == "Darwin" ]]; then
+  echo "[macOS 모드]"
+  check_core_apple_leak
+  check_foundation_networking
+  run_core_swift_tests
+
+  if [[ -f "project.yml" ]]; then
+    command -v xcodegen >/dev/null 2>&1 || { echo "오류: xcodegen 이 필요합니다 (brew install xcodegen)."; exit 1; }
+    xcodegen generate
+
+    mkdir -p ./.derived-data
+    SCHEME="${XCODE_SCHEME:-CloudVaultApp}"
+    DEST="${XCODE_DESTINATION:-platform=iOS Simulator,name=iPhone 16 Pro}"
+    echo "--- xcodebuild test ($SCHEME / $DEST) ---"
+    xcodebuild test \
+      -project CloudVault.xcodeproj \
+      -scheme "$SCHEME" \
+      -destination "$DEST" \
+      -derivedDataPath ./.derived-data
+  else
+    echo "[안내] project.yml 이 아직 없어 xcodebuild 단계를 건너뜁니다 (M0 이전 기획 단계)."
+  fi
+
+  if command -v swiftformat >/dev/null 2>&1; then
+    swiftformat --lint . || true
+  fi
+  if command -v swiftlint >/dev/null 2>&1; then
+    swiftlint lint --strict
+  fi
+else
+  echo "지원하지 않는 OS: $OS (Linux 또는 macOS 에서 실행하세요)"
+  exit 1
+fi
+
+echo "=== 검증 완료 ==="
