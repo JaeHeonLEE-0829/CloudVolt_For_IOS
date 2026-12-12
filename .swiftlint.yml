@@ -1,0 +1,32 @@
+included:
+  - Apps
+  - Packages
+excluded:
+  - .build
+  - .derived-data
+  - DerivedData
+  - Packages/*/.build
+disabled_rules:
+  - todo
+  - trailing_comma
+line_length:
+  warning: 140
+  error: 200
+  ignores_comments: true
+  ignores_urls: true
+identifier_name:
+  min_length:
+    warning: 2
+    error: 1
+  excluded:
+    - id
+    - x
+    - y
+type_name:
+  min_length:
+    warning: 3
+    error: 2
+file_length:
+  warning: 600
+  error: 1000
+reporter: xcode

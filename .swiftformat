@@ -1,0 +1,16 @@
+--swiftversion 6.0
+--indent 4
+--linebreaks lf
+--trimwhitespace always
+--insertlines enabled
+--removelines enabled
+--allman false
+--wraparguments before-first
+--wrapparameters before-first
+--wrapcollections before-first
+--closingparen balanced
+--commas always
+--semicolons never
+--decimal-grouping 3,4
+--ifdef indent
+--exclude .build,.derived-data,DerivedData

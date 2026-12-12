@@ -1,0 +1,204 @@
+name: CloudVault
+options:
+  bundleIdPrefix: local.cloudvault
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGNING_ALLOWED: NO
+    CODE_SIGNING_REQUIRED: NO
+    CODE_SIGN_IDENTITY: ""
+    CLOUDVAULT_OAUTH_REVERSED_CLIENT_ID: com.googleusercontent.apps.placeholder
+packages:
+  VaultCrypto:
+    path: Packages/VaultCrypto
+  DriveClient:
+    path: Packages/DriveClient
+  VaultCore:
+    path: Packages/VaultCore
+  VaultAppleAdapters:
+    path: Packages/VaultAppleAdapters
+  VaultMedia:
+    path: Packages/VaultMedia
+  VaultArchive:
+    path: Packages/VaultArchive
+  VaultUI:
+    path: Packages/VaultUI
+targets:
+  CloudVaultApp:
+    type: application
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: Apps/CloudVaultApp/Sources
+    info:
+      path: Apps/CloudVaultApp/Info.plist
+      properties:
+        CFBundleDisplayName: CloudVault
+        CFBundleName: $(PRODUCT_NAME)
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundlePackageType: APPL
+        CFBundleInfoDictionaryVersion: "6.0"
+        LSRequiresIPhoneOS: true
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: local.cloudvault.oauth
+            CFBundleURLSchemes:
+              - $(CLOUDVAULT_OAUTH_REVERSED_CLIENT_ID)
+    entitlements:
+      path: Apps/CloudVaultApp/CloudVaultApp.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.local.cloudvault
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.cloudvault
+        INFOPLIST_FILE: Apps/CloudVaultApp/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Apps/CloudVaultApp/CloudVaultApp.entitlements
+        GENERATE_INFOPLIST_FILE: NO
+    dependencies:
+      - package: VaultCore
+        product: VaultCore
+      - package: VaultAppleAdapters
+        product: VaultAppleAdapters
+      - package: VaultMedia
+        product: VaultMedia
+      - package: VaultArchive
+        product: VaultArchive
+      - package: VaultUI
+        product: VaultUI
+      - target: CloudVaultFileProvider
+        embed: true
+      - target: CloudVaultShare
+        embed: true
+  CloudVaultFileProvider:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: Apps/CloudVaultFileProvider/Sources
+    info:
+      path: Apps/CloudVaultFileProvider/Info.plist
+      properties:
+        CFBundleDisplayName: CloudVault
+        CFBundleName: $(PRODUCT_NAME)
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundlePackageType: XPC!
+        CFBundleInfoDictionaryVersion: "6.0"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.fileprovider-nonui
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).FileProviderExtension
+          NSExtensionFileProviderDocumentGroup: group.local.cloudvault
+          NSExtensionFileProviderSupportsEnumeration: true
+    entitlements:
+      path: Apps/CloudVaultFileProvider/CloudVaultFileProvider.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.local.cloudvault
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.cloudvault.fileprovider
+        INFOPLIST_FILE: Apps/CloudVaultFileProvider/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Apps/CloudVaultFileProvider/CloudVaultFileProvider.entitlements
+        GENERATE_INFOPLIST_FILE: NO
+        APPLICATION_EXTENSION_API_ONLY: YES
+    dependencies:
+      - package: VaultCrypto
+        product: VaultCrypto
+      - package: DriveClient
+        product: DriveClient
+      - package: VaultCore
+        product: VaultCore
+  CloudVaultShare:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: Apps/CloudVaultShare/Sources
+    info:
+      path: Apps/CloudVaultShare/Info.plist
+      properties:
+        CFBundleDisplayName: CloudVault에 올리기
+        CFBundleName: $(PRODUCT_NAME)
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundlePackageType: XPC!
+        CFBundleInfoDictionaryVersion: "6.0"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionActivationRule:
+            NSExtensionActivationSupportsFileWithMaxCount: 100
+            NSExtensionActivationSupportsImageWithMaxCount: 100
+            NSExtensionActivationSupportsMovieWithMaxCount: 100
+            NSExtensionActivationSupportsText: true
+            NSExtensionActivationSupportsWebURLWithMaxCount: 10
+    entitlements:
+      path: Apps/CloudVaultShare/CloudVaultShare.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.local.cloudvault
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.cloudvault.share
+        INFOPLIST_FILE: Apps/CloudVaultShare/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Apps/CloudVaultShare/CloudVaultShare.entitlements
+        GENERATE_INFOPLIST_FILE: NO
+        APPLICATION_EXTENSION_API_ONLY: YES
+    dependencies:
+      - package: VaultCrypto
+        product: VaultCrypto
+      - package: DriveClient
+        product: DriveClient
+      - package: VaultCore
+        product: VaultCore
+  CloudVaultAppTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: Apps/CloudVaultAppTests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.cloudvault.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/CloudVaultApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/CloudVaultApp
+        BUNDLE_LOADER: $(TEST_HOST)
+    dependencies:
+      - target: CloudVaultApp
+schemes:
+  CloudVaultApp:
+    build:
+      targets:
+        CloudVaultApp: all
+        CloudVaultFileProvider: all
+        CloudVaultShare: all
+        CloudVaultAppTests: [test]
+    test:
+      targets:
+        - CloudVaultAppTests

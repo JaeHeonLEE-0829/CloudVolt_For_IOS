@@ -21,9 +21,10 @@ build/
 *.xcarchive
 
 # Swift Package Manager & Tuist & CocoaPods
+# 주의: Packages/는 프로젝트 로컬 패키지이므로 절대 무시하지 않습니다.
+# Package.resolved는 의존성 재현성을 위해 추적합니다.
 .build/
 .swiftpm/
-Package.resolved
 *.xcodeproj
 !*.xcodeproj/project.pbxproj
 Pods/
