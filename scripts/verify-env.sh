@@ -159,12 +159,23 @@ print(names[-1] if names else "")
   fi
 
   if find . -maxdepth 4 -name '*.swift' -not -path './.derived-data/*' -not -path './.build/*' | grep -q .; then
-    if command -v swiftformat >/dev/null 2>&1; then
-      swiftformat --lint .
-    fi
-    if command -v swiftlint >/dev/null 2>&1; then
-      swiftlint lint --strict
-    fi
+    # 린트 실패도 공개 어노테이션으로 원인을 볼 수 있게 합니다.
+    for lint_cmd in "swiftformat --lint ." "swiftlint lint --strict"; do
+      lint_bin="${lint_cmd%% *}"
+      if command -v "$lint_bin" >/dev/null 2>&1; then
+        LINT_LOG="$(mktemp)"
+        set +e
+        $lint_cmd >"$LINT_LOG" 2>&1
+        LINT_STATUS=$?
+        set -e
+        if [[ "$LINT_STATUS" -ne 0 ]]; then
+          tail -n 30 "$LINT_LOG" | while IFS= read -r line; do
+            echo "::error::$lint_bin: ${line//%/%25}"
+          done
+          exit "$LINT_STATUS"
+        fi
+      fi
+    done
   else
     echo "[안내] 아직 .swift 소스 파일이 없어 swiftformat/swiftlint 를 건너뜁니다 (M0 이전 기획 단계)."
   fi
