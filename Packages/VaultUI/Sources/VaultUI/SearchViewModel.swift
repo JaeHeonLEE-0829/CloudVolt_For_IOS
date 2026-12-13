@@ -79,11 +79,11 @@ public final class SearchViewModel {
     private let recentStore: RecentSearchStore
 
     public nonisolated init(
-        currentFolderPath: String = VaultPath.root,
+        currentFolderPath initialFolderPath: String = VaultPath.root,
         actions: SearchActions = .mock(),
         recentStore: RecentSearchStore = RecentSearchStore(fileURL: nil)
     ) {
-        self.currentFolderPath = VaultPath.normalized(currentFolderPath)
+        currentFolderPath = VaultPath.normalized(initialFolderPath)
         self.actions = actions
         self.recentStore = recentStore
     }
