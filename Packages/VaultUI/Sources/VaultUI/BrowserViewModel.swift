@@ -78,16 +78,16 @@ public struct BrowserActions: Sendable {
 @MainActor
 @Observable
 public final class BrowserViewModel {
-    public internal(set) var allItems: [VaultBrowserItem]
-    public internal(set) var history: BrowserNavigationHistory
-    public var preferences: BrowserDisplayPreferences
-    public var selection: BrowserSelection
-    public internal(set) var favorites: FavoritesEngine
-    public internal(set) var pendingDeletions: PendingDeletionManager
-    public var deleteUndoDuration: DeleteUndoDuration
+    public internal(set) var allItems: [VaultBrowserItem] = []
+    public internal(set) var history = BrowserNavigationHistory()
+    public var preferences = BrowserDisplayPreferences()
+    public var selection = BrowserSelection()
+    public internal(set) var favorites = FavoritesEngine()
+    public internal(set) var pendingDeletions = PendingDeletionManager()
+    public var deleteUndoDuration: DeleteUndoDuration = .default
     public internal(set) var errorMessage: String?
     /// 호버 미리보기 크기(px)입니다. 200~1000 범위로 제한합니다.
-    public var hoverPreviewSize: Double {
+    public var hoverPreviewSize: Double = 400 {
         didSet {
             hoverPreviewSize = min(1_000, max(200, hoverPreviewSize))
         }

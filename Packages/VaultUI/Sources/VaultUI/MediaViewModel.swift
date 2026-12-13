@@ -86,9 +86,9 @@ public final class MediaViewModel {
     }
 
     /// 재생 속도·자막·오디오 설정입니다.
-    public private(set) var preferences: PlaybackPreferences
+    public private(set) var preferences = PlaybackPreferences()
     /// 이어보기 위치 저장소입니다.
-    public private(set) var resumeStore: PlaybackResumeStore
+    public private(set) var resumeStore = PlaybackResumeStore()
     /// 사용자에게 그대로 보여줄 수 있는 한국어 오류입니다.
     public private(set) var errorMessage: String?
     /// 현재 항목 내용을 불러오는 중인지 여부입니다.
@@ -102,9 +102,9 @@ public final class MediaViewModel {
     /// 현재 사진의 썸네일/미리보기 데이터입니다.
     public private(set) var currentThumbnailData: Data?
     /// 선택 가능한 자막 트랙입니다. 비어 있으면 "없음"만 보여줍니다.
-    public var subtitleOptions: [MediaTrackOption]
+    public var subtitleOptions: [MediaTrackOption] = []
     /// 선택 가능한 오디오 트랙입니다. 비어 있으면 기본 트랙만 보여줍니다.
-    public var audioOptions: [MediaTrackOption]
+    public var audioOptions: [MediaTrackOption] = []
 
     @ObservationIgnored
     let actions: MediaActions
