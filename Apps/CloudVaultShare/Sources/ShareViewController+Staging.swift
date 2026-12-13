@@ -41,7 +41,9 @@ extension ShareViewController {
             )
         }
         if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
-            let url = try await loadItem(provider, typeIdentifier: UTType.url.identifier) as? URL
+            let url = try await loadItem(provider, typeIdentifier: UTType.url.identifier) {
+                $0 as? URL
+            }
             guard let url else { throw ShareStagingError.unsupported }
             return try stageText(
                 url.absoluteString,
@@ -53,7 +55,7 @@ extension ShareViewController {
             let text = try await loadItem(
                 provider,
                 typeIdentifier: UTType.plainText.identifier
-            ) as? String
+            ) { $0 as? String }
             guard let text, !text.isEmpty else { throw ShareStagingError.unsupported }
             return try stageText(
                 text,
@@ -116,16 +118,18 @@ extension ShareViewController {
         return StagedItem(fileName: fileName, data: data)
     }
 
-    func loadItem(
+    func loadItem<T: Sendable>(
         _ provider: NSItemProvider,
-        typeIdentifier: String
-    ) async throws -> Any? {
+        typeIdentifier: String,
+        transform: @Sendable @escaping (Any?) -> T?
+    ) async throws -> T? {
         try await withCheckedThrowingContinuation { continuation in
             provider.loadItem(forTypeIdentifier: typeIdentifier, options: nil) { item, error in
                 if let error {
                     continuation.resume(throwing: error)
                 } else {
-                    continuation.resume(returning: item)
+                    // Any?는 Sendable이 아니므로 콜백 안에서 변환해 넘깁니다.
+                    continuation.resume(returning: transform(item))
                 }
             }
         }
