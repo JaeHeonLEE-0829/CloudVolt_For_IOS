@@ -187,7 +187,7 @@ public final class TransferViewModel {
     @ObservationIgnored
     var dismissedConflictItemID: String?
 
-    public nonisolated init(
+    public init(
         actions: TransferActions = .mock,
         settings: TransferSettings? = nil
     ) {

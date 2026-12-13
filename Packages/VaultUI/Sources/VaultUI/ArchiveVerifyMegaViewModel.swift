@@ -548,7 +548,7 @@ public final class ArchiveExtractViewModel {
     private var runningTask: Task<Void, Never>?
 
     /// 대상 압축 파일은 생성 후 `configure(source:)`로 지정합니다.
-    public nonisolated init(actions: ArchiveVerifyMegaActions = .mock) {
+    public init(actions: ArchiveVerifyMegaActions = .mock) {
         self.actions = actions
     }
 
@@ -797,7 +797,7 @@ public final class IntegrityVerifyViewModel {
     @ObservationIgnored
     private var runningTask: Task<Void, Never>?
 
-    public nonisolated init(actions: ArchiveVerifyMegaActions = .mock) {
+    public init(actions: ArchiveVerifyMegaActions = .mock) {
         self.actions = actions
     }
 
@@ -921,7 +921,7 @@ public final class MegaMigrationViewModel {
     @ObservationIgnored
     let actions: ArchiveVerifyMegaActions
 
-    public nonisolated init(actions: ArchiveVerifyMegaActions = .mock) {
+    public init(actions: ArchiveVerifyMegaActions = .mock) {
         self.actions = actions
     }
 

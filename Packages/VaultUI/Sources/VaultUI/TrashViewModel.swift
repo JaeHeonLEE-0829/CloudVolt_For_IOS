@@ -98,7 +98,7 @@ public final class TrashViewModel {
     @ObservationIgnored
     private let clock: any BrowserClock
 
-    public nonisolated init(
+    public init(
         actions: TrashActions = .mock,
         clock: any BrowserClock = SystemBrowserClock()
     ) {

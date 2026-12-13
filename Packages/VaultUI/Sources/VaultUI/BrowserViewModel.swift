@@ -100,7 +100,7 @@ public final class BrowserViewModel {
     @ObservationIgnored
     var expiryTask: Task<Void, Never>?
 
-    public nonisolated init(
+    public init(
         items: [VaultBrowserItem] = BrowserViewModel.mockItems,
         preferences: BrowserDisplayPreferences = BrowserDisplayPreferences(),
         favorites: FavoritesEngine = FavoritesEngine(),

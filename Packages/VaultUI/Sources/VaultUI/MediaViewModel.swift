@@ -109,7 +109,7 @@ public final class MediaViewModel {
     @ObservationIgnored
     let actions: MediaActions
 
-    public nonisolated init(
+    public init(
         actions: MediaActions = .mock,
         preferences: PlaybackPreferences = PlaybackPreferences(),
         resumeStore: PlaybackResumeStore = PlaybackResumeStore(),

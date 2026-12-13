@@ -78,7 +78,7 @@ public final class SearchViewModel {
     @ObservationIgnored
     private let recentStore: RecentSearchStore
 
-    public nonisolated init(
+    public init(
         currentFolderPath initialFolderPath: String = VaultPath.root,
         actions: SearchActions = .mock(),
         recentStore: RecentSearchStore = RecentSearchStore(fileURL: nil)
