@@ -47,12 +47,19 @@ check_foundation_networking() {
   fi
 }
 
+# 멈춘 단계가 어디인지 공개 어노테이션으로 드러내기 위한 타임아웃 래퍼입니다.
+run_with_timeout() {
+  local seconds="$1"; shift
+  perl -e 'alarm shift; exec @ARGV' "$seconds" "$@"
+}
+
 run_core_swift_tests() {
   local tested=0
   for pkg in "${CORE_PACKAGES[@]}"; do
     if [[ -f "Packages/$pkg/Package.swift" ]]; then
       echo "--- swift test: Packages/$pkg ---"
-      swift test --package-path "Packages/$pkg"
+      echo "::notice::swift test 시작: Packages/$pkg"
+      run_with_timeout 600 swift test --package-path "Packages/$pkg"
       tested=$((tested + 1))
     fi
   done
@@ -128,7 +135,8 @@ print(names[-1] if names else "")
     # 확인할 수 있도록 error: 줄을 GitHub 어노테이션(::error::)으로 다시 냅니다.
     XCODE_LOG="$(mktemp)"
     set +e
-    xcodebuild test \
+    echo "::notice::xcodebuild test 시작: $SCHEME / $DEST"
+    run_with_timeout 900 xcodebuild test \
       -project CloudVault.xcodeproj \
       -scheme "$SCHEME" \
       -destination "$DEST" \
@@ -139,6 +147,9 @@ print(names[-1] if names else "")
     if [[ "$XCODE_STATUS" -ne 0 ]]; then
       grep -E 'error:' "$XCODE_LOG" | head -n 50 | while IFS= read -r line; do
         echo "::error::${line//%/%25}"
+      done
+      tail -n 20 "$XCODE_LOG" | while IFS= read -r line; do
+        echo "::error::tail: ${line//%/%25}"
       done
       echo "::error::xcodebuild test 실패 (exit $XCODE_STATUS). 위 error: 줄들을 확인하세요."
       exit "$XCODE_STATUS"
