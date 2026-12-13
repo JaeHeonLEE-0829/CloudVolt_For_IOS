@@ -54,15 +54,18 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
         for identifier: NSFileProviderItemIdentifier,
         request: NSFileProviderRequest,
         completionHandler: @escaping (NSFileProviderItem?, Error?) -> Void
-    ) {
+    ) -> Progress {
         _ = request
+        let progress = Progress(totalUnitCount: 1)
         if identifier == .rootContainer {
             completionHandler(VaultFileProviderItem.root, nil)
-            return
+            progress.completedUnitCount = 1
+            return progress
         }
         guard let provider else {
             completionHandler(nil, NSFileProviderError(.notAuthenticated))
-            return
+            progress.completedUnitCount = 1
+            return progress
         }
         let id = identifier.rawValue
         Task {
@@ -72,7 +75,9 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
             } catch {
                 completionHandler(nil, FileProviderKoreanError.map(error))
             }
+            progress.completedUnitCount = 1
         }
+        return progress
     }
 
     func enumerator(
