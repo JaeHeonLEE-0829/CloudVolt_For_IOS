@@ -159,4 +159,5 @@ public struct ShareUploadQueue: Sendable {
             .joined(separator: "/")
     }
 }
+
 // swiftlint:enable opening_brace

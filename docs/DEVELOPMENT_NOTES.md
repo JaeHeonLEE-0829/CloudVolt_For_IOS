@@ -767,3 +767,54 @@
 5. **실계정 검증**: Google 로그인/Drive, MEGA, 구독 용량.
 6. **VLCKit 도입 여부**: LGPL 동적 프레임워크 배포 결정.
 7. **7z/RAR 해제**: 라이브러리 도입과 Unrar 라이선스 검토.
+
+---
+
+## CI 실패 분석과 수정 (2026-12-13, M8 이후)
+
+### 확인된 실패 원인 (공개 로그)
+
+- 실행 #6(`bd4d182`, M2~M8): Linux/macOS 두 잡 모두
+  "The job was not started because recent account payments have failed or your
+  spending limit needs to be increased"로 **시작조차 못 했습니다.** 코드 오류가
+  아니라 비공개 저장소의 Actions 결제/지출 한도 문제였습니다. 저장소를 공개로
+  전환해 이후 CI는 무료로 돕니다.
+- 실행 #4(M0)·#5(M1): Linux 잡은 성공, macOS 잡은 **Extension Guardrail Check
+  단계에서 exit 1**로 실패해 iOS 빌드 자체가 실행되지 않았습니다. 원인은 macOS
+  러너 기본 `python3`에 PyYAML이 없어 `import yaml`이 실패한 것으로 추정됩니다
+  (워크플로에 설치 단계가 없었고 Extension 의존성 자체는 정상).
+- 즉 M0~M8 동안 macOS iOS 빌드는 한 번도 검증된 적이 없습니다. 공개 전환 후
+  첫 푸시에서 처음으로 실제 iOS 빌드가 검증됩니다.
+
+### 수정 내역
+
+- 가드레일 검사를 PyYAML 없이 표준 라이브러리만으로 `project.yml`의 Extension
+  의존성을 파싱하도록 교체했습니다. 로컬에서 정상 케이스 통과와 VLCKit 합성
+  케이스 실패(exit 1)를 모두 확인했습니다.
+- `brew install`은 이미 설치된 도구를 건너뛰도록 바꿨습니다(느리고 네트워크에
+  따라 실패 가능). 잡별 `timeout-minutes`(Linux 30/macOS 60)와
+  `concurrency` 취소도 추가했습니다.
+- `scripts/verify-env.sh` macOS 경로: 시뮬레이터 이름을 `iPhone 16 Pro`로
+  고정하지 않고 `xcrun simctl`로 사용 가능한 iPhone을 동적으로 고릅니다
+  (`XCODE_DESTINATION` 지정 시 우선). `CODE_SIGNING_ALLOWED=NO`도 명시했습니다.
+- SwiftFormat 0.64.8 기준 8개 파일에 빈 줄 누락이 있어 포맷을 적용했습니다.
+  이 상태로는 macOS CI의 `swiftformat --lint .`가 실패했을 것입니다.
+  SwiftLint 0.65.1 `--strict`는 163개 파일 위반 0건입니다. 단, brew 최신
+  버전과 로컬 버전이 다르면 린트 결과가 달라질 수 있습니다(버전 드리프트 주의).
+
+### 로컬 최대 검증 결과 (2026-12-13)
+
+- `./scripts/verify-env.sh` 전체 통과(약 2분 10초).
+- Tier 1: VaultCrypto 21개, DriveClient 19개, VaultCore 168개 통과.
+- Tier 2 중 Linux 가능분: VaultAppleAdapters 39개, VaultArchive 25개,
+  VaultMedia 25개 통과. 단, 이 VM에는 `libsqlite3-dev` 심링크가 없어
+  `LIBRARY_PATH`에 `libsqlite3.so` 심링크를 만들어 우회했습니다
+  (CI Linux 잡은 `libsqlite3-dev`를 설치하므로 문제없음).
+- VaultUI는 SwiftUI가 없어 Linux 빌드 불가. 대신 전체 Swift 파일 163개를
+  `swiftc -parse`로 구문 검사해 실패 0건을 확인했습니다(타입 검사는 아님).
+- rclone 오라클: 이 VM에 rclone이 없어 원래 스킵됐습니다. 공식 정적 바이너리
+  **rclone v1.76.1**(최초 대조 때의 v1.60.1보다 최신)을 받아 오라클 테스트를
+  실제로 실행해 양방향 대조 통과를 확인했습니다.
+- 공개 전환 전 비밀값 스캔: 추적 파일 196개와 전체 Git 히스토리에서 실제
+  토큰/비밀번호/client secret/개인정보가 없음을 확인했습니다. 검출된 것은
+  전부 더미 테스트 값, `example.com`, placeholder Client ID뿐입니다.

@@ -499,4 +499,5 @@ final class MediaCoreTests: XCTestCase {
         XCTAssertEqual(PlaybackCacheExpiry.hour.koreanTitle, "1시간")
     }
 }
+
 // swiftlint:enable type_body_length

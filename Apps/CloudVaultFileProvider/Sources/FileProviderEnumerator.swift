@@ -120,4 +120,5 @@ final class InvalidatedFlag: @unchecked Sendable {
         lock.unlock()
     }
 }
+
 // swiftlint:enable opening_brace

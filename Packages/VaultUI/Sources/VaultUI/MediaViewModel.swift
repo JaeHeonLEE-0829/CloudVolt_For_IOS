@@ -442,4 +442,5 @@ public final class MediaViewModel {
         return String(format: "%d:%02d", minutes, secs)
     }
 }
+
 // swiftlint:enable type_body_length cyclomatic_complexity

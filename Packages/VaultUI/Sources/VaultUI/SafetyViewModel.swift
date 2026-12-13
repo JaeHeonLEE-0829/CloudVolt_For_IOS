@@ -515,4 +515,5 @@ public final class SafetyViewModel {
         return fallback
     }
 }
+
 // swiftlint:enable opening_brace

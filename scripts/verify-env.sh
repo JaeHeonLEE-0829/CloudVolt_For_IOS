@@ -94,13 +94,42 @@ elif [[ "$OS" == "Darwin" ]]; then
 
     mkdir -p ./.derived-data
     SCHEME="${XCODE_SCHEME:-CloudVaultApp}"
-    DEST="${XCODE_DESTINATION:-platform=iOS Simulator,name=iPhone 16 Pro}"
+    # 러너/Xcode 버전에 따라 시뮬레이터 이름이 다를 수 있어(iPhone 16 Pro가
+    # 없을 수 있음) 사용 가능한 iPhone 시뮬레이터를 동적으로 고릅니다.
+    # XCODE_DESTINATION이 지정되면 그 값을 그대로 씁니다.
+    if [[ -n "${XCODE_DESTINATION:-}" ]]; then
+      DEST="$XCODE_DESTINATION"
+    else
+      SIM_NAME="$(xcrun simctl list devices available --json 2>/dev/null | python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+names = []
+for runtime, devices in data.get("devices", {}).items():
+    if "iOS" not in runtime:
+        continue
+    for device in devices:
+        if device.get("isAvailable") and device.get("name", "").startswith("iPhone"):
+            names.append(device["name"])
+# Pro 모델을 우선하고, 그다음 이름순 마지막을 고릅니다.
+names.sort(key=lambda n: ("Pro" in n, n))
+print(names[-1] if names else "")
+' || true)"
+      if [[ -n "$SIM_NAME" ]]; then
+        DEST="platform=iOS Simulator,name=$SIM_NAME"
+      else
+        DEST="platform=iOS Simulator,name=iPhone 16 Pro"
+      fi
+    fi
     echo "--- xcodebuild test ($SCHEME / $DEST) ---"
     xcodebuild test \
       -project CloudVault.xcodeproj \
       -scheme "$SCHEME" \
       -destination "$DEST" \
-      -derivedDataPath ./.derived-data
+      -derivedDataPath ./.derived-data \
+      CODE_SIGNING_ALLOWED=NO
   else
     echo "[안내] project.yml 이 아직 없어 xcodebuild 단계를 건너뜁니다 (M0 이전 기획 단계)."
   fi

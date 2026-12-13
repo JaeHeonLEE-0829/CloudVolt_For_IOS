@@ -115,4 +115,5 @@ enum MediaMockData {
         return viewModel
     }
 }
+
 // swiftlint:enable function_body_length

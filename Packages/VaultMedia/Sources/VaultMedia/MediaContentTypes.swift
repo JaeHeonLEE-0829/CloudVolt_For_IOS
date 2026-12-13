@@ -70,4 +70,5 @@ public enum MediaContentTypes {
         }
     }
 }
+
 // swiftlint:enable cyclomatic_complexity

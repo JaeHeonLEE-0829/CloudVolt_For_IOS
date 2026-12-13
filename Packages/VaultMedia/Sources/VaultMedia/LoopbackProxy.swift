@@ -332,4 +332,5 @@ public struct LoopbackProxyResponse: Sendable {
         )
     }
 }
+
 // swiftlint:enable cyclomatic_complexity
