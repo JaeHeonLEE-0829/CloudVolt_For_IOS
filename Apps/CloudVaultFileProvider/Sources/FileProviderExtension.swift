@@ -30,7 +30,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
         Self.providerFactory()
     }
 
-    required init(domain: NSFileProviderDomain) {
+    required init(domain: NSFileProviderDomain?) {
         super.init()
         _ = domain
     }
