@@ -134,6 +134,7 @@ public final class SetupViewModel {
 
 // MARK: - 화면 바인딩용 패스스루
 
+@MainActor
 public extension SetupViewModel {
     var clientID: String {
         get { state.clientID }
@@ -185,6 +186,7 @@ public extension SetupViewModel {
 
 // MARK: - 화면 표시용 파생 값
 
+@MainActor
 public extension SetupViewModel {
     /// 진행 표시줄에 쓸 4단계 목록입니다.
     static var progressSteps: [SetupStep] {

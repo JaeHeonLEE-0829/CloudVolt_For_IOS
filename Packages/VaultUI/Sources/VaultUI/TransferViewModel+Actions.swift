@@ -2,6 +2,7 @@ import Foundation
 import VaultCore
 
 /// 전송 제어 액션입니다. 각 액션 뒤 스냅샷을 새로고침합니다.
+@MainActor
 public extension TransferViewModel {
     // MARK: - 액션
 

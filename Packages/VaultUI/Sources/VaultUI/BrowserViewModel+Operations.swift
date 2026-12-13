@@ -2,6 +2,7 @@ import Foundation
 import VaultCore
 
 /// 폴더·이동·삭제·즐겨찾기 작업입니다.
+@MainActor
 public extension BrowserViewModel {
     // MARK: - 폴더/이름/이동/삭제
 

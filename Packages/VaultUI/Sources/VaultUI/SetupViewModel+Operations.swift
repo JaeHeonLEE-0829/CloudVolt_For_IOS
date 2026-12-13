@@ -5,6 +5,7 @@ import VaultCore
 /// 로그인, 복구키트 가져오기·저장, MEGA 연결, 비밀번호 자동 생성을 맡습니다.
 /// 실제 작업은 주입받은 `SetupActions` 클로저가 수행하고, 여기서는 상태 머신
 /// 전이와 한국어 오류 표시만 책임집니다.
+@MainActor
 public extension SetupViewModel {
     /// Google 로그인을 시작합니다. 진행 중 취소할 수 있고, 취소해도
     /// 이미 연결된 Drive 상태는 유지됩니다.
