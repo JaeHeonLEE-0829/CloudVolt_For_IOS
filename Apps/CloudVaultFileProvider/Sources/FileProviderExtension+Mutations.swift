@@ -3,7 +3,7 @@ import Foundation
 import VaultCore
 
 extension FileProviderExtension {
-    override func createItem(
+    func createItem(
         basedOn itemTemplate: NSFileProviderItem,
         fields: NSFileProviderItemFields,
         contents url: URL?,
@@ -61,7 +61,7 @@ extension FileProviderExtension {
 
     // MARK: - 수정(이동·이름변경·내용 교체)
 
-    override func modifyItem(
+    func modifyItem(
         _ item: NSFileProviderItem,
         baseVersion version: NSFileProviderItemVersion,
         changedFields: NSFileProviderItemFields,
@@ -109,7 +109,7 @@ extension FileProviderExtension {
 
     // MARK: - 삭제
 
-    override func deleteItem(
+    func deleteItem(
         identifier: NSFileProviderItemIdentifier,
         baseVersion version: NSFileProviderItemVersion,
         options: NSFileProviderDeleteItemOptions = [],

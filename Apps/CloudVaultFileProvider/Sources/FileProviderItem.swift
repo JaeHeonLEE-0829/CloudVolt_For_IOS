@@ -112,7 +112,7 @@ final class VaultFileProviderItem: NSObject, NSFileProviderItem {
         model.name.precomposedStringWithCanonicalMapping
     }
 
-    var contentType: UTType? {
+    var contentType: UTType {
         if model.isDirectory {
             return .folder
         }

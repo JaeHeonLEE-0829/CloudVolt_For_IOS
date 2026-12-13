@@ -30,11 +30,11 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
         Self.providerFactory()
     }
 
-    override func invalidate() {}
+    func invalidate() {}
 
     // MARK: - 항목 조회
 
-    override func item(
+    func item(
         for identifier: NSFileProviderItemIdentifier,
         request: NSFileProviderRequest,
         completionHandler: @escaping (NSFileProviderItem?, Error?) -> Void
@@ -59,7 +59,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
         }
     }
 
-    override func enumerator(
+    func enumerator(
         for containerItemIdentifier: NSFileProviderItemIdentifier,
         request: NSFileProviderRequest
     ) throws -> NSFileProviderEnumerator {
@@ -72,7 +72,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
 
     // MARK: - 다운로드(복호화)
 
-    override func fetchContents(
+    func fetchContents(
         for itemIdentifier: NSFileProviderItemIdentifier,
         version: NSFileProviderItemVersion?,
         request: NSFileProviderRequest,
