@@ -12,18 +12,19 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../VaultCore"),
+        .package(path: "../VaultCrypto"),
     ],
     targets: [
         .target(
             name: "VaultUI",
-            dependencies: ["VaultCore"],
+            dependencies: ["VaultCore", "VaultCrypto"],
             swiftSettings: [
                 .enableExperimentalFeature("StrictConcurrency"),
             ]
         ),
         .testTarget(
             name: "VaultUITests",
-            dependencies: ["VaultUI"],
+            dependencies: ["VaultUI", "VaultCore"],
             swiftSettings: [
                 .enableExperimentalFeature("StrictConcurrency"),
             ]

@@ -213,6 +213,21 @@ public struct VaultStreamEncryptor: Sendable {
         header = Data(VaultCryptoModule.magic + resolvedNonce)
     }
 
+    /// 중단된 업로드를 이어서 암호화합니다.
+    ///
+    /// `existingHeader`는 처음 업로드 때 쓴 32바이트 헤더이고,
+    /// `startingBlockIndex`는 이미 보낸 평문 바이트 수를 64KiB로 나눈 값입니다.
+    /// 재개 지점은 반드시 64KiB 평문 청크 경계여야 합니다.
+    public init(keys: VaultCryptKeys, existingHeader: Data, startingBlockIndex: Int) throws {
+        guard startingBlockIndex >= 0 else {
+            throw VaultCryptoError.invalidRange
+        }
+        self.keys = keys
+        initialNonce = try VaultCrypt.nonce(fromHeader: existingHeader)
+        header = existingHeader
+        blockIndex = startingBlockIndex
+    }
+
     /// 평문 청크(최대 64KiB)를 암호화합니다. 마지막 청크가 아닌 청크는 정확히 64KiB여야 합니다.
     public mutating func encryptChunk(_ plaintext: Data) throws -> Data {
         guard plaintext.count <= VaultCryptoModule.plainChunkByteCount else {
@@ -234,6 +249,19 @@ public struct VaultStreamDecryptor: Sendable {
         self.keys = keys
         initialNonce = try VaultCrypt.nonce(fromHeader: header)
         blockIndex = 0
+    }
+
+    /// 중단된 다운로드를 임의 블록부터 이어서 복호화합니다.
+    ///
+    /// `startingBlockIndex`는 재개할 평문 오프셋을 64KiB로 나눈 값입니다.
+    /// 블록 중간부터 이어받을 때는 호출자가 앞부분 평문을 버려야 합니다.
+    public init(keys: VaultCryptKeys, header: Data, startingBlockIndex: Int) throws {
+        guard startingBlockIndex >= 0 else {
+            throw VaultCryptoError.invalidRange
+        }
+        self.keys = keys
+        initialNonce = try VaultCrypt.nonce(fromHeader: header)
+        blockIndex = startingBlockIndex
     }
 
     init(keys: VaultCryptKeys, nonce: [UInt8], startingBlockIndex: Int) {

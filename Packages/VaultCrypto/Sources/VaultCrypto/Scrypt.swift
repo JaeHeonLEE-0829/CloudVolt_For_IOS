@@ -58,4 +58,5 @@ enum Scrypt {
         return output
     }
 }
+
 // swiftlint:enable identifier_name

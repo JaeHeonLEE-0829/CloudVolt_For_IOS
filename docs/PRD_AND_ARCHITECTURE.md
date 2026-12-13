@@ -38,7 +38,7 @@
 | --- | --- | --- |
 | `filename_encryption` | `standard` | 파일명 암호화 표준 모드 |
 | `directory_name_encryption` | `true` | 모든 하위 폴더명도 동일 방식으로 암호화 |
-| `filename_encoding` | `base32` | RFC 4648 Base32 소문자, 패딩(`=`) 제거 |
+| `filename_encoding` | `base32` | rclone 설정명은 `base32`이나 실제 알파벳은 base32hex(`0-9a-v`) 소문자, 패딩(`=`) 제거 (M1 오라클 검증으로 확인) |
 | 최소 비밀번호 길이 | 12자 이상 | 사용자 직접 입력 시 `password` 및 `password2`(salt) 모두 12자 이상; 자동 생성 시 32바이트 `base64url` 난수 |
 
 #### 2.2.1 키 파생 (`scrypt`)
@@ -49,11 +49,11 @@
   - `nameKey` (32바이트, `32..<64`): 파일/폴더명 EME 암호화용
   - `nameTweak` (16바이트, `64..<80`): 파일/폴더명 EME Tweak용
 
-#### 2.2.2 파일명 및 폴더명 암복호화 (AES-256 EME + Base32)
+#### 2.2.2 파일명 및 폴더명 암복호화 (AES-256 EME + Base32hex)
 1. **Unicode NFC 정규화 선행 (필수)**: Apple APFS/iOS(`UIDocumentPicker`, `FileProvider`)는 한글 파일명을 NFD(자모 분해형)로 반환하는 경우가 있으므로, 암호화 전 반드시 **Unicode NFC**(`.precomposedStringWithCanonicalMapping`)로 정규화한 뒤 UTF-8 바이트로 변환합니다(Windows/Linux 데스크톱과 동일한 암호화 파일명 생성 보장).
 2. 정규화된 평문 이름(UTF-8 바이트)에 PKCS#7 패딩 적용(블록 크기 16바이트).
 3. **AES-256-EME** (ECB-Mix-ECB, Halevi-Rogaway EME 모드)로 `nameKey`(32B)와 `nameTweak`(16B)을 사용하여 암호화.
-4. 결과를 소문자 Base32(패딩 `=` 없음)로 인코딩.
+4. 결과를 소문자 base32hex(알파벳 `0-9a-v`, 패딩 `=` 없음)로 인코딩. rclone 설정명은 `filename_encoding=base32`이지만 RFC 4648 알파벳(`a-z2-7`)이 아님에 주의.
 5. 경로의 각 세그먼트(`folder/sub/file.jpg`)를 독립적으로 암복호화하여 연결.
 6. `standard` 모드에서 복호화에 실패한 Drive 내 파일/폴더(다른 비밀번호로 올라간 파일 등)는 목록에서 무시하되, **"보관함이 비어 있는지(`vaultIsEmpty`)" 검사할 때는 반드시 암호화 레이어가 아닌 Drive 원본 폴더를 직접 조회**하여 기존 데이터 덮어쓰기를 방지합니다.
 
@@ -365,7 +365,7 @@
 | 단계 | 목표 | 핵심 산출물 및 완료 기준 (Acceptance Criteria) |
 | --- | --- | --- |
 | **M0** | 프로젝트 부트스트랩 | `project.yml`, 로컬 SPM 6종 골격, `CloudVaultApp`·`FileProvider`·`Share` 타깃 생성, `SwiftFormat`/`SwiftLint` 설정, 시뮬레이터 빈 앱 빌드 성공 |
-| **M1** | `VaultCrypto` (암호화 코어) | `scrypt`, AES-256-EME+Base32 파일/폴더명, SecretBox 64KiB 청크 스트림, Range Seek 복호화, `rclone obscure`, 복구 키트 파서/라이터 구현 및 **`rclone` 공식 테스트 벡터 100% 통과** |
+| **M1** | `VaultCrypto` (암호화 코어) | `scrypt`, AES-256-EME+base32hex 파일/폴더명, SecretBox 64KiB 청크 스트림, Range Seek 복호화, `rclone obscure`, 복구 키트 파서/라이터 구현 및 **`rclone` 공식 테스트 벡터 100% 통과** |
 | **M2** | `DriveClient` + 인증 + Setup | Google OAuth2 PKCE(`AppAuth-iOS`), Drive v3 목록/다운로드/업로드/삭제/용량 조회, 4단계 Setup 화면, 데스크톱 `CloudVault-복구키트.txt`로 실제 Drive 보관함 연결 검증 |
 | **M3** | 보관함 탐색기 & 즐겨찾기 | iPhone 탭뷰 + iPad 3-컬럼/인스펙터, 폴더 트리/브레드크럼/히스토리 복원, 리스트/아이콘/분류/정렬, CRUD(이동·병합 충돌 해결, Undo 삭제), 즐겨찾기(500폴더/5000항목) |
 | **M4** | 로컬 색인 검색 & 휴지통 | `GRDB` FTS5 색인 구축/증분 갱신, 폴더 범위 칩 검색, 검색 결과→원본 폴더 점프, 최근 검색어, 속성 집계, Google Drive 휴지통 실시간 복호화·복원·비우기 |

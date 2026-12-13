@@ -1,3 +1,5 @@
+import Foundation
+
 // swiftlint:disable identifier_name function_body_length
 // SHA-256 표준 표기(a-h, k)와 압축 함수 구조를 그대로 사용합니다.
 /// 순수 Swift SHA-256 (scrypt의 PBKDF2-HMAC 전용 내부 구현).
@@ -89,4 +91,13 @@ extension UInt32 {
         (self >> amount) | (self << (32 - amount))
     }
 }
+
 // swiftlint:enable identifier_name function_body_length
+
+/// 다른 패키지가 재사용하는 SHA-256 공개 래퍼입니다 (백업 매니페스트 검증 등).
+public enum SHA256Digest {
+    /// 데이터의 SHA-256 해시를 소문자 16진수 문자열로 반환합니다.
+    public static func hexDigest(of data: Data) -> String {
+        SHA256.hash([UInt8](data)).map { String(format: "%02x", $0) }.joined()
+    }
+}

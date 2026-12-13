@@ -12,11 +12,13 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../VaultCore"),
+        .package(path: "../VaultCrypto"),
+        .package(path: "../DriveClient"),
     ],
     targets: [
         .target(
             name: "VaultAppleAdapters",
-            dependencies: ["VaultCore"],
+            dependencies: ["VaultCore", "VaultCrypto", "DriveClient"],
             swiftSettings: [
                 .enableExperimentalFeature("StrictConcurrency"),
             ]

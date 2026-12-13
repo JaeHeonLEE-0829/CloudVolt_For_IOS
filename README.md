@@ -7,7 +7,7 @@
 
 ## 핵심 목표
 
-1. **100% 암호화·데이터 호환성**: 데스크톱 `CloudVault`와 동일한 Google Drive `rclone crypt` (`standard` 파일명 암호화, `base32` 인코딩, 폴더명 암호화, `NaCl SecretBox` 64KiB 청크 암호화) 규격을 준수하여, PC·iPhone·iPad 간 동일한 보관함을 실시간으로 공유합니다.
+1. **100% 암호화·데이터 호환성**: 데스크톱 `CloudVault`와 동일한 Google Drive `rclone crypt` (`standard` 파일명 암호화, `base32` 설정의 base32hex 인코딩, 폴더명 암호화, `NaCl SecretBox` 64KiB 청크 암호화) 규격을 준수하여, PC·iPhone·iPad 간 동일한 보관함을 실시간으로 공유합니다.
 2. **100% 기능 동등성**: 탐색기, 초고속 로컬 색인 검색, 즐겨찾기, 이미지·동영상 썸네일, 재생 캐시, 통합 전송 매니저, 원격 압축 해제 & 암호 금고, Google Drive 휴지통 복원, MEGA 마이그레이션, 3단계 무결성 검증, 안전장치·로컬 백업·진단 리포트, Google 저장 용량 구독 알림까지 누락 없이 구현합니다.
 3. **세련된 iOS / iPadOS 네이티브 UX/UI**:
    - **iPhone**: 한 손 조작 중심의 하단 탭 바, 플로팅 미니 전송 바, 롱프레스 미리보기, Dynamic Island / Live Activity 전송 진행률, Face ID 앱 잠금.
@@ -15,6 +15,21 @@
    - **OS 깊은 통합**: Apple `파일` 앱 연동(`NSFileProviderReplicatedExtension`), 시스템 공유 시트(`Share Extension`), 백그라운드 전송(`BGProcessingTask`).
 
 ---
+
+## 개발 상태 (2026-12-13)
+
+M0~M8 마일스톤 구현이 로컬에서 완료됐습니다(로컬 태그
+`m0-complete`~`m8-complete`). Tier 1 코어 테스트
+(VaultCrypto 21개·DriveClient 19개·VaultCore 168개)와
+린트·가드레일 검증을 통과했습니다.
+
+다만 GitHub 원격 반영은 푸시 승인 만료로 M1까지만 올라가
+있고, macOS CI·실기기·실계정 검증은 아직입니다. 기능별
+완료/미완 상태는
+[docs/FEATURE_PARITY_CHECKLIST.md](docs/FEATURE_PARITY_CHECKLIST.md),
+개발 노하우와 남은 결정 사항은
+[docs/DEVELOPMENT_NOTES.md](docs/DEVELOPMENT_NOTES.md)를
+참고하세요.
 
 ## 문서 인덱스
 

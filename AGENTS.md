@@ -27,7 +27,7 @@
 - **프로젝트 관리**: `XcodeGen` (`project.yml`을 단일 진실 공급원으로 유지하며 `.xcodeproj`를 수동 편집하지 않음)
 - **2-Tier 크로스플랫폼 모듈 경계 (Linux Ubuntu ↔ macOS iOS 공존 원칙)**:
   - **Tier 1 — Linux 완전 테스트 가능 코어 (Apple 전용 SDK `import` 절대 금지)**:
-    - `VaultCrypto`: 순수 Swift `rclone crypt` 암복호화, `rclone obscure` 복호화, 키 파생(`scrypt`), 파일명 EME/Base32/NFC 변환, 복구 키트 파서/생성기.
+    - `VaultCrypto`: 순수 Swift `rclone crypt` 암복호화, `rclone obscure` 복호화, 키 파생(`scrypt`), 파일명 EME/base32hex/NFC 변환, 복구 키트 파서/생성기.
     - `DriveClient`: Google Drive REST API v3 클라이언트, Range Read, Resumable Upload, Changes/Trash API. **네트워크 파일에는 반드시 `#if canImport(FoundationNetworking) import FoundationNetworking #endif`를 포함하십시오.**
     - `VaultCore`: 로컬 이름 인덱스(`GRDB.swift` SQLite + FTS5), 전송 매니저 상태 머신, 휴지통 복원 엔진, 즐겨찾기/최근검색/설정/안전백업/진단, 구독 상태 평가.
     - **엄격 금지**: 위 3개 코어 패키지에는 `UIKit`, `SwiftUI`, `Security`, `FileProvider`, `AVFoundation`, `AppAuth`, `KeychainAccess`, `VLCKit`, `LocalAuthentication` 등 Apple 전용 프레임워크를 절대 `import`하지 마십시오. Keychain·OAuth·생체잠금·문서피커 등은 코어에서 `Sendable` Protocol로 추상화하십시오.

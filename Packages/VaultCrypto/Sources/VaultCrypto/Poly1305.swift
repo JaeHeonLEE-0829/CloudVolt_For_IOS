@@ -128,4 +128,5 @@ enum Poly1305 {
         return d
     }
 }
+
 // swiftlint:enable identifier_name function_body_length cyclomatic_complexity

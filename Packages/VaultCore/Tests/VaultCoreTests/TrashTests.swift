@@ -1,0 +1,261 @@
+import DriveClient
+import Foundation
+import VaultCore
+import VaultCrypto
+import XCTest
+
+/// 휴지통 Mock Drive 서비스입니다. 실제 Drive 호출 없이 엔진 정책을 검증합니다.
+private final class MockTrashService: TrashDriveServicing, @unchecked Sendable {
+    private let lock = NSLock()
+    var trashedFiles: [DriveFile] = []
+    var childrenByParent: [String: [DriveFile]] = [:]
+    private(set) var restoredIDs: [String] = []
+    private(set) var renamedNames: [String: String] = [:]
+    private(set) var deletedIDs: [String] = []
+    private(set) var emptyTrashCallCount = 0
+
+    func listTrashedFiles() async throws -> [DriveFile] {
+        lock.withLock { trashedFiles }
+    }
+
+    func children(ofParentID parentID: String) async throws -> [DriveFile] {
+        lock.withLock { childrenByParent[parentID] ?? [] }
+    }
+
+    func fileMetadata(id: String) async throws -> DriveFile {
+        let file = lock.withLock {
+            trashedFiles.first { $0.id == id }
+                ?? childrenByParent.values.flatMap(\.self).first { $0.id == id }
+        }
+        guard let file else {
+            throw DriveError.notFound
+        }
+        return file
+    }
+
+    func restoreFromTrash(fileID: String) async throws {
+        lock.withLock { restoredIDs.append(fileID) }
+    }
+
+    func rename(fileID: String, encryptedName: String) async throws {
+        lock.withLock { renamedNames[fileID] = encryptedName }
+    }
+
+    func deletePermanently(fileID: String) async throws {
+        lock.withLock { deletedIDs.append(fileID) }
+    }
+
+    func emptyTrash() async throws {
+        lock.withLock { emptyTrashCallCount += 1 }
+    }
+}
+
+final class TrashEngineTests: XCTestCase {
+    private let crypt = VaultCrypt(password: "dummy-password", password2: "")
+    private let vaultRootID = "vault-root"
+
+    private func encryptedFile(
+        id: String,
+        name: String,
+        folder: Bool = false,
+        parentID: String,
+        trashed: Bool = true,
+        trashedAt: Date? = Date(timeIntervalSince1970: 1_800_000_000),
+        size: Int64 = 100
+    ) throws -> DriveFile {
+        try DriveFile(
+            id: id,
+            name: crypt.encryptName(name),
+            mimeType: folder ? DriveFile.folderMimeType : "application/octet-stream",
+            size: folder ? nil : size,
+            modifiedTime: Date(timeIntervalSince1970: 1_700_000_000),
+            parents: [parentID],
+            trashed: trashed,
+            trashedTime: trashed ? trashedAt : nil,
+            explicitlyTrashed: trashed
+        )
+    }
+
+    func testListingDecryptsNamesAndOriginalPath() async throws {
+        let service = MockTrashService()
+        let folder = try encryptedFile(
+            id: "folder-1",
+            name: "사진",
+            folder: true,
+            parentID: vaultRootID
+        )
+        let photo = try encryptedFile(
+            id: "file-1",
+            name: "여행 사진.jpg",
+            parentID: "folder-1",
+            trashedAt: Date(timeIntervalSince1970: 1_800_100_000)
+        )
+        var undecryptable = try encryptedFile(
+            id: "file-2",
+            name: "메모.txt",
+            parentID: vaultRootID,
+            trashedAt: Date(timeIntervalSince1970: 1_800_200_000)
+        )
+        undecryptable.name = "not-a-valid-encrypted-name!!"
+        service.trashedFiles = [folder, photo, undecryptable]
+
+        let engine = VaultTrashEngine(
+            service: service,
+            crypt: crypt,
+            vaultRootID: vaultRootID
+        )
+        let listing = try await engine.loadListing()
+        XCTAssertEqual(listing.totalCount, 3)
+        XCTAssertFalse(listing.isTruncated)
+        XCTAssertEqual(listing.undecryptableCount, 1)
+        // 삭제 시각 최신순
+        XCTAssertEqual(listing.items.map(\.id), ["file-2", "file-1", "folder-1"])
+
+        let photoItem = try XCTUnwrap(listing.items.first { $0.id == "file-1" })
+        XCTAssertEqual(photoItem.decryptedName, "여행 사진.jpg")
+        XCTAssertEqual(photoItem.originalPath, "/사진/여행 사진.jpg")
+        XCTAssertEqual(photoItem.size, 100)
+        XCTAssertNotNil(photoItem.trashedAt)
+
+        let broken = try XCTUnwrap(listing.items.first { $0.id == "file-2" })
+        XCTAssertNil(broken.decryptedName)
+        XCTAssertEqual(broken.displayName, "복호화할 수 없는 항목")
+        XCTAssertFalse(broken.displayName.contains("not-a-valid"))
+    }
+
+    func testListingTruncationAndDepthLimit() async throws {
+        let service = MockTrashService()
+        service.trashedFiles = try (0 ..< 5).map { index in
+            try encryptedFile(
+                id: "file-\(index)",
+                name: "파일\(index).txt",
+                parentID: vaultRootID,
+                trashedAt: Date(timeIntervalSince1970: Double(1_800_000_000 + index))
+            )
+        }
+        let engine = VaultTrashEngine(
+            service: service,
+            crypt: crypt,
+            vaultRootID: vaultRootID,
+            maximumItemCount: 3
+        )
+        let listing = try await engine.loadListing()
+        XCTAssertEqual(listing.totalCount, 5)
+        XCTAssertEqual(listing.items.count, 3)
+        XCTAssertTrue(listing.isTruncated)
+        XCTAssertEqual(VaultTrashEngine.maximumItemCount, 20_000)
+        XCTAssertEqual(VaultTrashEngine.maximumDepth, 60)
+    }
+
+    func testRestoreConflictNeverOverwrites() async throws {
+        let service = MockTrashService()
+        let trashedMemo = try encryptedFile(
+            id: "file-1",
+            name: "메모.txt",
+            parentID: vaultRootID
+        )
+        let existingMemo = try encryptedFile(
+            id: "file-2",
+            name: "메모.txt",
+            parentID: vaultRootID,
+            trashed: false
+        )
+        service.trashedFiles = [trashedMemo]
+        service.childrenByParent[vaultRootID] = [existingMemo]
+        let engine = VaultTrashEngine(service: service, crypt: crypt, vaultRootID: vaultRootID)
+        let listing = try await engine.loadListing()
+
+        let failed = await engine.restore(items: listing.items, policy: .failOnConflict)
+        XCTAssertTrue(failed.succeededIDs.isEmpty)
+        XCTAssertEqual(failed.failures.count, 1)
+        XCTAssertTrue(service.restoredIDs.isEmpty)
+        XCTAssertTrue(service.deletedIDs.isEmpty)
+
+        let keptBoth = await engine.restore(items: listing.items, policy: .keepBoth)
+        XCTAssertEqual(keptBoth.succeededIDs, ["file-1"])
+        XCTAssertEqual(service.restoredIDs, ["file-1"])
+        let renamed = try XCTUnwrap(service.renamedNames["file-1"])
+        XCTAssertEqual(try crypt.decryptName(renamed), "메모 (1).txt")
+    }
+
+    func testRestoreWithoutConflictAndDeleteAndEmpty() async throws {
+        let service = MockTrashService()
+        service.trashedFiles = try [
+            encryptedFile(id: "file-1", name: "메모.txt", parentID: vaultRootID),
+            encryptedFile(id: "file-2", name: "사진.jpg", parentID: vaultRootID),
+        ]
+        service.childrenByParent[vaultRootID] = []
+        let engine = VaultTrashEngine(service: service, crypt: crypt, vaultRootID: vaultRootID)
+        let listing = try await engine.loadListing()
+
+        let restored = await engine.restore(items: [listing.items[0]])
+        XCTAssertTrue(restored.isFullySuccessful)
+        let deleted = await engine.deletePermanently(items: [listing.items[1]])
+        XCTAssertTrue(deleted.isFullySuccessful)
+        XCTAssertEqual(service.deletedIDs.count, 1)
+        try await engine.emptyTrash()
+        XCTAssertEqual(service.emptyTrashCallCount, 1)
+    }
+
+    func testUndecryptableRestoreUsesEncryptedNameConflictCheck() async throws {
+        let service = MockTrashService()
+        var broken = try encryptedFile(id: "file-1", name: "메모.txt", parentID: vaultRootID)
+        broken.name = "broken-encrypted-name"
+        service.trashedFiles = [broken]
+        service.childrenByParent[vaultRootID] = []
+        let engine = VaultTrashEngine(service: service, crypt: crypt, vaultRootID: vaultRootID)
+        let listing = try await engine.loadListing()
+        let result = await engine.restore(items: listing.items)
+        XCTAssertTrue(result.isFullySuccessful)
+
+        // 같은 암호화 이름의 형제가 있으면 충돌로 막습니다.
+        var sibling = broken
+        sibling.id = "file-2"
+        sibling.trashed = false
+        service.childrenByParent[vaultRootID] = [sibling]
+        let blocked = await engine.restore(items: listing.items)
+        XCTAssertEqual(blocked.failures.count, 1)
+    }
+
+    func testDeepChainExceedsDepthAndBlocksRestore() async throws {
+        let service = MockTrashService()
+        var files: [DriveFile] = []
+        var parentID = vaultRootID
+        for depth in 0 ... 62 {
+            let id = "folder-\(depth)"
+            try files.append(
+                encryptedFile(
+                    id: id,
+                    name: "폴더\(depth)",
+                    folder: true,
+                    parentID: parentID
+                )
+            )
+            parentID = id
+        }
+        service.trashedFiles = files
+        let engine = VaultTrashEngine(service: service, crypt: crypt, vaultRootID: vaultRootID)
+        let listing = try await engine.loadListing()
+        let deepest = try XCTUnwrap(listing.items.first { $0.id == "folder-62" })
+        XCTAssertGreaterThan(deepest.depth, VaultTrashEngine.maximumDepth)
+        let result = await engine.restore(items: [deepest])
+        XCTAssertEqual(result.failures.count, 1)
+        XCTAssertTrue(service.restoredIDs.isEmpty)
+    }
+
+    func testRecentMarkers() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let item = VaultTrashItem(
+            id: "file-1",
+            decryptedName: "메모.txt",
+            originalPath: "/메모.txt",
+            isDirectory: false,
+            trashedAt: now.addingTimeInterval(-3_600),
+            encryptedName: "encrypted"
+        )
+        let marker = try XCTUnwrap(TrashActivityMarker.recentlyDeleted(item: item))
+        XCTAssertEqual(marker.kind, .deleted)
+        XCTAssertTrue(marker.isRecent(now: now))
+        XCTAssertFalse(marker.isRecent(now: now.addingTimeInterval(25 * 3_600)))
+    }
+}

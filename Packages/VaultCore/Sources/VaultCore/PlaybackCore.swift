@@ -1,0 +1,301 @@
+import Foundation
+
+// MARK: - 이어보기 위치
+
+/// 항목별 재생 이어보기 위치를 보관합니다.
+///
+/// 5초 미만 위치와 끝에서 10초 이내 위치는 저장하지 않고 기존 기록도
+/// 지웁니다(처음부터 다시 보거나 다 본 것으로 취급).
+public struct PlaybackResumeStore: Codable, Equatable, Sendable {
+    /// 이 시간보다 앞 위치는 이어보기로 저장하지 않습니다.
+    public static let minimumResumePosition: Double = 5
+    /// 끝에서 이 시간 이내면 다 본 것으로 보고 기록을 지웁니다.
+    public static let endThreshold: Double = 10
+
+    public private(set) var positions: [String: Double]
+
+    public init() {
+        positions = [:]
+    }
+
+    public mutating func save(itemID: String, position: Double, duration: Double) {
+        guard position.isFinite, duration.isFinite, duration > 0,
+              position >= Self.minimumResumePosition,
+              duration - position > Self.endThreshold
+        else {
+            positions[itemID] = nil
+            return
+        }
+        positions[itemID] = position
+    }
+
+    /// 이어볼 위치입니다. 기록이 없거나 지금 길이에 비춰 유효하지 않으면 `nil`입니다.
+    public func resumePosition(itemID: String, duration: Double) -> Double? {
+        guard let position = positions[itemID],
+              position.isFinite, duration.isFinite, duration > 0,
+              position >= Self.minimumResumePosition,
+              duration - position > Self.endThreshold
+        else {
+            return nil
+        }
+        return position
+    }
+
+    public mutating func clear(itemID: String) {
+        positions[itemID] = nil
+    }
+
+    public func encoded() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return try encoder.encode(self)
+    }
+
+    public static func decoded(from data: Data) throws -> PlaybackResumeStore {
+        try JSONDecoder().decode(PlaybackResumeStore.self, from: data)
+    }
+}
+
+// MARK: - 재생 설정
+
+/// 재생 속도·자막·오디오 트랙 선택입니다.
+public struct PlaybackPreferences: Codable, Equatable, Sendable {
+    /// 지원하는 재생 속도 목록입니다.
+    public static let supportedRates: [Double] = [0.5, 0.75, 1, 1.25, 1.5, 2]
+
+    public private(set) var rate: Double
+    public var subtitleTrackID: String?
+    public var audioTrackID: String?
+
+    public init(rate: Double = 1, subtitleTrackID: String? = nil, audioTrackID: String? = nil) {
+        self.rate = Self.snappedRate(rate)
+        self.subtitleTrackID = subtitleTrackID
+        self.audioTrackID = audioTrackID
+    }
+
+    /// 지원 목록 중 가장 가까운 속도로 맞춥니다. 동률이면 느린 쪽을 고릅니다.
+    public mutating func setRate(_ newRate: Double) {
+        guard newRate.isFinite else { return }
+        rate = Self.snappedRate(newRate)
+    }
+
+    private static func snappedRate(_ candidate: Double) -> Double {
+        guard candidate.isFinite else { return 1 }
+        var best = supportedRates[0]
+        for supported in supportedRates where abs(supported - candidate) < abs(best - candidate) {
+            best = supported
+        }
+        return best
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case rate
+        case subtitleTrackID
+        case audioTrackID
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        // 저장된 값이 목록 밖이어도 읽을 때 가장 가까운 지원 속도로 맞춥니다.
+        rate = try Self.snappedRate(container.decodeIfPresent(Double.self, forKey: .rate) ?? 1)
+        subtitleTrackID = try container.decodeIfPresent(String.self, forKey: .subtitleTrackID)
+        audioTrackID = try container.decodeIfPresent(String.self, forKey: .audioTrackID)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(rate, forKey: .rate)
+        try container.encodeIfPresent(subtitleTrackID, forKey: .subtitleTrackID)
+        try container.encodeIfPresent(audioTrackID, forKey: .audioTrackID)
+    }
+}
+
+// MARK: - 갤러리 탐색
+
+/// 사진 갤러리에서 현재 위치와 앞뒤 이동을 관리합니다.
+public struct GalleryNavigationState: Equatable, Sendable {
+    public let itemIDs: [String]
+    public private(set) var index: Int
+
+    /// 시작 인덱스는 유효 범위로 잘립니다. 빈 목록이면 인덱스는 0입니다.
+    public init(itemIDs: [String], startingAt index: Int = 0) {
+        self.itemIDs = itemIDs
+        if itemIDs.isEmpty {
+            self.index = 0
+        } else {
+            self.index = min(max(0, index), itemIDs.count - 1)
+        }
+    }
+
+    /// 특정 항목에서 시작합니다. 목록에 없으면 첫 항목에서 시작합니다.
+    public init(itemIDs: [String], startingAtID id: String?) {
+        let start = id.flatMap { itemIDs.firstIndex(of: $0) } ?? 0
+        self.init(itemIDs: itemIDs, startingAt: start)
+    }
+
+    public var currentID: String? {
+        guard itemIDs.indices.contains(index) else { return nil }
+        return itemIDs[index]
+    }
+
+    public var canGoNext: Bool {
+        index + 1 < itemIDs.count
+    }
+
+    public var canGoPrevious: Bool {
+        index > 0 && !itemIDs.isEmpty
+    }
+
+    /// 다음 항목으로 이동하면 `true`, 끝이라 못 움직이면 `false`입니다.
+    @discardableResult
+    public mutating func goNext() -> Bool {
+        guard canGoNext else { return false }
+        index += 1
+        return true
+    }
+
+    @discardableResult
+    public mutating func goPrevious() -> Bool {
+        guard canGoPrevious else { return false }
+        index -= 1
+        return true
+    }
+
+    /// 항목 ID로 바로 이동합니다. 목록에 없으면 `false`이고 위치는 그대로입니다.
+    @discardableResult
+    public mutating func goTo(id: String) -> Bool {
+        guard let target = itemIDs.firstIndex(of: id) else { return false }
+        index = target
+        return true
+    }
+}
+
+// MARK: - 재생 캐시 정책
+
+/// 재생(다운로드) 캐시 용량 선택지입니다(PRD 5.10: 5/10/20/50GB/무제한).
+public enum PlaybackCacheCapacity: CaseIterable, Codable, Equatable, Hashable, Sendable {
+    case gigabytes5
+    case gigabytes10
+    case gigabytes20
+    case gigabytes50
+    case unlimited
+
+    /// 바이트 단위 상한입니다. 무제한이면 `nil`입니다(1GB = 1024³바이트).
+    public var byteCount: Int64? {
+        switch self {
+        case .gigabytes5:
+            5 * 1_024 * 1_024 * 1_024
+        case .gigabytes10:
+            10 * 1_024 * 1_024 * 1_024
+        case .gigabytes20:
+            20 * 1_024 * 1_024 * 1_024
+        case .gigabytes50:
+            50 * 1_024 * 1_024 * 1_024
+        case .unlimited:
+            nil
+        }
+    }
+
+    public var koreanTitle: String {
+        switch self {
+        case .gigabytes5:
+            "5GB"
+        case .gigabytes10:
+            "10GB"
+        case .gigabytes20:
+            "20GB"
+        case .gigabytes50:
+            "50GB"
+        case .unlimited:
+            "무제한"
+        }
+    }
+}
+
+/// 재생 캐시 만료 기간 선택지입니다(PRD 5.10: 1시간/1일/7일).
+public enum PlaybackCacheExpiry: CaseIterable, Codable, Equatable, Hashable, Sendable {
+    case hour
+    case day
+    case week
+
+    public var timeInterval: TimeInterval {
+        switch self {
+        case .hour:
+            3_600
+        case .day:
+            86_400
+        case .week:
+            604_800
+        }
+    }
+
+    public var koreanTitle: String {
+        switch self {
+        case .hour:
+            "1시간"
+        case .day:
+            "1일"
+        case .week:
+            "7일"
+        }
+    }
+}
+
+/// 재생 캐시 항목 하나의 메타데이터입니다.
+public struct PlaybackCacheEntry: Codable, Equatable, Sendable {
+    public var itemID: String
+    public var byteCount: Int64
+    public var lastAccessAt: Date
+
+    public init(itemID: String, byteCount: Int64, lastAccessAt: Date) {
+        self.itemID = itemID
+        self.byteCount = byteCount
+        self.lastAccessAt = lastAccessAt
+    }
+}
+
+/// 재생 캐시 축출 정책입니다. 만료된 항목을 먼저, 그다음 용량 초과분을
+/// 오래된 순(LRU)으로 축출합니다.
+public enum PlaybackCachePolicy {
+    /// 축출할 항목들을 축출 순서대로 돌려줍니다.
+    public static func entriesToEvict(
+        entries: [PlaybackCacheEntry],
+        capacity: PlaybackCacheCapacity,
+        expiry: PlaybackCacheExpiry,
+        now: Date
+    ) -> [PlaybackCacheEntry] {
+        let expiryCutoff = now.addingTimeInterval(-expiry.timeInterval)
+        let lruOrder = entries.indices.sorted { lhs, rhs in
+            if entries[lhs].lastAccessAt != entries[rhs].lastAccessAt {
+                return entries[lhs].lastAccessAt < entries[rhs].lastAccessAt
+            }
+            return entries[lhs].itemID < entries[rhs].itemID
+        }
+
+        var evictedIndices = Set<Int>()
+        var evicted: [PlaybackCacheEntry] = []
+
+        // 1) 만료된 항목 먼저 축출합니다(마지막 접근이 만료 기준 시각 이하).
+        for index in lruOrder where entries[index].lastAccessAt <= expiryCutoff {
+            evictedIndices.insert(index)
+            evicted.append(entries[index])
+        }
+
+        // 2) 남은 항목이 용량을 넘으면 오래된 순으로 축출합니다.
+        if let capacityByteCount = capacity.byteCount {
+            var remainingByteCount = entries.indices
+                .filter { !evictedIndices.contains($0) }
+                .reduce(Int64(0)) { $0 + max(0, entries[$1].byteCount) }
+            for index in lruOrder where !evictedIndices.contains(index) {
+                if remainingByteCount <= capacityByteCount {
+                    break
+                }
+                remainingByteCount -= max(0, entries[index].byteCount)
+                evictedIndices.insert(index)
+                evicted.append(entries[index])
+            }
+        }
+
+        return evicted
+    }
+}

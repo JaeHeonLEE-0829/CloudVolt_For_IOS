@@ -1,0 +1,282 @@
+import SwiftUI
+import VaultCore
+
+/// 보관함 탐색기 루트입니다. iPhone은 4탭, iPad는 3컬럼으로 적응합니다.
+public struct VaultBrowserRootView: View {
+    @State private var viewModel: BrowserViewModel
+    @State private var searchViewModel: SearchViewModel
+    @State private var trashViewModel: TrashViewModel
+    @State private var transferViewModel: TransferViewModel
+    @State private var selectedTab: BrowserTab = .vault
+    @State private var showsInspector = false
+
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.colorScheme) private var colorScheme
+
+    public init(
+        viewModel: BrowserViewModel = BrowserViewModel(),
+        searchViewModel: SearchViewModel = SearchViewModel(),
+        trashViewModel: TrashViewModel = TrashViewModel(),
+        transferViewModel: TransferViewModel = TransferViewModel()
+    ) {
+        _viewModel = State(initialValue: viewModel)
+        _searchViewModel = State(initialValue: searchViewModel)
+        _trashViewModel = State(initialValue: trashViewModel)
+        _transferViewModel = State(initialValue: transferViewModel)
+    }
+
+    /// 검색 결과 점프: 보관함 탭으로 돌아가 원본 폴더를 열고 항목을 선택합니다.
+    private func handleJump(_ target: SearchJumpTarget) {
+        selectedTab = .vault
+        viewModel.jump(to: target)
+    }
+
+    public var body: some View {
+        Group {
+            if horizontalSizeClass == .compact {
+                compactTabs
+            } else {
+                regularSplitView
+            }
+        }
+        .tint(CloudVaultDesignTokens.primaryAccent(for: colorScheme))
+        .overlay(alignment: .bottom) {
+            // 전송 탭 밖에서도 진행 상황을 볼 수 있는 미니 바입니다.
+            if selectedTab != .transfers, transferViewModel.miniBarState.isVisible {
+                MiniTransferBar(state: transferViewModel.miniBarState) {
+                    selectedTab = .transfers
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, horizontalSizeClass == .compact ? 64 : 16)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: transferViewModel.miniBarState.isVisible)
+        .task {
+            transferViewModel.startPolling()
+        }
+    }
+
+    private var compactTabs: some View {
+        TabView(selection: $selectedTab) {
+            NavigationStack {
+                BrowserContentView(
+                    viewModel: viewModel,
+                    searchViewModel: searchViewModel,
+                    showsInspector: $showsInspector,
+                    onJump: handleJump
+                )
+            }
+            .tabItem {
+                Label(BrowserTab.vault.koreanTitle, systemImage: BrowserTab.vault.systemImage)
+            }
+            .tag(BrowserTab.vault)
+
+            NavigationStack {
+                FavoritesView(viewModel: viewModel)
+            }
+            .tabItem {
+                Label(BrowserTab.favorites.koreanTitle, systemImage: BrowserTab.favorites.systemImage)
+            }
+            .tag(BrowserTab.favorites)
+
+            NavigationStack {
+                TransferListView(viewModel: transferViewModel)
+            }
+            .tabItem {
+                Label(BrowserTab.transfers.koreanTitle, systemImage: BrowserTab.transfers.systemImage)
+            }
+            .tag(BrowserTab.transfers)
+
+            NavigationStack {
+                VaultMoreWithPlaybackCacheView(
+                    searchViewModel: searchViewModel,
+                    trashViewModel: trashViewModel,
+                    onJump: handleJump
+                )
+            }
+            .tabItem {
+                Label(BrowserTab.more.koreanTitle, systemImage: BrowserTab.more.systemImage)
+            }
+            .tag(BrowserTab.more)
+        }
+    }
+
+    private var regularSplitView: some View {
+        NavigationSplitView {
+            List(selection: $selectedTab) {
+                Section("보관함") {
+                    ForEach(viewModel.folderTree) { folder in
+                        Button {
+                            selectedTab = .vault
+                            viewModel.navigate(to: folder.path)
+                        } label: {
+                            Label(folder.name, systemImage: "folder.fill")
+                        }
+                        .accessibilityLabel("\(folder.name) 폴더 열기")
+                    }
+                }
+                Section {
+                    ForEach(BrowserTab.allCases, id: \.self) { tab in
+                        Label(tab.koreanTitle, systemImage: tab.systemImage)
+                            .tag(tab)
+                    }
+                }
+            }
+            .navigationTitle("CloudVault")
+        } content: {
+            switch selectedTab {
+            case .vault:
+                BrowserContentView(
+                    viewModel: viewModel,
+                    searchViewModel: searchViewModel,
+                    showsInspector: $showsInspector,
+                    onJump: handleJump
+                )
+            case .favorites:
+                FavoritesView(viewModel: viewModel)
+            case .transfers:
+                TransferListView(viewModel: transferViewModel)
+            case .more:
+                VaultMoreWithPlaybackCacheView(
+                    searchViewModel: searchViewModel,
+                    trashViewModel: trashViewModel,
+                    onJump: handleJump
+                )
+            }
+        } detail: {
+            BrowserInspectorView(viewModel: viewModel)
+        }
+        .inspector(isPresented: $showsInspector) {
+            BrowserInspectorView(viewModel: viewModel)
+                .inspectorColumnWidth(min: 240, ideal: 300, max: 420)
+        }
+    }
+}
+
+struct BrowserPlaceholderView: View {
+    let title: String
+    let systemImage: String
+    let message: String
+
+    var body: some View {
+        ContentUnavailableView {
+            Label(title, systemImage: systemImage)
+        } description: {
+            Text(message)
+        }
+        .navigationTitle(title)
+    }
+}
+
+/// 우측 인스펙터입니다. 선택 항목 속성을 보여줍니다.
+struct BrowserInspectorView: View {
+    @Bindable var viewModel: BrowserViewModel
+
+    var body: some View {
+        Group {
+            if viewModel.selectedItems.isEmpty {
+                ContentUnavailableView {
+                    Label("선택한 항목 없음", systemImage: "info.circle")
+                } description: {
+                    Text("파일이나 폴더를 선택하면 속성이 여기에 표시돼요.")
+                }
+            } else {
+                Form {
+                    Section("선택") {
+                        LabeledContent("파일", value: "\(viewModel.selectionSummary.fileCount)개")
+                        LabeledContent("폴더", value: "\(viewModel.selectionSummary.folderCount)개")
+                        LabeledContent(
+                            "총 크기",
+                            value: ByteCountFormatter.string(
+                                fromByteCount: viewModel.selectionSummary.totalBytes,
+                                countStyle: .file
+                            )
+                        )
+                    }
+                    if viewModel.selectedItems.count == 1, let item = viewModel.selectedItems.first {
+                        Section("항목") {
+                            LabeledContent("이름", value: item.name)
+                            LabeledContent("종류", value: item.kind.koreanTitle)
+                            LabeledContent("위치", value: item.path)
+                            if let modifiedAt = item.modifiedAt {
+                                LabeledContent(
+                                    "수정일",
+                                    value: modifiedAt.formatted(date: .abbreviated, time: .shortened)
+                                )
+                            }
+                            if let location = item.lastDownloadLocation {
+                                LabeledContent("최근 다운로드 위치", value: location)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("속성")
+    }
+}
+
+/// 즐겨찾기 화면입니다.
+struct FavoritesView: View {
+    @Bindable var viewModel: BrowserViewModel
+    @State private var newFolderName = ""
+    @State private var showsCreateFolder = false
+
+    var body: some View {
+        List {
+            Section {
+                Text("즐겨찾기는 이 기기에만 저장되며, 보관함의 파일은 바뀌지 않습니다.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Section("폴더") {
+                if viewModel.favorites.folders.isEmpty {
+                    Text("아직 즐겨찾기 폴더가 없어요.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(viewModel.favorites.folders) { folder in
+                    Label(folder.name, systemImage: "folder.fill")
+                        .foregroundStyle(CloudVaultDesignTokens.favoriteStar)
+                        .accessibilityLabel("즐겨찾기 폴더 \(folder.name)")
+                }
+            }
+            Section("항목") {
+                if viewModel.favorites.items.isEmpty {
+                    Text("보관함에서 별을 눌러 항목을 등록해 보세요.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(viewModel.favorites.items) { reference in
+                    Label {
+                        VStack(alignment: .leading) {
+                            Text(VaultPath.lastComponent(of: reference.itemPath))
+                            Text(reference.itemPath)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: "star.fill")
+                            .foregroundStyle(CloudVaultDesignTokens.favoriteStar)
+                    }
+                }
+            }
+        }
+        .navigationTitle("즐겨찾기")
+        .toolbar {
+            Button {
+                showsCreateFolder = true
+            } label: {
+                Label("새 폴더", systemImage: "folder.badge.plus")
+            }
+            .keyboardShortcut("n", modifiers: [.command, .shift])
+        }
+        .alert("새 즐겨찾기 폴더", isPresented: $showsCreateFolder) {
+            TextField("폴더 이름", text: $newFolderName)
+            Button("취소", role: .cancel) { newFolderName = "" }
+            Button("만들기") {
+                viewModel.createFavoriteFolder(named: newFolderName)
+                newFolderName = ""
+            }
+        }
+    }
+}

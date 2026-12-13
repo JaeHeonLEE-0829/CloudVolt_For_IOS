@@ -1,0 +1,216 @@
+import SwiftUI
+import VaultCore
+
+/// 재생 캐시 설정 화면입니다. 용량(5/10/20/50GB/무제한)과 만료(1시간/1일/7일)를
+/// 고르고, 사용량을 확인하고, 캐시를 비울 수 있습니다.
+///
+/// 실제 캐시 저장소 연결은 부모 통합 단계에서 콜백과 표시 값으로 채웁니다.
+public struct PlaybackCacheSettingsView: View {
+    @State private var capacity: PlaybackCacheCapacity
+    @State private var expiry: PlaybackCacheExpiry
+    @State private var usedBytes: Int64
+    @State private var showsClearConfirmation = false
+    @State private var isClearing = false
+
+    var locationText: String
+    var freeSpaceText: String
+    var onCapacityChange: ((PlaybackCacheCapacity) -> Void)?
+    var onExpiryChange: ((PlaybackCacheExpiry) -> Void)?
+    var onClear: (() async -> Void)?
+
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    public init(
+        capacity: PlaybackCacheCapacity? = nil,
+        expiry: PlaybackCacheExpiry? = nil,
+        usedBytes: Int64 = 0,
+        locationText: String = "App Group 캐시 (연결 후 표시)",
+        freeSpaceText: String = "연결 후 표시",
+        onCapacityChange: ((PlaybackCacheCapacity) -> Void)? = nil,
+        onExpiryChange: ((PlaybackCacheExpiry) -> Void)? = nil,
+        onClear: (() async -> Void)? = nil
+    ) {
+        _capacity = State(initialValue: capacity ?? Self.defaultCapacity)
+        _expiry = State(initialValue: expiry ?? Self.defaultExpiry)
+        _usedBytes = State(initialValue: usedBytes)
+        self.locationText = locationText
+        self.freeSpaceText = freeSpaceText
+        self.onCapacityChange = onCapacityChange
+        self.onExpiryChange = onExpiryChange
+        self.onClear = onClear
+    }
+
+    /// 기본 용량은 10GB입니다.
+    private static var defaultCapacity: PlaybackCacheCapacity {
+        .gigabytes10
+    }
+
+    /// 기본 만료는 1일입니다.
+    private static var defaultExpiry: PlaybackCacheExpiry {
+        .day
+    }
+
+    public var body: some View {
+        Form {
+            Section {
+                LabeledContent("사용량", value: usedText)
+                if let fraction = usageFraction {
+                    ProgressView(value: fraction) {
+                        Text("캐시 사용 비율")
+                    }
+                    .accessibilityLabel("캐시 사용 비율")
+                    .accessibilityValue("\(Int((fraction * 100).rounded()))퍼센트")
+                }
+                LabeledContent("저장 위치", value: locationText)
+                LabeledContent("기기 여유 공간", value: freeSpaceText)
+            } header: {
+                Text("현재 상태")
+            } footer: {
+                Text("재생 캐시는 이 기기에만 저장되며, 보관함의 원본 파일은 바뀌지 않아요.")
+            }
+
+            Section {
+                Picker("최대 용량", selection: $capacity) {
+                    ForEach(PlaybackCacheCapacity.allCases, id: \.koreanTitle) { option in
+                        Text(option.koreanTitle).tag(option)
+                    }
+                }
+                .accessibilityLabel("재생 캐시 최대 용량")
+
+                Picker("만료 기간", selection: $expiry) {
+                    ForEach(PlaybackCacheExpiry.allCases, id: \.koreanTitle) { option in
+                        Text(option.koreanTitle).tag(option)
+                    }
+                }
+                .accessibilityLabel("재생 캐시 만료 기간")
+            } header: {
+                Text("설정")
+            } footer: {
+                Text("용량을 넘거나 만료 기간이 지난 캐시는 오래된 것부터 자동으로 지워져요.")
+            }
+
+            Section {
+                Button(role: .destructive) {
+                    showsClearConfirmation = true
+                } label: {
+                    if isClearing {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text("비우는 중…")
+                        }
+                    } else {
+                        Label("재생 캐시 비우기", systemImage: "trash")
+                    }
+                }
+                .disabled(isClearing || usedBytes == 0)
+                .accessibilityLabel("재생 캐시 비우기")
+            }
+        }
+        .frame(maxWidth: horizontalSizeClass == .regular ? 640 : .infinity)
+        .frame(maxWidth: .infinity)
+        .navigationTitle("재생 캐시")
+        #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+        #endif
+            .onChange(of: capacity) { _, newValue in
+                onCapacityChange?(newValue)
+            }
+            .onChange(of: expiry) { _, newValue in
+                onExpiryChange?(newValue)
+            }
+            .confirmationDialog(
+                "재생 캐시를 비울까요?",
+                isPresented: $showsClearConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("비우기", role: .destructive) {
+                    Task {
+                        isClearing = true
+                        await onClear?()
+                        usedBytes = 0
+                        isClearing = false
+                    }
+                }
+                Button("취소", role: .cancel) {}
+            } message: {
+                Text("내려받아 둔 재생 데이터만 지워져요. 보관함의 원본 파일은 그대로예요.")
+            }
+    }
+
+    private var usedText: String {
+        let used = ByteCountFormatter.string(fromByteCount: usedBytes, countStyle: .file)
+        if let byteCount = capacity.byteCount {
+            let total = ByteCountFormatter.string(fromByteCount: byteCount, countStyle: .file)
+            return "\(used) / \(total)"
+        }
+        return "\(used) / 무제한"
+    }
+
+    private var usageFraction: Double? {
+        guard let byteCount = capacity.byteCount, byteCount > 0 else {
+            return nil
+        }
+        return min(1, max(0, Double(usedBytes) / Double(byteCount)))
+    }
+}
+
+/// 더보기 화면에 재생 캐시 진입 행을 얹은 래퍼입니다.
+///
+/// `VaultMoreView` 본체는 `SearchTrashViews.swift`에 있어 이 작업의 소유
+/// 범위 밖이므로, `BrowserViews.swift` 연결 지점에서 이 래퍼로 감싸
+/// 진입 행을 추가합니다. 통합 단계에서 목록 안으로 옮길 수 있습니다.
+struct VaultMoreWithPlaybackCacheView: View {
+    @Bindable var searchViewModel: SearchViewModel
+    @Bindable var trashViewModel: TrashViewModel
+    var onJump: (SearchJumpTarget) -> Void
+
+    var body: some View {
+        VaultMoreView(
+            searchViewModel: searchViewModel,
+            trashViewModel: trashViewModel,
+            onJump: onJump
+        )
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 8) {
+                moreLink(title: "압축 해제", systemImage: "archivebox") {
+                    ArchiveExtractView()
+                }
+                moreLink(title: "무결성 검증", systemImage: "checkmark.shield") {
+                    IntegrityVerifyView()
+                }
+                moreLink(title: "MEGA 마이그레이션", systemImage: "arrow.triangle.2.circlepath") {
+                    MegaMigrationView()
+                }
+                moreLink(title: "재생 캐시", systemImage: "play.rectangle.on.rectangle") {
+                    PlaybackCacheSettingsView()
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 12)
+        }
+    }
+
+    private func moreLink(
+        title: String,
+        systemImage: String,
+        @ViewBuilder destination: () -> some View
+    ) -> some View {
+        NavigationLink {
+            destination()
+        } label: {
+            HStack(spacing: 12) {
+                Label(title, systemImage: systemImage)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(title) 열기")
+    }
+}

@@ -145,4 +145,5 @@ extension UInt32 {
         (self << amount) | (self >> (32 - amount))
     }
 }
+
 // swiftlint:enable identifier_name

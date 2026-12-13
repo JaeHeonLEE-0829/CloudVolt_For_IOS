@@ -37,7 +37,7 @@
 - **목표**: 데스크톱 `CloudVault`와 바이트 단위로 100% 호환되는 암복호화 코어 완성.
 - **작업 내용**:
   1. `scrypt(N=16384, r=8, p=1, dkLen=80)` 키 파생 (`password2` 빈 값일 때 rclone 표준 기본 16B 솔트 적용).
-  2. 파일명/폴더명 암복호화: 입력 전 **Unicode NFC 정규화 강제** → PKCS#7(16B) → AES-256-EME → Base32 lowercase 무패딩 (`filename_encryption=standard`, `directory_name_encryption=true`).
+  2. 파일명/폴더명 암복호화: 입력 전 **Unicode NFC 정규화 강제** → PKCS#7(16B) → AES-256-EME → base32hex(`0-9a-v`) lowercase 무패딩 (`filename_encryption=standard`, `directory_name_encryption=true`).
   3. 파일 내용 암복호화: `RCLONE\0\0` 32B 헤더 + 64KiB SecretBox 청크 + 16B Poly1305 태그 + 24B 리틀엔디언 논스 증가 + O(1) 임의 오프셋 Range Seek 복호화.
   4. `rclone obscure` 암복호화 및 `CloudVault-복구키트.txt` 양방향 파서/생성기.
   5. 단위 테스트 + 환경에 `rclone` CLI가 있으면 **실제 `rclone` 바이너리와의 양방향 바이트 대조 오라클 테스트**(한글 NFC/NFD, 0B, 64KiB 경계, 다중 청크, Range Seek, 변조 태그 인증 실패).

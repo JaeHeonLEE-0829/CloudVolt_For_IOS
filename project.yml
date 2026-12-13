@@ -50,6 +50,14 @@ targets:
         CFBundlePackageType: APPL
         CFBundleInfoDictionaryVersion: "6.0"
         LSRequiresIPhoneOS: true
+        NSCameraUsageDescription: 복구 키트 QR 코드를 스캔하기 위해 카메라를 사용합니다.
+        NSFaceIDUsageDescription: CloudVault 잠금을 풀기 위해 Face ID로 본인 확인을 합니다.
+        UIBackgroundModes:
+          - processing
+          - audio
+        BGTaskSchedulerPermittedIdentifiers:
+          - local.cloudvault.transfer-continuation
+        NSSupportsLiveActivities: true
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
         UILaunchScreen: {}

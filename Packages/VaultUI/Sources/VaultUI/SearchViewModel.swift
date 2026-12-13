@@ -1,0 +1,185 @@
+import Foundation
+import Observation
+import VaultCore
+
+/// 검색 작업 경계입니다. 기본값은 목 데이터, 실연동은 이름 색인을 씁니다.
+public struct SearchActions: Sendable {
+    public var search: @Sendable (_ query: String, _ scope: VaultSearchScope) async throws -> [VaultSearchResult]
+    public var indexStatus: @Sendable () async -> NameIndexStatus
+    public var rebuildIndex: @Sendable () async throws -> Void
+
+    public init(
+        search: @escaping @Sendable (String, VaultSearchScope) async throws -> [VaultSearchResult],
+        indexStatus: @escaping @Sendable () async -> NameIndexStatus,
+        rebuildIndex: @escaping @Sendable () async throws -> Void
+    ) {
+        self.search = search
+        self.indexStatus = indexStatus
+        self.rebuildIndex = rebuildIndex
+    }
+
+    /// 목 액션입니다. 탐색기 목 항목을 인메모리로 검색합니다.
+    public static func mock(items: [VaultBrowserItem] = BrowserViewModel.mockItems) -> SearchActions {
+        SearchActions(
+            search: { query, scope in
+                items.compactMap { item in
+                    guard scope.contains(itemPath: item.path),
+                          let offset = SearchTextTokenizer.matchOffset(name: item.name, query: query)
+                    else {
+                        return nil
+                    }
+                    return VaultSearchResult(item: item, matchOffset: offset)
+                }
+                .sorted { $0.matchOffset < $1.matchOffset }
+            },
+            indexStatus: { .ready },
+            rebuildIndex: {}
+        )
+    }
+
+    /// 실제 로컬 FTS5 색인 액션입니다.
+    public static func live(
+        index: VaultNameIndex,
+        rebuildItems: @escaping @Sendable () async throws -> [VaultBrowserItem]
+    ) -> SearchActions {
+        SearchActions(
+            search: { query, scope in
+                try await index.search(query: query, scope: scope)
+            },
+            indexStatus: {
+                await index.status
+            },
+            rebuildIndex: {
+                try await index.rebuild(items: rebuildItems())
+            }
+        )
+    }
+}
+
+/// 검색 화면 뷰 모델입니다. 범위 칩, 최근 검색어, 결과, 폴더 점프를 다룹니다.
+@MainActor
+@Observable
+public final class SearchViewModel {
+    public var query: String = ""
+    public var scope: VaultSearchScope = .entireVault
+    /// 범위 칩에 표시할 현재 폴더 경로입니다.
+    public var currentFolderPath: String
+    public private(set) var results: [VaultSearchResult] = []
+    public private(set) var recentQueries: [String] = []
+    public private(set) var recentSearchEnabled = true
+    public private(set) var indexStatus: NameIndexStatus = .none
+    public private(set) var isSearching = false
+    public private(set) var errorMessage: String?
+    /// 사용자가 고른 점프 대상입니다. 루트 뷰가 탐색기에 반영합니다.
+    public private(set) var pendingJump: SearchJumpTarget?
+
+    @ObservationIgnored
+    private let actions: SearchActions
+    @ObservationIgnored
+    private let recentStore: RecentSearchStore
+
+    public nonisolated init(
+        currentFolderPath: String = VaultPath.root,
+        actions: SearchActions = .mock(),
+        recentStore: RecentSearchStore = RecentSearchStore(fileURL: nil)
+    ) {
+        self.currentFolderPath = VaultPath.normalized(currentFolderPath)
+        self.actions = actions
+        self.recentStore = recentStore
+    }
+
+    public var scopeOptions: [VaultSearchScope] {
+        if currentFolderPath == VaultPath.root {
+            return [.entireVault]
+        }
+        return [.folder(path: currentFolderPath), .entireVault]
+    }
+
+    public func load() async {
+        indexStatus = await actions.indexStatus()
+        recentQueries = await recentStore.queries
+        recentSearchEnabled = await recentStore.isEnabled
+    }
+
+    public func selectScope(_ newScope: VaultSearchScope) async {
+        scope = newScope
+        if !query.trimmingCharacters(in: .whitespaces).isEmpty {
+            await search(recordRecent: false)
+        }
+    }
+
+    public func search(recordRecent: Bool = true) async {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            results = []
+            return
+        }
+        isSearching = true
+        defer { isSearching = false }
+        do {
+            results = try await actions.search(trimmed, scope)
+            errorMessage = nil
+            if recordRecent {
+                try await recentStore.record(trimmed)
+                recentQueries = await recentStore.queries
+            }
+        } catch {
+            results = []
+            errorMessage = Self.koreanMessage(for: error)
+        }
+    }
+
+    public func useRecentQuery(_ recent: String) async {
+        query = recent
+        await search()
+    }
+
+    public func deleteRecentQuery(_ recent: String) async {
+        try? await recentStore.remove(query: recent)
+        recentQueries = await recentStore.queries
+    }
+
+    public func clearRecentQueries() async {
+        try? await recentStore.removeAll()
+        recentQueries = await recentStore.queries
+    }
+
+    public func setRecentSearchEnabled(_ enabled: Bool) async {
+        try? await recentStore.setEnabled(enabled)
+        recentSearchEnabled = await recentStore.isEnabled
+        recentQueries = await recentStore.queries
+    }
+
+    public func rebuildIndex() async {
+        indexStatus = .building
+        do {
+            try await actions.rebuildIndex()
+            indexStatus = await actions.indexStatus()
+            errorMessage = nil
+        } catch {
+            indexStatus = .failed
+            errorMessage = Self.koreanMessage(for: error)
+        }
+    }
+
+    /// 결과 선택 시 원본 폴더 점프 대상을 확정합니다.
+    public func jump(to result: VaultSearchResult) {
+        pendingJump = result.jumpTarget
+    }
+
+    public func consumeJump() -> SearchJumpTarget? {
+        defer { pendingJump = nil }
+        return pendingJump
+    }
+
+    public func dismissError() {
+        errorMessage = nil
+    }
+
+    private static func koreanMessage(for error: Error) -> String {
+        if let localized = error as? LocalizedError, let message = localized.errorDescription {
+            return message
+        }
+        return "검색 중 문제가 생겼어요. 잠시 후 다시 시도해 주세요."
+    }
+}

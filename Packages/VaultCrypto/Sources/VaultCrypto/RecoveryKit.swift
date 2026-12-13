@@ -112,4 +112,5 @@ public struct RecoveryKit: Sendable, Equatable {
         return String(value[value.index(after: first) ..< last])
     }
 }
+
 // swiftlint:enable cyclomatic_complexity

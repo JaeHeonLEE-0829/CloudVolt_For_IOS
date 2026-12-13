@@ -1,0 +1,161 @@
+import Foundation
+import VaultCore
+import VaultUI
+import XCTest
+
+@MainActor
+final class SafetyViewModelTests: XCTestCase {
+    func testMockLoadShowsSnapshotsAndSubscriptionAlert() async {
+        let viewModel = SafetyViewModel()
+        await viewModel.load()
+
+        XCTAssertEqual(viewModel.snapshots.count, 3)
+        XCTAssertEqual(viewModel.snapshots.first?.reason, .daily)
+        XCTAssertEqual(viewModel.subscriptionStatus.alert, .endingSoon(daysLeft: 5))
+        XCTAssertGreaterThan(viewModel.subscriptionStatus.usageFraction, 0)
+        XCTAssertLessThan(viewModel.subscriptionStatus.usageFraction, 1)
+        XCTAssertNil(viewModel.errorMessage)
+        XCTAssertFalse(viewModel.isLoading)
+    }
+
+    func testCreateSnapshotPrependsManualSnapshot() async {
+        let viewModel = SafetyViewModel()
+        await viewModel.load()
+        await viewModel.createSnapshot()
+
+        XCTAssertEqual(viewModel.snapshots.count, 4)
+        XCTAssertEqual(viewModel.snapshots.first?.reason, .manual)
+        XCTAssertEqual(viewModel.statusMessage, "백업 스냅샷을 만들었어요.")
+    }
+
+    func testDiagnosticReportPreviewAndShare() async {
+        let shared = SharedTextBox()
+        var actions = SafetyActions.mock
+        actions.shareDiagnosticReport = { text in
+            await shared.set(text)
+        }
+        let viewModel = SafetyViewModel(actions: actions)
+
+        await viewModel.shareDiagnosticReport()
+        XCTAssertEqual(viewModel.errorMessage, "먼저 진단 리포트를 만들어 주세요.")
+        viewModel.dismissError()
+
+        await viewModel.loadDiagnosticReport()
+        XCTAssertNotNil(viewModel.diagnosticReportText)
+        XCTAssertTrue(viewModel.diagnosticReportText?.contains("마스킹") == true)
+
+        await viewModel.shareDiagnosticReport()
+        let sharedText = await shared.value
+        XCTAssertEqual(sharedText, viewModel.diagnosticReportText)
+        XCTAssertNil(viewModel.errorMessage)
+    }
+
+    func testDecryptedBackupPlanAndStart() async {
+        let viewModel = SafetyViewModel()
+        XCTAssertNil(viewModel.decryptedBackupPlan)
+
+        await viewModel.loadDecryptedBackupPlan()
+        XCTAssertEqual(viewModel.decryptedBackupPlan?.itemCount, 1_248)
+        XCTAssertGreaterThan(viewModel.decryptedBackupPlan?.totalBytes ?? 0, 0)
+
+        await viewModel.startDecryptedBackup()
+        XCTAssertEqual(viewModel.statusMessage, "전체 복호화 백업을 시작했어요.")
+    }
+
+    func testStartDecryptedBackupWithEmptyPlanShowsError() async {
+        var actions = SafetyActions.mock
+        actions.loadDecryptedBackupPlan = { SafetyDecryptedBackupPlan() }
+        let viewModel = SafetyViewModel(actions: actions)
+
+        await viewModel.startDecryptedBackup()
+        XCTAssertEqual(viewModel.errorMessage, "백업할 항목이 없어요.")
+    }
+
+    func testSettingsChangesAreSaved() async {
+        let saved = SavedSettingsBox()
+        var actions = SafetyActions.mock
+        actions.saveSettings = { settings in
+            await saved.append(settings)
+        }
+        let viewModel = SafetyViewModel(actions: actions)
+
+        await viewModel.setBiometricLockEnabled(true)
+        await viewModel.setAutoLockInterval(.fiveMinutes)
+        await viewModel.setTheme(.dark)
+        await viewModel.setFontSize(.large)
+        await viewModel.setNoteAutoHideSeconds(20)
+
+        XCTAssertTrue(viewModel.settings.isBiometricLockEnabled)
+        XCTAssertEqual(viewModel.settings.autoLockInterval, .fiveMinutes)
+        XCTAssertEqual(viewModel.settings.theme, .dark)
+        XCTAssertEqual(viewModel.settings.fontSize, .large)
+        XCTAssertEqual(viewModel.settings.noteAutoHideSeconds, 20)
+        let savedSettings = await saved.values
+        XCTAssertEqual(savedSettings.count, 5)
+        XCTAssertEqual(savedSettings.last, viewModel.settings)
+    }
+
+    func testInvalidNoteAutoHideKeepsPreviousValue() async {
+        let viewModel = SafetyViewModel(
+            settings: SafetySettings(noteAutoHideSeconds: 30)
+        )
+        await viewModel.setNoteAutoHideSeconds(7)
+        XCTAssertEqual(viewModel.settings.noteAutoHideSeconds, 30)
+    }
+
+    func testSettingsSaveFailureRollsBack() async {
+        var actions = SafetyActions.mock
+        actions.saveSettings = { _ in
+            throw SafetyTestError(message: "설정을 저장하지 못했어요. 다시 시도해 주세요.")
+        }
+        let viewModel = SafetyViewModel(actions: actions)
+
+        await viewModel.setBiometricLockEnabled(true)
+        XCTAssertFalse(viewModel.settings.isBiometricLockEnabled)
+        XCTAssertEqual(
+            viewModel.errorMessage,
+            "설정을 저장하지 못했어요. 다시 시도해 주세요."
+        )
+    }
+
+    func testLoadFailureShowsKoreanFallback() async {
+        var actions = SafetyActions.mock
+        actions.loadSnapshots = {
+            throw SafetyTestError(message: "internal failure 0x2A")
+        }
+        let viewModel = SafetyViewModel(actions: actions)
+
+        await viewModel.load()
+        XCTAssertEqual(viewModel.errorMessage, "안전장치 정보를 불러오지 못했어요.")
+        XCTAssertTrue(viewModel.snapshots.isEmpty)
+    }
+
+    func testKoreanTitles() {
+        XCTAssertEqual(BackupReason.daily.safetyKoreanTitle, "일일 백업")
+        XCTAssertEqual(BackupReason.beforeRestore.safetyKoreanTitle, "복원 전 백업")
+        XCTAssertEqual(AutoLockInterval.immediate.safetyKoreanTitle, "즉시")
+        XCTAssertEqual(AutoLockInterval.fifteenMinutes.safetyKoreanTitle, "15분 뒤")
+        XCTAssertEqual(SubscriptionAlert.overQuota.safetyKoreanTitle, "저장 용량을 초과했어요")
+        XCTAssertEqual(SafetyTheme.system.koreanTitle, "시스템")
+        XCTAssertEqual(SafetyFontSize.large.koreanTitle, "크게")
+    }
+}
+
+private struct SafetyTestError: LocalizedError {
+    var message: String
+    var errorDescription: String? { message }
+}
+
+private actor SharedTextBox {
+    private(set) var value: String?
+    func set(_ text: String) {
+        value = text
+    }
+}
+
+private actor SavedSettingsBox {
+    private(set) var values: [SafetySettings] = []
+    func append(_ settings: SafetySettings) {
+        values.append(settings)
+    }
+}

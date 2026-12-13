@@ -1,19 +1,62 @@
-import FileProvider
+@preconcurrency import FileProvider
 import Foundation
 import VaultCore
 
+/// Apple `파일` 앱 통합 익스텐션입니다.
+///
+/// 실제 보관함 작업은 코어 경계 `VaultFileProviding`에 위임합니다.
+/// 이 타깃은 Tier 1(`VaultCrypto`·`DriveClient`·`VaultCore`)만 링크하며
+/// `VLCKit`/`librclone`을 절대 포함하지 않습니다(메모리 상한 준수).
+///
+/// 다운로드·업로드 본문은 코어 경계가 `Data` 단위라
+/// `FileProviderMemoryBudget.maxInMemoryDownloadBytes`를 넘는 파일은
+/// 한국어 오류로 거절하고 앱에서 열도록 안내합니다. 열거는
+/// `maxEnumerationPageSize` 단위로 나눠 전달합니다.
+///
+/// 제공자가 설정되지 않은 상태(인증 전)에서는 모든 요청을
+/// `NSFileProviderError(.notAuthenticated)`로 거절합니다.
 final class FileProviderExtension: NSFileProviderReplicatedExtension {
+    /// 제공자 팩토리 경계입니다.
+    ///
+    /// 실연동 지점: App Group 컨테이너(`VaultCoreModule.appGroupIdentifier`)와
+    /// 공유 Keychain에서 인증 상태를 확인해, 로그인·보관함 열기가 끝난
+    /// 경우에만 `VaultFileProviding` 구현체를 만들어 돌려주세요.
+    /// 인증 전이면 `nil`을 돌려줘 `notAuthenticated`로 이어지게 합니다.
+    static var providerFactory: @Sendable () -> (any VaultFileProviding)? = {
+        nil
+    }
+
+    var provider: (any VaultFileProviding)? {
+        Self.providerFactory()
+    }
+
     override func invalidate() {}
+
+    // MARK: - 항목 조회
 
     override func item(
         for identifier: NSFileProviderItemIdentifier,
         request: NSFileProviderRequest,
         completionHandler: @escaping (NSFileProviderItem?, Error?) -> Void
     ) {
-        _ = identifier
         _ = request
-        _ = VaultCoreModule.appGroupIdentifier
-        completionHandler(nil, NSFileProviderError(.noSuchItem))
+        if identifier == .rootContainer {
+            completionHandler(VaultFileProviderItem.root, nil)
+            return
+        }
+        guard let provider else {
+            completionHandler(nil, NSFileProviderError(.notAuthenticated))
+            return
+        }
+        let id = identifier.rawValue
+        Task {
+            do {
+                let model = try await provider.item(id: id)
+                completionHandler(VaultFileProviderItem(model: model), nil)
+            } catch {
+                completionHandler(nil, FileProviderKoreanError.map(error))
+            }
+        }
     }
 
     override func enumerator(
@@ -21,6 +64,87 @@ final class FileProviderExtension: NSFileProviderReplicatedExtension {
         request: NSFileProviderRequest
     ) throws -> NSFileProviderEnumerator {
         _ = request
-        return FileProviderEnumerator(containerItemIdentifier: containerItemIdentifier)
+        return FileProviderEnumerator(
+            containerItemIdentifier: containerItemIdentifier,
+            provider: provider
+        )
+    }
+
+    // MARK: - 다운로드(복호화)
+
+    override func fetchContents(
+        for itemIdentifier: NSFileProviderItemIdentifier,
+        version: NSFileProviderItemVersion?,
+        request: NSFileProviderRequest,
+        completionHandler: @escaping (URL?, NSFileProviderItem?, Error?) -> Void
+    ) -> Progress {
+        _ = version
+        _ = request
+        let progress = Progress(totalUnitCount: 1)
+        guard let provider else {
+            completionHandler(nil, nil, NSFileProviderError(.notAuthenticated))
+            progress.completedUnitCount = 1
+            return progress
+        }
+        let id = itemIdentifier.rawValue
+        let taskBox = CancellableTaskBox()
+        progress.cancellationHandler = {
+            taskBox.cancel()
+        }
+        taskBox.task = Task {
+            do {
+                let model = try await provider.item(id: id)
+                // 메모리 상한 가드: 본문을 메모리에 올리기 전에 크기를 봅니다.
+                guard model.size <= Int64(FileProviderMemoryBudget.maxInMemoryDownloadBytes) else {
+                    completionHandler(nil, nil, FileProviderKoreanError.fileTooLarge())
+                    progress.completedUnitCount = 1
+                    return
+                }
+                let data = try await provider.downloadData(id: id)
+                guard data.count <= FileProviderMemoryBudget.maxInMemoryDownloadBytes else {
+                    completionHandler(nil, nil, FileProviderKoreanError.fileTooLarge())
+                    progress.completedUnitCount = 1
+                    return
+                }
+                let directory = FileManager.default.temporaryDirectory
+                    .appendingPathComponent(UUID().uuidString, isDirectory: true)
+                try FileManager.default.createDirectory(
+                    at: directory,
+                    withIntermediateDirectories: true
+                )
+                let destination = directory.appendingPathComponent(
+                    model.name.precomposedStringWithCanonicalMapping
+                )
+                try data.write(to: destination, options: .atomic)
+                completionHandler(destination, VaultFileProviderItem(model: model), nil)
+            } catch {
+                completionHandler(nil, nil, FileProviderKoreanError.map(error))
+            }
+            progress.completedUnitCount = 1
+        }
+        return progress
+    }
+}
+
+/// `Progress` 취소와 비동기 작업을 잇는 박스입니다.
+final class CancellableTaskBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storedTask: Task<Void, Never>?
+
+    var task: Task<Void, Never>? {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return storedTask
+        }
+        set {
+            lock.lock()
+            storedTask = newValue
+            lock.unlock()
+        }
+    }
+
+    func cancel() {
+        task?.cancel()
     }
 }

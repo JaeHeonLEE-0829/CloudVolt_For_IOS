@@ -169,3 +169,601 @@
   비밀번호 값에 콜론이 있어도 첫 콜론 뒤 전체를 값으로 유지합니다.
 
 ---
+
+## M2 — DriveClient + OAuth PKCE + Setup
+
+### 의존성 결정: AppAuth/KeychainAccess 대신 자체 구현
+
+- PRD 권장안(AppAuth-iOS, KeychainAccess) 대신 외부 의존성을 추가하지 않고
+  `ASWebAuthenticationSession` 기반 자체 PKCE와 `Security` 프레임워크 직접
+  Keychain 구현을 택했습니다.
+  - 이유: Linux에서 Tier 2를 검증할 수 없는 상태에서 SPM 네트워크 fetch와
+    ObjC 의존성을 추가하면 macOS CI 실패 원인이 늘어납니다. M1의 무의존성
+    원칙과도 일관됩니다.
+  - PKCE는 RFC 7636 고정 벡터로, 인증 URL/form 인코딩/콜백 파싱은 순수
+    로직 테스트로 검증했습니다. 실제 Google 계정 로그인은 미검증입니다.
+- `ASWebAuthenticationSession(url:callbackURLScheme:)` 고전 이니셜라이저는
+  iOS 17.4+에서 deprecated 경고가 날 수 있습니다. 새 API로 바꾸려면
+  macOS CI 로그를 먼저 확인하세요.
+- 로그인 취소는 세션 박스를 보관해 `session.cancel()`을 호출합니다.
+  취소해도 저장된 기존 토큰은 건드리지 않습니다(연결 보존).
+
+### Keychain 함정
+
+- **App Group(`group.local.cloudvault`)과 Keychain Access Group은 다릅니다.**
+  Access Group은 팀 ID 접두사가 붙은 값이라, 실제 개발자 팀이 정해지기 전에는
+  `accessGroup: nil`(앱 기본 그룹)로 두고, Extension 공유 시점에 팀 ID 접두사
+  값을 명시해야 합니다. entitlement에도 같은 값이 필요합니다.
+- 접근성은 `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`로 통일합니다.
+  `WhenUnlocked`로 두면 잠금 상태 백그라운드 전송에서 토큰을 못 읽습니다.
+- 빈 문자열 저장과 삭제(nil)를 구분합니다. `password2`가 빈 값인 보관함이
+  있어 빈 문자열도 의미 있는 값입니다.
+- 서명 없는 macOS CI에서는 Keychain 왕복 테스트가 entitlement 문제로
+  실패할 수 있어, 실제 왕복은 테스트하지 않았습니다.
+
+### DriveClient Mock 테스트 기법
+
+- `URLProtocol` 목은 Linux에서 제한이 있어, 전송 계층을
+  `DriveHTTPTransport` 프로토콜로 추상화하고 테스트에서는 요청을 기록하는
+  목 전송을 주입합니다. 덕분에 Tier 1 테스트가 Linux/macOS 모두 돕니다.
+- 오류 메시지에 토큰·fileId·응답 본문을 넣지 않습니다. Google 오류는
+  reason 코드로만 분류하고, 전송 오류 원문은 버립니다.
+- Resumable 업로드의 308 응답은 `Range: bytes=0-N` 헤더로 서버가 받은
+  바이트를 알려줍니다. 재개 시 서버 오프셋부터 보내야 하며, 비최종 청크는
+  256KiB 배수여야 합니다. 편의 메서드가 이 규칙을 어길 수 있는 극단
+  케이스는 세션 API로 직접 제어하세요.
+- `vaultIsEmpty`는 crypt 복호화를 하지 않고 원본 폴더 자식을 직접 조회합니다.
+  복호화 불가능한 이름의 자식이 있어도 "비어 있지 않음"으로 판정하는
+  테스트로 이 불변식을 고정했습니다. 휴지통 자식도 존재로 셉니다.
+
+### Setup 상태 머신 분리
+
+- 단계 전이·검증·마스킹·만료 평가는 VaultCore(Tier 1) 순수 로직으로 분리해
+  Linux에서 테스트하고, SwiftUI 화면은 클로저 액션 주입만 받습니다.
+  덕분에 실제 계정 없이 목으로 전체 흐름을 테스트할 수 있습니다.
+- 로그인 취소 후 늦게 도착한 결과가 새 로그인을 건드리지 않게
+  ViewModel에 세대(generation) 카운터를 뒀습니다.
+- MEGA 비밀번호 입력란이 아직 없습니다. 상태 머신에 이메일/2FA만 있어,
+  실제 MEGA 연결 시 비밀번호 필드 확장이 필요합니다.
+- QR 스캔에는 `NSCameraUsageDescription`이 필요합니다(project.yml과
+  Info.plist 양쪽에 추가). QR 페이로드는 복구 키트 텍스트 전체라
+  평문 비밀번호가 들어갑니다. 2,000바이트 상한을 뒀고, 화면에 복구 키트
+  본문을 렌더링하지 않습니다.
+
+### 문서 정정: base32hex
+
+- M1에서 확인한 대로 rclone `filename_encoding=base32`의 실제 알파벳은
+  base32hex(`0-9a-v`)입니다. PRD·런북·체크리스트·AGENTS·메모리·README의
+  "RFC 4648" 서술을 정정했습니다. 설정명 `base32` 자체는 바꾸지 않았습니다.
+
+### 검증 한계 (M2)
+
+- 실제 Google 계정 로그인, 실제 Drive API 호출, Keychain 왕복, QR 스캔은
+  실계정/실기기 검증이 필요합니다. 체크리스트 1절에서는 토큰 만료 추적과
+  빈 보관함 판정만 완료로 표시했습니다.
+- Tier 2 코드는 Linux에서 `canImport` 가드로 Apple 전용 부분이 제외된
+  순수 로직만 테스트됐습니다. SwiftUI/어댑터 컴파일은 macOS CI 몫입니다.
+- SwiftFormat 버전 차이로 M1 파일 6개가 로컬 린트에서 걸려 빈 줄을
+  보강했습니다. CI는 brew 최신 버전을 쓰므로 결과가 달라질 수 있습니다.
+
+## M3 — 보관함 탐색기 & 즐겨찾기
+
+### M2 푸시 재시도 결과
+
+- M3 시작 시 M2 스냅샷 푸시를 1회 재시도했으나 승인 카드가 다시 만료되어
+  원격에 반영되지 않았습니다(사용자 거부가 아님). 반복 재시도하지 않고
+  M3를 로컬로 진행했으며, M3 완료 후 푸시 1회에 M2+M3 변경을 합본으로
+  담는 방식으로 전환했습니다.
+
+### 탐색기 코어 설계
+
+- 정렬·분류·이름 검증·이동 충돌 계획·삭제 유예·네비게이션 히스토리·
+  즐겨찾기 엔진을 VaultCore(Tier 1) 순수 로직으로 분리해 Linux 테스트로
+  고정했습니다. SwiftUI 화면은 `BrowserViewModel` 상태만 렌더링합니다.
+- 이름 비교는 NFC 정규화 + 대소문자 무시 키로 합니다. macOS/iOS 파일
+  시스템과 Drive 양쪽에서 대소문자만 다른 이름이 충돌로 보일 수 있어
+  보수적으로 중복 판정합니다.
+- 이동 충돌은 절대 자동 덮어쓰지 않습니다. `keepBoth`는 `이름 (1).ext`
+  규칙으로 계획 단계에서 이름을 예약하고, `merge`는 폴더만 병합하며
+  파일 충돌은 이름 변경으로 떨어집니다. 실제 Drive 이동은 액션 클로저
+  경계 뒤에 있어 목 데이터로 전체 흐름을 검증할 수 있습니다.
+- 삭제 유예 중에는 항목을 화면에서만 숨기고 실제 삭제 액션은 만료
+  시점에만 호출합니다. 시계(`BrowserClock`)를 주입해 5/10/20/30초
+  Undo 타이머를 테스트에서 결정적으로 검증합니다.
+- 즐겨찾기 항목 상태는 "색인 없음"과 "색인에 없음"을 구분합니다. 색인이
+  아직 구축되지 않았을 때 항목을 누락으로 오판하면 안 됩니다.
+- 즐겨찾기 JSON 영속은 원자적 파일 교체로 쓰고, ISO8601 날짜 인코딩이
+  소수초를 버리므로 테스트 날짜는 정수 초로 고정해야 왕복 비교가
+  안정적입니다.
+
+### UI와 린트
+
+- iPhone 4탭 / iPad `NavigationSplitView` 3컬럼, 브랜드 컬러 `#2C62D6`,
+  파일 종류별 8종 틴트(PRD 값), 목록/아이콘 중·대·특대, 분류 헤더,
+  다중 선택, 드래그 앤 드롭 이동, 키보드 단축키, 호버 미리보기
+  (200~1000px 클램프)를 구현했습니다. 실제 썸네일은 M6에서 연결하므로
+  폴더 2×2 타일은 현재 종류 아이콘으로 표시합니다.
+- SwiftLint 타입 본문 길이 제한 때문에 ViewModel 작업과 셀/툴바 뷰를
+  `+Operations`/`+Cells` 확장 파일로 분리했습니다. 다른 파일의 확장은
+  `private(set)` 세터에 접근할 수 없어 해당 프로퍼티는 `internal(set)`로
+  열었습니다.
+- SwiftLint 실행에는 `LD_LIBRARY_PATH`에 Swift 툴체인 `usr/lib`를
+  넣어야 `libsourcekitdInProc.so`를 찾습니다. SwiftFormat은
+  `swiftformat_linux/swiftformat_linux` 바이너리를 씁니다(소스 폴더의
+  Mach-O 바이너리는 Linux에서 실행 불가).
+
+### 검증 한계 (M3)
+
+- VaultCore 테스트와 린트, Tier 2 문법 파싱까지만 로컬 검증했습니다.
+  SwiftUI 컴파일·실행, 실제 Drive 목록/이동/삭제, 대량 이동 작업,
+  드래그 선택, 최근 다운로드 바로 열기는 미검증이라 체크리스트에
+  표시하지 않았습니다. macOS CI 결과는 조회 수단이 없어 미확인입니다.
+
+## M4 — 로컬 FTS5 검색 & Drive 휴지통
+
+### 색인 기술 선택: GRDB 대신 SQLite C API 직접 래퍼
+
+- GRDB.swift는 SPM 네트워크 페치를 요구하고 Tier 1 패키지에 큰 의존성
+  그래프를 더합니다. File Provider Extension 메모리 예산(15~60MB)과
+  Linux/macOS 양쪽 재현성(오프라인 빌드)을 우선해, 시스템 SQLite3를
+  직접 쓰는 최소 C 래퍼(`CSQLite3` shim + `SQLiteDatabase`)를 택했습니다.
+- shim은 `sqlite3.h` 전체를 포함하지 않고 실제로 호출하는 안정적인
+  공개 C API 선언만 담습니다. 이유: 개발 VM에는 런타임
+  `libsqlite3.so.0`만 있고 `libsqlite3-dev`(헤더+`libsqlite3.so`
+  심볼릭 링크)가 없으며, `apt-get update`가 네트워크 문제로 장시간
+  멈춰 설치할 수 없었습니다. 로컬에서는
+  `/usr/lib/x86_64-linux-gnu/libsqlite3.so -> libsqlite3.so.0` 심볼릭
+  링크를 만들어 링크했습니다. CI Linux 잡은 `libsqlite3-dev`를
+  설치하고, Apple SDK는 `libsqlite3`를 내장하므로 양쪽 모두 링크됩니다.
+  새 VM에서 재현할 때는 `libsqlite3-dev` 설치가 정석입니다.
+- WAL 모드, `synchronous=NORMAL`, `busy_timeout=5000`, 페이지 캐시
+  약 2MB(`cache_size=-2000`), `mmap_size=0`으로 Extension 메모리를
+  아낍니다. 색인 파일은 App Group 컨테이너 전제이며 Drive에 올리지
+  않습니다.
+- FTS5 사용 가능 여부는 `sqlite3_compileoption_used('ENABLE_FTS5')`
+  진단과 별개로, 실제 FTS5 가상 테이블 생성 성공 여부로 런타임
+  판정합니다. 실패하면 `name_key LIKE` 부분 검색으로 자동 폴백하고
+  `backend`가 `.likeFallback`으로 표시됩니다. 폴백 경로는
+  `forceLikeFallback`으로 테스트합니다.
+
+### 한글 부분 검색 실측과 바이그램 토큰화
+
+- 실측(SQLite 3.45.1, `ENABLE_FTS5=1`): `unicode61`은 한글 단어를
+  통째로 토큰화해 "한글문서보고서.pdf"에서 "문서"/"보고"를 찾지
+  못하고, `trigram`은 3글자 미만 검색어("여행", "문서", "메모")를
+  아예 찾지 못합니다. 접두 질의(`"문서"*`)도 중간 부분 문자열에는
+  닿지 않습니다.
+- 해결: 이름의 영숫자 런(run)을 1글자+2글자(바이그램) 토큰으로 풀어
+  FTS5에 색인하고, 검색어도 같은 바이그램 AND 질의로 바꿉니다.
+  "문서"는 바이그램 토큰 하나로, "한글문"은 "한글" AND "글문"으로
+  찾습니다. 바이그램이 떨어져 있어 생기는 거짓 양성(예: `abxcde`가
+  `abc` 질의에 걸림)은 Swift 후필터의 실제 부분 문자열 검사로
+  제거합니다. 이름은 색인·검색 모두 NFC + 소문자로 정규화합니다.
+- 대가: 색인 크기가 이름 길이의 약 2배 토큰으로 늘고, 랭킹은
+  FTS5 `bm25` 대신 일치 오프셋→폴더 우선→이름순으로 단순화했습니다.
+  수만 항목 규모에서는 문제없지만, 항목이 수십만으로 늘면 재검토가
+  필요합니다.
+- SwiftFormat이 다중 조건 `if`의 `{`를 다음 줄로 내리면 SwiftLint
+  `opening_brace`와 충돌합니다. 조건을 변수로 분리하거나 중첩
+  `if let`으로 바꿔 회피했습니다. 액터 타입 본문 길이 제한 때문에
+  검색/저장 내부도 `NameIndex+Search`/`+Storage` 확장으로 분리했습니다.
+
+### 최근 검색어
+
+- 별도 JSON 문서로 저장하고 `excludedFromBackup` 플래그를 문서에
+  명시합니다. 실제 파일 리소스 값(`isExcludedFromBackup`) 적용은
+  Apple 어댑터가 맡아야 하며 아직 연결되지 않았습니다.
+- 끄면 저장된 검색어를 즉시 지우고, 켜진 동안만 기록합니다.
+  200자 초과는 잘라서 저장합니다.
+
+### 휴지통 정책
+
+- Drive API: `trashedTime`/`explicitlyTrashed` 필드 추가,
+  `files.list?q=trashed = true`(삭제 시각 최신순),
+  `POST files/emptyTrash`로 비우기.
+- 최대 20,000항목까지 표시하고 초과 시 `isTruncated`로 명시합니다.
+  원래 경로는 휴지통 목록 안의 조상 체인과 보관함 루트까지만
+  해석합니다(조상마다 메타데이터 API를 부르면 호출이 폭주하므로,
+  그 밖은 "원래 위치 알 수 없음"). 깊이 60단계를 넘는 항목은
+  목록에 보이지만 복원을 막습니다.
+- 복원 충돌은 NFC+대소문자 무시 이름 비교로 검사하고 자동
+  덮어쓰기는 절대 하지 않습니다. 기본은 충돌 항목 건너뛰기,
+  선택 시 `이름 (1).ext`로 바꿔 둘 다 유지합니다.
+- 복호화 실패 항목은 암호화 이름을 노출하지 않고 "복호화할 수 없는
+  항목"으로 표시합니다. 영구 삭제/비우기는 가능하고, 복원은 암호화
+  이름 동등성으로 충돌을 검사해 허용합니다(다른 비밀번호 보관함
+  항목일 수 있어 UI 경고 대상).
+- 최근 삭제/복원 마커는 24시간 표시 기간으로 구현했습니다.
+  데스크톱의 정확한 표시 기간은 미확인입니다.
+
+### 검증 한계 (M4)
+
+- VaultCore 47개, DriveClient 19개, VaultCrypto 18개(1개 스킵)
+  테스트와 SwiftFormat/SwiftLint, YAML, Extension 가드레일,
+  Tier 2 `dump-package`까지 로컬 검증했습니다. FTS5 백엔드
+  (`backend == .fts5`, SQLite 3.45.1)와 한글 부분 검색은 실제
+  테스트로 확인했습니다.
+- SwiftUI 컴파일·실행, 실제 Drive 휴지통 호출, App Group 파일 배치,
+  백업 제외 리소스 값 적용은 미검증입니다. macOS CI 결과는 조회
+  수단이 없어 미확인입니다. 앱 진입점의 실계정 색인/휴지통 연결은
+  어댑터가 `SearchActions.live`/`TrashActions.live`를 주입할 때
+  완성되며, 현재 앱은 목 데이터로 동작합니다.
+
+## M5 — 통합 전송 매니저
+
+### 엔진 설계 결정
+
+- 전송 엔진은 `TransferEngine` 액터 하나가 큐 전체를 소유하고,
+  실제 전송은 `TransferExecuting` 프로토콜 뒤로 분리했습니다.
+  엔진은 상태 전이·동시성·재시도만 책임지고, 암호화/Drive
+  파이프라인(`VaultTransferExecutor`)은 실행기 구현입니다.
+  덕분에 목 실행기로 상태 머신을 Linux에서 전부 테스트할 수
+  있습니다.
+- 배치 상태는 저장하지 않고 항목 상태에서 파생합니다. 저장하면
+  항목과 배치 상태가 어긋나는 버그가 생기기 쉽습니다.
+  `asking`(충돌 확인 대기) 항목이 있는 배치는 해결 전까지
+  배치 전체 스케줄을 멈춥니다. 사용자가 충돌을 확인하는 동안
+  같은 폴더에 다른 파일이 먼저 올라가면 이름 충돌 판정이
+  달라질 수 있기 때문입니다.
+- 실패 분류는 `TransferFailure`로 통일했습니다. 오프라인과
+  할당량(403/429)은 횟수 제한 없이 백오프 재시도하고,
+  `maxAttempts`는 일반 재시도 가능 오류에만 적용합니다.
+  할당량 대기는 서버 `Retry-After`를 백오프보다 우선 존중합니다.
+  재시도 대기 중에는 동시 실행 슬롯을 유지하므로, 할당량
+  대기가 길어지면 다른 전송이 밀릴 수 있습니다.
+- 일시정지/취소는 실행 중 Task 취소로 전파하되, 항목 상태는
+  `paused`/`cancelled`로 남기고 `CancellationError`를 실패로
+  기록하지 않습니다. 전체 일시정지를 풀 때는 전체 일시정지로
+  멈춘 항목만 되살리고 개별 일시정지는 유지합니다.
+- 큐 영속화는 App Group 전제 JSON 문서(`JSONTransferQueueStore`,
+  원자적 쓰기)입니다. 진행률 저장은 1초 스로틀이고 상태 변경은
+  즉시 저장합니다. 복원 시 `running`이던 항목은 `waiting`으로
+  되돌려 재개 가능하게 하고 `asking`/`paused`는 유지합니다.
+  Drive에는 올리지 않습니다.
+
+### 암호화 파이프라인과 재개
+
+- 업로드는 64KiB 평문 청크를 암호화한 뒤, Drive Resumable
+  요구사항대로 256KiB 단위(마지막 청크 제외)로 모아 씁니다.
+  암호 청크가 65,552바이트라 단위와 맞지 않으므로 바이트
+  버퍼 누적이 필요합니다. 이때 `Data.removeFirst` 후
+  `startIndex != 0`인 상태에서 `subdata(in: 0..<…)`를 부르면
+  트랩합니다. `prefix`/`dropFirst`로 잘라 새 `Data`를 만드는
+  쪽이 안전합니다(1MiB 업로드 테스트가 이 버그를 잡았습니다).
+- 업로드 재개는 64KiB 블록 경계 + 기존 헤더(논스)가 있어야
+  같은 암호문을 이어 쓸 수 있습니다. 이를 위해
+  `VaultStreamEncryptor(keys:existingHeader:startingBlockIndex:)`
+  와 `VaultStreamDecryptor(keys:header:startingBlockIndex:)`를
+  공개했습니다. 다만 실행기는 아직 재개 헤더를 항목에 저장하지
+  않아 재시도 시 처음부터 올립니다. 헤더를 큐 문서에 저장하면
+  이어 올리기가 가능해집니다(헤더는 비밀이 아닙니다).
+- 다운로드 재개는 임의 오프셋을 허용합니다. 블록 경계로 내려
+  읽어 복호화한 뒤 앞부분을 버립니다. 실행기는 로컬 파일
+  크기를 확인한 뒤 `transferredBytes`부터 이어받습니다.
+- 308 응답으로 서버가 덜 받았다고 하면 `DriveResumableChunkSink`
+  가 수신 지점부터 다시 보냅니다. 세션 주소는 자격 증명
+  역할을 하므로 로그·큐 문서에 저장하지 않습니다.
+- 속도 제한은 방향별 토큰 버킷(`TransferRateLimitGate`)이고
+  버스트는 1초분까지 허용합니다. MB/s 변환은 1MB=1024×1024
+  바이트 기준입니다. ETA는 지수 이동평균(알파 0.2)으로
+  스무딩합니다.
+
+### 비교와 충돌 정책
+
+- `cryptcheck` 동등 비교: 크기 다름→다름, 양쪽 MD5 다름→다름,
+  MD5 같음→동일, MD5 없고 수정일만 다름→`dateOnly`.
+  날짜만 다른 파일 정책은 묻기/내용 비교/같은 파일로 보기
+  세 가지이며, 내용 비교인데 MD5가 없으면 묻기로 떨어집니다.
+- 충돌 정책 기본값은 묻기(`asking`)입니다. 자동 덮어쓰기는
+  기본으로 하지 않고, 둘 다 유지는 탐색기와 같은
+  `이름 (1).ext` 규칙(`MoveConflictPlanner.uniqueName`)을
+  재사용합니다. 상대경로 매칭은 NFC+대소문자 무시 키 기준이라
+  NFD 이름도 같은 파일로 매칭됩니다.
+- 폴더 업로드는 트리를 평탄화하되 빈 폴더 항목을 유지해
+  대상에 빈 폴더도 만듭니다.
+
+### Apple 어댑터 가드 설계
+
+- `BGProcessingTask`/`ActivityKit` 코드는
+  `#if canImport(...) && os(iOS)`로 격리했습니다. 두 프레임워크는
+  macOS에서 사용 불가하거나 제한적이라 `canImport`만으로는
+  macOS 빌드가 깨질 수 있습니다. 그 외 플랫폼에서는 팩토리가
+  Noop 어댑터로 떨어집니다.
+- `BGTask`는 Sendable이 아니어서 `@preconcurrency import`와
+  잠금 박스로 감쌌습니다. 만료 핸들러는 내부 Task를 취소합니다.
+- Live Activity 상태는 순수 모델(`TransferLiveActivityState`)과
+  ActivityKit 래퍼 `ContentState`(원시 타입만, Codable+Hashable)를
+  분리했습니다. 잠금 화면 표시에는 Widget Extension 타깃이
+  추가로 필요하며 아직 없습니다. 그래서 체크리스트의
+  BG/Live Activity 항목은 표시하지 않았습니다.
+- `project.yml`에는 앱 타깃에만 `UIBackgroundModes: [processing]`,
+  `BGTaskSchedulerPermittedIdentifiers`, `NSSupportsLiveActivities`
+  를 추가했습니다. Extension 가드레일은 그대로입니다.
+
+### 검증 한계 (M5)
+
+- `./scripts/verify-env.sh` 전체 통과: VaultCore 90개(신규 43개),
+  VaultCrypto 21개(1개 스킵), DriveClient 19개. 어댑터 순수
+  로직 테스트 6개, SwiftFormat/SwiftLint 위반 0건(112파일),
+  YAML·Extension 가드레일, Tier 2 `dump-package` 통과.
+- SwiftUI 뷰와 ActivityKit/BackgroundTasks 가드 내부 코드는
+  Linux에서 타입체크되지 않았습니다. 실제 Drive 전송, 백그라운드
+  연장, Live Activity 표시는 실기기·macOS CI 확인이 필요합니다.
+  앱은 아직 목 엔진으로 동작하며, 실연동은 어댑터가 실제
+  `TransferEngine`+`VaultTransferExecutor`를 주입할 때 완성됩니다.
+- 원격 푸시는 M2~M5 합본으로 1회 시도합니다. 승인 만료 시
+  원격은 M1 상태로 남고 로컬 커밋·태그만 유지됩니다.
+
+## M6 — 썸네일 엔진 & 인앱 미디어 스트리밍 플레이어
+
+### 코어/어댑터 분리 원칙
+
+- 썸네일 LRU·우선순위 큐·백오프·음성 캐시, 동영상 1MB 블록
+  플래너/LRU, 루프백 토큰·HTTP Range 파서, 이어보기·갤러리·
+  재생 캐시 정책은 전부 VaultCore(Tier 1) 순수 로직으로 두고
+  Linux 테스트로 고정했습니다. ImageIO/AVFoundation/Network/
+  SwiftUI/AVKit/PDFKit/QuickLook 코드는 VaultMedia·VaultUI
+  (Tier 2)에 `canImport` 가드로 격리해, 가드 밖 순수 부분은
+  Linux에서도 컴파일·테스트됩니다(VaultMedia 25개 통과).
+- VLCKit과 Nuke는 의존성으로 추가하지 않았습니다. VLCKit은
+  LGPL 동적 프레임워크 배포 결정이 필요하고, 지금은
+  `VLCPlaybackEngine` 프로토콜 경계와 확장자 라우터
+  (mkv/avi/wmv/flv/webm → 폴백)만 두었습니다. 폴백 엔진이
+  없으면 한국어 오류로 안내합니다. Extension 가드레일
+  (VLCKit/librclone/VaultMedia 미링크)은 그대로입니다.
+- 데이터 공급은 `MediaDataProvider`(평문 크기 + 평문 Range
+  읽기) 프로토콜로 추상화했습니다. 실연동은 Drive Range
+  다운로드 + `VaultCrypt.cipherRange`/`decryptRange` 조합으로
+  앱 어댑터가 채웁니다. VaultMedia에 DriveClient 의존성을
+  넣지 않은 이유입니다.
+
+### 썸네일·블록 캐시 규칙
+
+- 렌디션 64/256/512/1024px, 캐시 상한 1/2/4/8GB(기본 2GB,
+  GB=1024³바이트). 삽입 시 큰 미리보기(1024)가 전체 상한의
+  50%를 넘으면 그쪽부터, 이후 전체를 상한 90%까지 LRU
+  정리합니다. 단독 항목이 90% 상한을 넘으면 넣자마자 자기
+  자신이 축출될 수 있습니다.
+- 우선순위는 wantNow > normal > prefill > demoted, 같은
+  우선순위는 FIFO입니다. 중복 등록은 우선순위만 승격하고
+  시도 횟수·최초 등록 시각을 유지합니다. demote/cancel은
+  항목의 전 렌디션에 적용됩니다.
+- 403/429 백오프는 지수(기본 2초, 상한 300초)에
+  `Retry-After`가 더 길면 그쪽을 씁니다. 실패한 썸네일은
+  음성 캐시(기본 TTL 1시간)로 재시도를 억제합니다.
+- 이미지 제한 48MB/100MP는 경계값(정확히 같으면 허용)을
+  테스트로 고정했고, 차원을 모르면 바이트 초과를 먼저
+  판정합니다.
+- 동영상 블록은 1MB 단위, 초기 HEAD 2 + TAIL 1, 재생
+  지점 span ±2, 캐시 상한 64MB입니다. 보호 블록(HEAD/TAIL)은
+  축출에서 마지막까지 남고, 그래도 초과하면 오래된 보호
+  블록부터 축출합니다.
+- 폴더 2×2 미리보기는 `FolderPreviewSelector`(직속 자식 중
+  이미지/동영상, 자연 정렬, 최대 4개)로 통일했습니다. 실제
+  썸네일 이미지 연결은 아직이라 타일은 종류 아이콘을
+  표시합니다.
+
+### 스트리밍 보안 설계
+
+- 1차 경로는 소켓을 열지 않는 `AVAssetResourceLoaderDelegate`
+  (`cloudvault-stream://` 커스텀 스킴)입니다. 델리게이트는
+  약하게 참조되므로 팩토리가 자산과 함께 반환하고, 호출자가
+  재생 종료까지 강하게 붙잡아야 합니다.
+- 2차 루프백 프록시는 127.0.0.1 임의 포트에만 바인딩하고
+  세션별 256-bit 토큰(64자 hex, 상수시간 비교)을
+  `/stream/<token>/<파일명>` 경로로 검증합니다. 항목 ID는
+  URL에 넣지 않고 서버 레지스트리(파일명→항목)로 조회하므로,
+  같은 파일명 재발급 시 최신 항목으로 교체됩니다(단일 재생
+  전제). `rebind()`/`stop()` 시 레지스트리를 비우므로
+  포그라운드 복귀 후에는 URL을 다시 발급해야 합니다(포트도
+  바뀜, 토큰은 유지). 오류 응답 본문에 경로·토큰을 넣지
+  않습니다.
+- 코어 `HTTPRangeParser`는 만족 불가 구간도 `nil`로 뭉개
+  416을 구분할 수 없어, 서버는 416 구분이 되는 로컬 파서를
+  씁니다. 다중 구간 Range는 전체 응답으로 유도합니다.
+
+### 재생 상태
+
+- 이어보기는 5초 미만 또는 끝에서 10초 이내면 기록을
+  지웁니다. 길이를 모르는 상태(목 플레이어)에서는 저장하지
+  않습니다. 길이 0으로 저장하면 기존 기록이 삭제되기
+  때문입니다.
+- 재생 캐시 정책은 만료(1시간/1일/7일) 먼저, 그다음 용량
+  (5/10/20/50GB/무제한) 초과분을 LRU로 축출합니다. 설정
+  화면은 있으나 실제 캐시 저장소·위치/여유공간 표시는
+  콜백 경계라 체크리스트에 표시하지 않았습니다.
+- 앱 `UIBackgroundModes`에 `audio`를 추가했습니다(백그라운드
+  오디오). 탐색기에서 파일을 탭하면 미디어 뷰어가 열립니다.
+
+### 검증 한계 (M6)
+
+- `./scripts/verify-env.sh` 전체 통과(VaultCore 114개 포함),
+  VaultMedia 25개, SwiftFormat/SwiftLint 위반 0건(135파일),
+  YAML·Extension 가드레일, Tier 2 `dump-package` 통과.
+  MediaViewModel 테스트 15개는 VaultUI가 Linux에서 SwiftUI
+  모듈 부재로 빌드되지 않아 임시 하네스로 실행해 통과를
+  확인했습니다. Linux Swift 6.0.3은 @Observable 프로퍼티를
+  `nonisolated init`에서 초기화하는 기존 패턴을 거부하므로,
+  macOS CI Swift에서 이 패턴이 통과하는지 확인이 필요합니다.
+- ImageIO/AVFoundation/Network/SwiftUI/AVKit/PDFKit/QuickLook
+  가드 코드는 구문 검사까지만 했고 타입 검사·실행은
+  미검증입니다. 특히 NWListener의 127.0.0.1 바인딩, 리소스
+  로더 재생/취소 타이밍, 갤러리 제스처 충돌은 macOS CI와
+  실기기 확인이 필요합니다. 루프백 실소켓 통합 테스트는
+  없습니다.
+- 체크리스트 6절은 5개만 표시했습니다. 동영상 썸네일
+  실추출, VLCKit 폴백 엔진, 재생 캐시 실저장소는 미완이라
+  표시하지 않았습니다.
+- 원격 푸시는 M2~M6 합본으로 1회 시도합니다. 승인 만료 시
+  원격은 M1 상태로 남고 로컬 커밋·태그만 유지됩니다.
+
+## M7 — 압축 해제 · 무결성 검증 · MEGA 마이그레이션
+
+### 의존성 선택: 외부 패키지 없이 순수 Swift 자체 구현
+
+- ZIPFoundation/PLzmaSDK/UnrarKit/SWCompression을 추가하지
+  않았습니다. 오프라인 재현성, Extension 메모리 예산, 라이선스
+  (Unrar는 재배포 제약) 때문입니다. 대신 ZIP(store/deflate),
+  TAR(ustar/pax/GNU longname), GZIP을 순수 Swift로 구현하고
+  DEFLATE inflate도 자체 구현했습니다. 7z/RAR/BZ2/XZ는 탐지 후
+  한국어 `unsupportedFormat` 오류와 `ArchiveEngineProviding`
+  프로토콜 경계만 둡니다. 체크리스트 포맷 항목은 그래서
+  표시하지 않았습니다.
+- ZIP 암호화(ZipCrypto/AES)는 복호화 미지원입니다. 비밀번호를
+  받는 API 자체를 두지 않아 평문 노출 경로가 없고, 암호화
+  항목은 `passwordRequired` 오류로 안내합니다. 비밀번호 금고
+  (최대 50개/라벨 60자/암호 500자, 자동 순차 시도)는
+  `SecretStoring` 경계 뒤에 있어 Keychain 어댑터와 연결됩니다.
+- 분할 압축은 세트 탐지·누락 보고까지만 하고 파트 결합
+  추출은 미지원입니다. 전체를 메모리 `Data`로 다루므로
+  기본 상한 128MiB, 대용량 스트리밍은 후속 과제입니다.
+
+### 파일명 인코딩 함정
+
+- Linux Foundation은 CP949뿐 아니라 ShiftJIS도
+  `String(bytes:encoding:)`로 디코딩하지 못합니다(nil 반환,
+  실측). iOS/Linux 동작 일치를 위해 CP949/CP932 매핑
+  테이블을 Python 표준 코덱으로 생성해 델타 인코딩→DEFLATE→
+  base64로 소스에 내장하고(각 약 15~18KB), 첫 사용 시 자체
+  Inflate로 풉니다. 출처는 소스 주석에 명시했습니다.
+- `auto`는 UTF-8 플래그→UTF-8 유효성→CP949/ShiftJIS
+  휴리스틱 점수(한글 음절/가나 가중, 반각 가타카나 감점)
+  순입니다. 한자 위주 파일명은 오판할 수 있어 명시 선택으로
+  우회합니다.
+
+### 안전 규칙
+
+- 추출은 쓰기 전 전 항목 검증(Zip Slip, 심링크/하드링크,
+  암호화, 중복·기존 충돌) 후에만 시작해 부분 쓰기가
+  없습니다. 대상 폴더 내 기존 심링크 컴포넌트 경유 탈출도
+  차단하고 덮어쓰기는 기본 금지입니다.
+- 코어 플래너가 NFC+대소문자 충돌 쌍, 압축 폭탄(전개
+  상한·비율), 여유 공간, 폴더 감싸기를 사전 검사합니다.
+  원본 휴지통 이동은 업로드 확인 100%일 때만 허용하고
+  그 외(NaN 포함)는 원본을 유지합니다.
+
+### 무결성 검증 · MEGA
+
+- 3단계(`size`/`quick`/`download`) 판정은 코어 순수 로직으로
+  테스트했고 리포트 내보내기에 fileId를 넣지 않습니다.
+- MEGA는 큐 상태 머신(일시정지/재개/할당량 대기/실패 재시도)과
+  전송 배치 변환까지 구현하고 목 커넥터로 테스트했습니다.
+  실제 MEGA API·자격증명 연동은 미검증이라 체크리스트에
+  표시하지 않았습니다. 자격증명은 코어에 저장하지 않고
+  Keychain 어댑터 경계 뒤에 둡니다.
+
+### 검증 한계 (M7)
+
+- `./scripts/verify-env.sh` 전체 통과(VaultCore 147개,
+  VaultArchive 25개 별도 실행), SwiftLint `--strict` 위반
+  0건(146파일), 변경 파일 SwiftFormat 통과, YAML·Extension
+  가드레일, Tier 2 `dump-package` 통과. UI 뷰모델 테스트
+  12개는 임시 하네스로 Linux 실행 통과를 확인했습니다.
+- SwiftFormat 전체 실행 시 기존 M6 파일 5개에 빈 줄 1개씩
+  추가되는 차이가 있어 해당 파일은 원복했습니다. 포맷 검사는
+  변경 파일 범위로 확인했습니다.
+- SwiftLint blanket disable은 파일 끝 `swiftlint:enable`이
+  필요하고, `file_length`는 enable하면 그 지점에서 다시
+  위반이 됩니다. SwiftFormat의 다중행 괄호 규칙과
+  SwiftLint `opening_brace`가 충돌하는 파일은 해당 규칙만
+  파일 단위로 끕니다.
+- macOS/iOS 컴파일, 실제 Drive/MEGA 연동, 실기기 동작은
+  미검증입니다. 원격 푸시는 M2~M7 합본으로 1회 시도합니다.
+
+## M8 — Extension · 안전장치 · 최종 QA
+
+### 푸시 상태
+
+- M2~M7 합본 푸시(140개 파일)를 아침에 다시 시도했으나 승인
+  카드가 만료되어 원격은 여전히 M1 커밋 `917cdf6`입니다.
+  승인 만료 후에는 반복 재시도하지 않는 규칙에 따라, M8 완료
+  후 최종 합본 푸시는 사용자 승인이 있을 때 한 번 시도합니다.
+- 로컬 마일스톤 커밋과 태그(m0~m8-complete)는 전부 보존되어
+  있어 승인 한 번으로 누적 변경이 한 커밋으로 올라갑니다.
+  원격 태그는 커넥터에 생성 도구가 없어 사용자가 직접 만들어야
+  합니다.
+
+### 코어/Extension 분리
+
+- 안전장치 로직은 전부 VaultCore 순수 로직으로 두고 Linux
+  테스트로 고정했습니다: 백업 스냅샷(최대 14개·총 50MB·개별
+  20MB·여유 32MB 가드, SHA-256 매니페스트, 양호 백업 최소
+  3개 보호 prune, 색인/캐시/썸네일 제외), 진단 마스킹(비밀값·
+  Bearer·key=value·이메일·Drive fileId·base32hex 암호명),
+  구독 알림(overQuota > ended > endingSoon 7일 > quotaShrunk,
+  snooze와 다음 날 09:00 재알림), 앱 잠금 상태 머신(즉시/1/5/
+  15분), Share 업로드 큐(App Group 스테이징, NFC 정규화),
+  File Provider 식별자/제공자 경계(페이지 200, 메모리 다운로드
+  상한 8MB).
+- SHA-256은 VaultCrypto 내부 구현에 `SHA256Digest` 공개
+  래퍼를 추가해 재사용했습니다. 새 암호 프리미티브를 또 만들지
+  않는 것이 원칙입니다.
+- File Provider/Share Extension은 Tier 1만 링크합니다.
+  제공자 팩토리가 `nil`인 인증 전 상태에서는
+  `notAuthenticated`로 거절하므로, 실연동 시 팩토리에
+  `VaultFileProviding` 구현체를 연결해야 파일 앱에서 동작합니다.
+  폴더 생성 연산이 코어 경계에 없어 `createItem` 폴더는 한국어
+  오류로 거절하고, working set은 루트 목록으로 근사합니다.
+- Share 큐 경계가 `Data` 단위라 항목당 64MB 가드를 뒀습니다.
+  대용량은 파일 복사 기반 큐로 확장해야 합니다.
+
+### 린트 함정 (M8에서 재확인)
+
+- SwiftFormat `wrapMultilineStatementBraces`와 SwiftLint
+  `opening_brace`가 충돌하는 파일은 파일 첫 줄에
+  `swiftlint:disable opening_brace`, 파일 끝에
+  `swiftlint:enable opening_brace`를 쌍으로 넣어야
+  `blanket_disable_command`를 피합니다.
+- 타입/함수 본문 길이 위반은 비활성화보다 파일 분리
+  (`+Settings`, `+Staging`, `+Mutations` 확장 파일)와 헬퍼
+  추출로 해결했습니다. 확장 파일로 옮긴 멤버는 `private`를
+  풀어야 같은 모듈에서 접근됩니다.
+- 이 VM에는 `libsqlite3.so` 링커 심링크가 없어 VaultCore
+  테스트에 `LIBRARY_PATH=/tmp/cv-libs`(so.0 심링크) 우회가
+  필요합니다. `LD_LIBRARY_PATH`만으로는 링크가 안 됩니다.
+  CI는 `libsqlite3-dev`를 설치하므로 해당 없습니다.
+- SwiftLint Linux 바이너리는
+  `LD_LIBRARY_PATH=<swift toolchain>/usr/lib`가 있어야
+  SourceKit을 찾습니다.
+
+### 검증 한계 (M8)
+
+- `./scripts/verify-env.sh` 전체 통과: VaultCrypto 21개
+  (1개 스킵), DriveClient 19개, VaultCore 168개(신규 안전
+  코어 21개 포함). VaultAppleAdapters Linux 빌드 성공,
+  Tier 2 패키지 7개 `dump-package` 통과, 변경 파일
+  SwiftFormat·SwiftLint `--strict` 위반 0건, `project.yml`
+  YAML과 Extension 가드레일(Tier 1만 링크) 확인.
+- macOS/iOS 컴파일, File Provider·Share 실동작, Face ID,
+  Privacy Blur, Live Activity는 실기기/macOS CI 검증이
+  필요합니다. 원격 푸시가 승인되어야 CI가 돕니다.
+
+## 전체 회고 (M0~M8)
+
+### 잘된 선택
+
+- **무의존성 순수 Swift 코어**: 암호·압축·색인·전송까지 외부
+  패키지 없이 구현해 Linux/macOS 재현성과 Extension 메모리
+  예산을 지켰습니다. 대신 7z/RAR/VLCKit 같은 큰 포맷·코덱은
+  경계만 두고 미완으로 남겼습니다.
+- **오라클·실측 우선**: rclone CLI 양방향 대조로 base32hex와
+  EME 변형을 잡았고, FTS5 토크나이저와 CP949 디코딩 불가도
+  실측으로 확인해 설계를 바꿨습니다. 문서 서술을 믿지 말고
+  실제 바이너리/런타임으로 검증하는 것이 이 프로젝트의
+  핵심 노하우입니다.
+- **코어/어댑터 분리**: 상태 머신과 정책은 Tier 1 순수
+  로직으로 테스트하고, Apple 프레임워크는 Tier 2 경계 뒤에
+  격리해 Linux에서 대부분을 검증할 수 있었습니다.
+
+### 남은 결정·제공 사항 (사용자 몫)
+
+1. **GitHub 푸시 승인**: M2~M8 합본 푸시 승인 카드 승인.
+   이후 macOS CI 결과 확인과 실패 수정이 최우선입니다.
+2. **원격 태그**: m0~m8-complete를 GitHub에서 직접 생성.
+3. **복구 키트 원본 샘플**: 데스크톱 `CloudVault-복구키트.txt`
+   실제 파일(민감정보 마스킹본 가능)로 형식 양방향 대조.
+4. **OAuth 실제 Client ID**와 reversed client ID 주입,
+   번들 ID·코드 서명·App Group 실계정 설정.
+5. **실계정 검증**: Google 로그인/Drive, MEGA, 구독 용량.
+6. **VLCKit 도입 여부**: LGPL 동적 프레임워크 배포 결정.
+7. **7z/RAR 해제**: 라이브러리 도입과 Unrar 라이선스 검토.

@@ -124,4 +124,5 @@ final class RcloneOracleTests: XCTestCase {
         XCTAssertEqual(try RcloneObscure.reveal(obscured), "oracle-obscure-test")
     }
 }
+
 // swiftlint:enable function_body_length
