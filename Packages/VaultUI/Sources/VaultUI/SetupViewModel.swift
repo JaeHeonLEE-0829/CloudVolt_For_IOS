@@ -260,7 +260,7 @@ public extension SetupViewModel {
             let style = Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "ko_KR"))
             return "\(driveLoginExpiry.koreanTitle) · \(at.formatted(style))"
         case .expired, .unknown:
-            driveLoginExpiry.koreanTitle
+            return driveLoginExpiry.koreanTitle
         }
     }
 
