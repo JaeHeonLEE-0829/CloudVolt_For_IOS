@@ -14,7 +14,7 @@ import VaultCrypto
 @MainActor
 final class ShareViewController: UIViewController {
     /// 항목당 크기 상한입니다. 초과하면 한국어 오류로 거절합니다.
-    static let maximumItemBytes: Int64 = 64 * 1_024 * 1_024
+    nonisolated static let maximumItemBytes: Int64 = 64 * 1_024 * 1_024
     /// 마지막 업로드 폴더를 기억하는 App Group 기본값 키입니다.
     private static let lastFolderDefaultsKey = "share.lastUploadFolderPath"
 
