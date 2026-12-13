@@ -15,14 +15,14 @@ import VaultCore
 ///
 /// 제공자가 설정되지 않은 상태(인증 전)에서는 모든 요청을
 /// `NSFileProviderError(.notAuthenticated)`로 거절합니다.
-final class FileProviderExtension: NSFileProviderReplicatedExtension {
+final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
     /// 제공자 팩토리 경계입니다.
     ///
     /// 실연동 지점: App Group 컨테이너(`VaultCoreModule.appGroupIdentifier`)와
     /// 공유 Keychain에서 인증 상태를 확인해, 로그인·보관함 열기가 끝난
     /// 경우에만 `VaultFileProviding` 구현체를 만들어 돌려주세요.
     /// 인증 전이면 `nil`을 돌려줘 `notAuthenticated`로 이어지게 합니다.
-    static var providerFactory: @Sendable () -> (any VaultFileProviding)? = {
+    nonisolated(unsafe) static var providerFactory: @Sendable () -> (any VaultFileProviding)? = {
         nil
     }
 
