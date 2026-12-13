@@ -3,6 +3,7 @@ import Foundation
 import VaultCore
 
 extension FileProviderExtension {
+    // swiftlint:disable:next function_parameter_count
     func createItem(
         basedOn itemTemplate: NSFileProviderItem,
         fields: NSFileProviderItemFields,
@@ -63,6 +64,7 @@ extension FileProviderExtension {
 
     // MARK: - 수정(이동·이름변경·내용 교체)
 
+    // swiftlint:disable:next function_parameter_count
     func modifyItem(
         _ item: NSFileProviderItem,
         baseVersion version: NSFileProviderItemVersion,
