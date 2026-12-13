@@ -234,10 +234,12 @@ enum ArchiveVerifyMegaMockData {
         return viewModel
     }
 
+    @MainActor
     static func integrityViewModel() -> IntegrityVerifyViewModel {
         IntegrityVerifyViewModel()
     }
 
+    @MainActor
     static func megaViewModel() -> MegaMigrationViewModel {
         MegaMigrationViewModel()
     }

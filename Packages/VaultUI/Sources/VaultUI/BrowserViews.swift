@@ -104,7 +104,16 @@ public struct VaultBrowserRootView: View {
 
     private var regularSplitView: some View {
         NavigationSplitView {
-            List(selection: $selectedTab) {
+            List(
+                selection: Binding(
+                    get: { selectedTab },
+                    set: { newValue in
+                        if let newValue {
+                            selectedTab = newValue
+                        }
+                    }
+                )
+            ) {
                 Section("보관함") {
                     ForEach(viewModel.folderTree) { folder in
                         Button {
