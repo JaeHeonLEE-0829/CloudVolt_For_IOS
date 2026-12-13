@@ -28,6 +28,7 @@ extension FileProviderExtension {
             taskBox.cancel()
         }
         let completionBox = SendableBox(completionHandler)
+        let progressBox = SendableBox(progress)
         taskBox.task = Task {
             do {
                 guard !isDirectory else {
@@ -42,7 +43,7 @@ extension FileProviderExtension {
                             message: "파일 앱에서 폴더 만들기는 아직 지원하지 않아요. CloudVault 앱에서 만들어 주세요."
                         )
                     )
-                    progress.completedUnitCount = 1
+                    progressBox.value.completedUnitCount = 1
                     return
                 }
                 let data = try Self.readContents(at: url)
@@ -55,7 +56,7 @@ extension FileProviderExtension {
             } catch {
                 completionBox.value(nil, [], false, FileProviderKoreanError.map(error))
             }
-            progress.completedUnitCount = 1
+            progressBox.value.completedUnitCount = 1
         }
         return progress
     }
@@ -91,6 +92,7 @@ extension FileProviderExtension {
             taskBox.cancel()
         }
         let completionBox = SendableBox(completionHandler)
+        let progressBox = SendableBox(progress)
         taskBox.task = Task {
             await Self.performModify(
                 ModifyRequest(
@@ -102,7 +104,7 @@ extension FileProviderExtension {
                     movesParent: movesParent,
                     contentsURL: contentsURL
                 ),
-                progress: progress,
+                progress: progressBox.value,
                 completionHandler: completionBox.value
             )
         }
@@ -133,6 +135,7 @@ extension FileProviderExtension {
             taskBox.cancel()
         }
         let completionBox = SendableBox(completionHandler)
+        let progressBox = SendableBox(progress)
         taskBox.task = Task {
             do {
                 try await provider.delete(id: id)
@@ -140,7 +143,7 @@ extension FileProviderExtension {
             } catch {
                 completionBox.value(FileProviderKoreanError.map(error))
             }
-            progress.completedUnitCount = 1
+            progressBox.value.completedUnitCount = 1
         }
         return progress
     }

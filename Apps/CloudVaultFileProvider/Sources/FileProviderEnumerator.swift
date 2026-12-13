@@ -43,14 +43,14 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator {
         let pageSize = max(FileProviderMemoryBudget.maxEnumerationPageSize, 1)
         let invalidated = invalidated
         let observerBox = SendableBox(observer)
+        let parentID: String? = switch FileProviderIdentifierMapping.coreIdentifier(from: container) {
+        case .root, .workingSet:
+            nil
+        case let .item(id):
+            id
+        }
         Task {
             do {
-                let parentID: String? = switch FileProviderIdentifierMapping.coreIdentifier(from: container) {
-                case .root, .workingSet:
-                    nil
-                case let .item(id):
-                    id
-                }
                 let models = try await provider.children(of: parentID)
                 guard !invalidated.isSet else { return }
                 let sorted = models.sorted {

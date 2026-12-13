@@ -59,6 +59,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
         }
         let id = identifier.rawValue
         let completionBox = SendableBox(completionHandler)
+        let progressBox = SendableBox(progress)
         Task {
             do {
                 let model = try await provider.item(id: id)
@@ -66,7 +67,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
             } catch {
                 completionBox.value(nil, FileProviderKoreanError.map(error))
             }
-            progress.completedUnitCount = 1
+            progressBox.value.completedUnitCount = 1
         }
         return progress
     }
@@ -104,19 +105,20 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
             taskBox.cancel()
         }
         let completionBox = SendableBox(completionHandler)
+        let progressBox = SendableBox(progress)
         taskBox.task = Task {
             do {
                 let model = try await provider.item(id: id)
                 // 메모리 상한 가드: 본문을 메모리에 올리기 전에 크기를 봅니다.
                 guard model.size <= Int64(FileProviderMemoryBudget.maxInMemoryDownloadBytes) else {
                     completionBox.value(nil, nil, FileProviderKoreanError.fileTooLarge())
-                    progress.completedUnitCount = 1
+                    progressBox.value.completedUnitCount = 1
                     return
                 }
                 let data = try await provider.downloadData(id: id)
                 guard data.count <= FileProviderMemoryBudget.maxInMemoryDownloadBytes else {
                     completionBox.value(nil, nil, FileProviderKoreanError.fileTooLarge())
-                    progress.completedUnitCount = 1
+                    progressBox.value.completedUnitCount = 1
                     return
                 }
                 let directory = FileManager.default.temporaryDirectory
@@ -133,7 +135,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
             } catch {
                 completionBox.value(nil, nil, FileProviderKoreanError.map(error))
             }
-            progress.completedUnitCount = 1
+            progressBox.value.completedUnitCount = 1
         }
         return progress
     }
