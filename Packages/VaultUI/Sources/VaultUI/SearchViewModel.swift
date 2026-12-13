@@ -63,7 +63,7 @@ public final class SearchViewModel {
     public var query: String = ""
     public var scope: VaultSearchScope = .entireVault
     /// 범위 칩에 표시할 현재 폴더 경로입니다.
-    public var currentFolderPath: String
+    public var currentFolderPath: String = VaultPath.root
     public private(set) var results: [VaultSearchResult] = []
     public private(set) var recentQueries: [String] = []
     public private(set) var recentSearchEnabled = true
