@@ -51,7 +51,7 @@ jobs:
           brew install xcodegen swiftformat swiftlint
 
       - name: Install PyYAML
-        run: python3 -m pip install pyyaml
+        run: python3 -m pip install --break-system-packages pyyaml
       - name: Extension Guardrail Check (No Go/librclone or VLCKit in Extensions)
 
         run: |
