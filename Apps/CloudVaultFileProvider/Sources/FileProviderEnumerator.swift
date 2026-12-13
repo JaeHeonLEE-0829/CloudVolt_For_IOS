@@ -93,8 +93,8 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator {
     }
 
     static func offset(from page: NSFileProviderPage) -> Int {
-        if page == NSFileProviderPage.initialPageSortedByDate
-            || page == NSFileProviderPage.initialPageSortedByName
+        if page == NSFileProviderPage.initialPageSortedByDate as NSFileProviderPage
+            || page == NSFileProviderPage.initialPageSortedByName as NSFileProviderPage
         {
             return 0
         }
