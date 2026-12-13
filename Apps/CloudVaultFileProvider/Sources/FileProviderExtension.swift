@@ -30,6 +30,11 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
         Self.providerFactory()
     }
 
+    required init(domain: NSFileProviderDomain) {
+        super.init()
+        _ = domain
+    }
+
     func invalidate() {}
 
     // MARK: - 항목 조회
