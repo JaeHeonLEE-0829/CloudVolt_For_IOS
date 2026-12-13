@@ -35,7 +35,6 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
         _ = domain
     }
 
-
     func invalidate() {}
 
     // MARK: - 항목 조회

@@ -21,7 +21,7 @@ public extension SetupViewModel {
         let generation = loginGeneration
         let task = Task { [weak self] in
             guard let self else { return }
-            await self.performLogin(clientID: clientID, generation: generation)
+            await performLogin(clientID: clientID, generation: generation)
         }
         loginTask = task
         return task
