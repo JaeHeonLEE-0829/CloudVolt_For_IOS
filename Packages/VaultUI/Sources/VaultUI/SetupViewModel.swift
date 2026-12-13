@@ -31,7 +31,7 @@ public final class SetupViewModel {
 
     /// 뷰가 동기 컨텍스트에서 만들 수 있도록 초기화만 비격리로 둡니다.
     /// 저장 프로퍼티 초기화 외의 작업은 하지 않습니다.
-    public nonisolated init(
+    public init(
         state: SetupStateMachine = SetupStateMachine(),
         actions: SetupActions = .unconnected,
         driveLoginExpiry: DriveLoginExpiryState = .none
@@ -42,7 +42,7 @@ public final class SetupViewModel {
     }
 
     /// 프리뷰용 목 모델입니다. 실제 계정 없이 전 단계를 눌러볼 수 있습니다.
-    public nonisolated static var preview: SetupViewModel {
+    public static var preview: SetupViewModel {
         var state = SetupStateMachine()
         state.clientID = "1234567890-abcdefghijklmnopqrstuvwxyz012345.apps.googleusercontent.com"
         return SetupViewModel(state: state, actions: .mock, driveLoginExpiry: .unknown)
@@ -255,7 +255,7 @@ public extension SetupViewModel {
     var driveLoginExpiryBadgeTitle: String? {
         switch driveLoginExpiry {
         case .none:
-            nil
+            return nil
         case let .expires(at):
             let style = Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "ko_KR"))
             return "\(driveLoginExpiry.koreanTitle) · \(at.formatted(style))"

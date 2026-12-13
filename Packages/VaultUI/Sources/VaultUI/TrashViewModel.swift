@@ -225,7 +225,7 @@ public final class TrashViewModel {
     }
 
     /// 미리보기/목 화면용 항목입니다. 암호화 이름은 더미 값입니다.
-    public static var mockItems: [VaultTrashItem] {
+    public nonisolated static var mockItems: [VaultTrashItem] {
         let now = Date()
         return [
             VaultTrashItem(
