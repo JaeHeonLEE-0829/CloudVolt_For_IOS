@@ -35,16 +35,6 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
         _ = domain
     }
 
-    convenience init(domain: NSFileProviderDomain?) {
-        if let domain {
-            self.init(domain: domain)
-        } else {
-            self.init(domain: NSFileProviderDomain(
-                identifier: NSFileProviderDomainIdentifier("local.cloudvault.fileprovider"),
-                displayName: "CloudVault"
-            ))
-        }
-    }
 
     func invalidate() {}
 
