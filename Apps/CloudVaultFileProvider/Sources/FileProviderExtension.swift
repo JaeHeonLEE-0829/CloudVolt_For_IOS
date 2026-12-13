@@ -58,6 +58,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
             return progress
         }
         let id = identifier.rawValue
+        nonisolated(unsafe) let completionHandler = completionHandler
         Task {
             do {
                 let model = try await provider.item(id: id)
@@ -102,6 +103,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
         progress.cancellationHandler = {
             taskBox.cancel()
         }
+        nonisolated(unsafe) let completionHandler = completionHandler
         taskBox.task = Task {
             do {
                 let model = try await provider.item(id: id)
