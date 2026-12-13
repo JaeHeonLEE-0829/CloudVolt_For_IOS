@@ -79,7 +79,7 @@ public struct BrowserActions: Sendable {
 @Observable
 public final class BrowserViewModel {
     public internal(set) var allItems: [VaultBrowserItem]
-    public private(set) var history: BrowserNavigationHistory
+    public internal(set) var history: BrowserNavigationHistory
     public var preferences: BrowserDisplayPreferences
     public var selection: BrowserSelection
     public internal(set) var favorites: FavoritesEngine

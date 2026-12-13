@@ -12,13 +12,13 @@ import VaultCrypto
 @Observable
 public final class SetupViewModel {
     /// 단계·입력·검증을 담은 상태 머신입니다. 변경은 이 모델의 메서드로만 합니다.
-    public private(set) var state: SetupStateMachine
+    public internal(set) var state: SetupStateMachine
     /// 액션 실패 시 화면에 보여줄 한국어 오류 메시지입니다.
-    public private(set) var errorMessage: String?
+    public internal(set) var errorMessage: String?
     /// 복구키트 가져오기가 한 번이라도 성공했는지 여부입니다.
-    public private(set) var recoveryKitImported = false
+    public internal(set) var recoveryKitImported = false
     /// 다음 버튼을 눌렀는데 검증에 걸린 뒤에만 검증 메시지를 보여줍니다.
-    public private(set) var showsValidationMessage = false
+    public internal(set) var showsValidationMessage = false
     /// Google 로그인 만료 상태입니다. 어댑터가 실제 토큰 상태로 갱신합니다.
     public var driveLoginExpiry: DriveLoginExpiryState
 

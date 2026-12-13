@@ -152,14 +152,14 @@ public struct TransferMiniBarState: Equatable, Sendable {
 @MainActor
 @Observable
 public final class TransferViewModel {
-    public private(set) var snapshot = TransferQueueSnapshot(
+    public internal(set) var snapshot = TransferQueueSnapshot(
         batches: [],
         perfLevel: .normal,
         uploadLimitBytesPerSecond: nil,
         downloadLimitBytesPerSecond: nil,
         isPaused: false
     )
-    public private(set) var statistics = TransferStatistics(
+    public internal(set) var statistics = TransferStatistics(
         completedCount: 0,
         failedCount: 0,
         skippedCount: 0,
@@ -167,14 +167,14 @@ public final class TransferViewModel {
         uploadedBytes: 0,
         downloadedBytes: 0
     )
-    public private(set) var etaSeconds: TimeInterval?
+    public internal(set) var etaSeconds: TimeInterval?
     /// 실연동 시 주입되는 설정입니다. 표시값은 스냅샷을 우선합니다.
     public let settings: TransferSettings?
     public internal(set) var errorMessage: String?
     /// 충돌 해결 다이얼로그 표시 여부입니다. 자동 덮어쓰기는 하지 않습니다.
     public var showsConflictDialog = false
     /// 최근 새로고침 구간에서 측정한 전송 속도(바이트/초)입니다.
-    public private(set) var measuredBytesPerSecond: Double?
+    public internal(set) var measuredBytesPerSecond: Double?
 
     @ObservationIgnored
     let actions: TransferActions
