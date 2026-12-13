@@ -7,7 +7,7 @@ extension FileProviderExtension {
         basedOn itemTemplate: NSFileProviderItem,
         fields: NSFileProviderItemFields,
         contents url: URL?,
-        options: NSFileProviderCreateItemOptions = [],
+        options: NSFileProviderCreateItemOptions,
         request: NSFileProviderRequest,
         completionHandler: @escaping (NSFileProviderItem?, NSFileProviderItemFields, Bool, Error?) -> Void
     ) -> Progress {
@@ -66,7 +66,7 @@ extension FileProviderExtension {
         baseVersion version: NSFileProviderItemVersion,
         changedFields: NSFileProviderItemFields,
         contents newContents: URL?,
-        options: NSFileProviderModifyItemOptions = [],
+        options: NSFileProviderModifyItemOptions,
         request: NSFileProviderRequest,
         completionHandler: @escaping (NSFileProviderItem?, NSFileProviderItemFields, Bool, Error?) -> Void
     ) -> Progress {
@@ -112,7 +112,7 @@ extension FileProviderExtension {
     func deleteItem(
         identifier: NSFileProviderItemIdentifier,
         baseVersion version: NSFileProviderItemVersion,
-        options: NSFileProviderDeleteItemOptions = [],
+        options: NSFileProviderDeleteItemOptions,
         request: NSFileProviderRequest,
         completionHandler: @escaping (Error?) -> Void
     ) -> Progress {

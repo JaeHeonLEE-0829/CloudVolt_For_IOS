@@ -145,7 +145,7 @@ print(names[-1] if names else "")
     XCODE_STATUS="${PIPESTATUS[0]}"
     set -e
     if [[ "$XCODE_STATUS" -ne 0 ]]; then
-      grep -E 'error:' "$XCODE_LOG" | head -n 50 | while IFS= read -r line; do
+      grep -E 'error:|note:' "$XCODE_LOG" | head -n 50 | while IFS= read -r line; do
         echo "::error::${line//%/%25}"
       done
       tail -n 20 "$XCODE_LOG" | while IFS= read -r line; do
