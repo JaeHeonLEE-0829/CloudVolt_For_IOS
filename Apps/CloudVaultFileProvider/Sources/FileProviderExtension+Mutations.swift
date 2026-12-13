@@ -46,7 +46,7 @@ extension FileProviderExtension {
                     progressBox.value.completedUnitCount = 1
                     return
                 }
-                let data = try Self.readContents(at: url)
+                let data = try FileProviderExtension.readContents(at: url)
                 let model = try await provider.uploadData(
                     data,
                     name: name,
@@ -94,7 +94,7 @@ extension FileProviderExtension {
         let completionBox = SendableBox(completionHandler)
         let progressBox = SendableBox(progress)
         taskBox.task = Task {
-            await Self.performModify(
+            await FileProviderExtension.performModify(
                 ModifyRequest(
                     provider: provider,
                     id: id,
@@ -177,7 +177,7 @@ extension FileProviderExtension {
         return data
     }
 
-    private struct ModifyRequest {
+    private struct ModifyRequest: Sendable {
         var provider: any VaultFileProviding
         var id: String
         var name: String

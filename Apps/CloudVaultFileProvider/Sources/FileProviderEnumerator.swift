@@ -60,7 +60,7 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator {
                 observerBox.value.didEnumerate(pageModels.map(VaultFileProviderItem.init(model:)))
                 if offset + pageModels.count < sorted.count {
                     observerBox.value.finishEnumerating(
-                        upTo: Self.page(forOffset: offset + pageModels.count)
+                        upTo: FileProviderEnumerator.page(forOffset: offset + pageModels.count)
                     )
                 } else {
                     observerBox.value.finishEnumerating(upTo: nil)
