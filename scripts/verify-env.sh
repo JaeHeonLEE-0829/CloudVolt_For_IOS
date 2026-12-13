@@ -124,12 +124,25 @@ print(names[-1] if names else "")
       fi
     fi
     echo "--- xcodebuild test ($SCHEME / $DEST) ---"
+    # 실패 시 로그 본문을 못 보는 환경(비로그인 공개 페이지)에서도 원인을
+    # 확인할 수 있도록 error: 줄을 GitHub 어노테이션(::error::)으로 다시 냅니다.
+    XCODE_LOG="$(mktemp)"
+    set +e
     xcodebuild test \
       -project CloudVault.xcodeproj \
       -scheme "$SCHEME" \
       -destination "$DEST" \
       -derivedDataPath ./.derived-data \
-      CODE_SIGNING_ALLOWED=NO
+      CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$XCODE_LOG"
+    XCODE_STATUS="${PIPESTATUS[0]}"
+    set -e
+    if [[ "$XCODE_STATUS" -ne 0 ]]; then
+      grep -E 'error:' "$XCODE_LOG" | head -n 50 | while IFS= read -r line; do
+        echo "::error::${line//%/%25}"
+      done
+      echo "::error::xcodebuild test 실패 (exit $XCODE_STATUS). 위 error: 줄들을 확인하세요."
+      exit "$XCODE_STATUS"
+    fi
   else
     echo "[안내] project.yml 이 아직 없어 xcodebuild 단계를 건너뜁니다 (M0 이전 기획 단계)."
   fi
