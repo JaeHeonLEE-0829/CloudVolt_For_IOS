@@ -27,12 +27,13 @@ extension FileProviderExtension {
         progress.cancellationHandler = {
             taskBox.cancel()
         }
+        let completionBox = SendableBox(completionHandler)
         taskBox.task = Task {
             do {
                 guard !isDirectory else {
                     // 코어 경계에 폴더 생성 연산이 아직 없어 거절합니다.
                     // 실연동 지점: VaultFileProviding에 폴더 생성이 추가되면 연결하세요.
-                    completionHandler(
+                    completionBox.value(
                         nil,
                         [],
                         false,
@@ -50,9 +51,9 @@ extension FileProviderExtension {
                     name: name,
                     parentID: parentID
                 )
-                completionHandler(VaultFileProviderItem(model: model), [], false, nil)
+                completionBox.value(VaultFileProviderItem(model: model), [], false, nil)
             } catch {
-                completionHandler(nil, [], false, FileProviderKoreanError.map(error))
+                completionBox.value(nil, [], false, FileProviderKoreanError.map(error))
             }
             progress.completedUnitCount = 1
         }
@@ -89,6 +90,7 @@ extension FileProviderExtension {
         progress.cancellationHandler = {
             taskBox.cancel()
         }
+        let completionBox = SendableBox(completionHandler)
         taskBox.task = Task {
             await Self.performModify(
                 ModifyRequest(
@@ -101,7 +103,7 @@ extension FileProviderExtension {
                     contentsURL: contentsURL
                 ),
                 progress: progress,
-                completionHandler: completionHandler
+                completionHandler: completionBox.value
             )
         }
         return progress
@@ -130,12 +132,13 @@ extension FileProviderExtension {
         progress.cancellationHandler = {
             taskBox.cancel()
         }
+        let completionBox = SendableBox(completionHandler)
         taskBox.task = Task {
             do {
                 try await provider.delete(id: id)
-                completionHandler(nil)
+                completionBox.value(nil)
             } catch {
-                completionHandler(FileProviderKoreanError.map(error))
+                completionBox.value(FileProviderKoreanError.map(error))
             }
             progress.completedUnitCount = 1
         }

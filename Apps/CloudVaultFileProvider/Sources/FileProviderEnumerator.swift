@@ -41,6 +41,8 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator {
         let container = containerItemIdentifier
         let offset = Self.offset(from: page)
         let pageSize = max(FileProviderMemoryBudget.maxEnumerationPageSize, 1)
+        let invalidated = invalidated
+        let observerBox = SendableBox(observer)
         Task {
             do {
                 let parentID: String? = switch FileProviderIdentifierMapping.coreIdentifier(from: container) {
@@ -50,21 +52,21 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator {
                     id
                 }
                 let models = try await provider.children(of: parentID)
-                guard !self.invalidated.isSet else { return }
+                guard !invalidated.isSet else { return }
                 let sorted = models.sorted {
                     $0.name.localizedStandardCompare($1.name) == .orderedAscending
                 }
                 let pageModels = Array(sorted.dropFirst(offset).prefix(pageSize))
-                observer.didEnumerate(pageModels.map(VaultFileProviderItem.init(model:)))
+                observerBox.value.didEnumerate(pageModels.map(VaultFileProviderItem.init(model:)))
                 if offset + pageModels.count < sorted.count {
-                    observer.finishEnumerating(
+                    observerBox.value.finishEnumerating(
                         upTo: Self.page(forOffset: offset + pageModels.count)
                     )
                 } else {
-                    observer.finishEnumerating(upTo: nil)
+                    observerBox.value.finishEnumerating(upTo: nil)
                 }
             } catch {
-                observer.finishEnumeratingWithError(FileProviderKoreanError.map(error))
+                observerBox.value.finishEnumeratingWithError(FileProviderKoreanError.map(error))
             }
         }
     }
