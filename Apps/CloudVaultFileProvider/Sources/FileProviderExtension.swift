@@ -58,13 +58,13 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
             return progress
         }
         let id = identifier.rawValue
-        nonisolated(unsafe) let completionHandler = completionHandler
+        let completionBox = SendableBox(completionHandler)
         Task {
             do {
                 let model = try await provider.item(id: id)
-                completionHandler(VaultFileProviderItem(model: model), nil)
+                completionBox.value(VaultFileProviderItem(model: model), nil)
             } catch {
-                completionHandler(nil, FileProviderKoreanError.map(error))
+                completionBox.value(nil, FileProviderKoreanError.map(error))
             }
             progress.completedUnitCount = 1
         }
@@ -103,19 +103,19 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
         progress.cancellationHandler = {
             taskBox.cancel()
         }
-        nonisolated(unsafe) let completionHandler = completionHandler
+        let completionBox = SendableBox(completionHandler)
         taskBox.task = Task {
             do {
                 let model = try await provider.item(id: id)
                 // 메모리 상한 가드: 본문을 메모리에 올리기 전에 크기를 봅니다.
                 guard model.size <= Int64(FileProviderMemoryBudget.maxInMemoryDownloadBytes) else {
-                    completionHandler(nil, nil, FileProviderKoreanError.fileTooLarge())
+                    completionBox.value(nil, nil, FileProviderKoreanError.fileTooLarge())
                     progress.completedUnitCount = 1
                     return
                 }
                 let data = try await provider.downloadData(id: id)
                 guard data.count <= FileProviderMemoryBudget.maxInMemoryDownloadBytes else {
-                    completionHandler(nil, nil, FileProviderKoreanError.fileTooLarge())
+                    completionBox.value(nil, nil, FileProviderKoreanError.fileTooLarge())
                     progress.completedUnitCount = 1
                     return
                 }
@@ -129,13 +129,25 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
                     model.name.precomposedStringWithCanonicalMapping
                 )
                 try data.write(to: destination, options: .atomic)
-                completionHandler(destination, VaultFileProviderItem(model: model), nil)
+                completionBox.value(destination, VaultFileProviderItem(model: model), nil)
             } catch {
-                completionHandler(nil, nil, FileProviderKoreanError.map(error))
+                completionBox.value(nil, nil, FileProviderKoreanError.map(error))
             }
             progress.completedUnitCount = 1
         }
         return progress
+    }
+}
+
+/// `@Sendable`이 아닌 완료 핸들러를 `Task`로 넘기기 위한 박스입니다.
+///
+/// File Provider 완료 핸들러는 프레임워크가 스레드 안전하게 호출할 수
+/// 있는 값이라, 캡처 자체는 안전합니다.
+final class SendableBox<Value>: @unchecked Sendable {
+    let value: Value
+
+    init(_ value: Value) {
+        self.value = value
     }
 }
 
