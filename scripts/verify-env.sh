@@ -169,7 +169,7 @@ print(names[-1] if names else "")
         LINT_STATUS=$?
         set -e
         if [[ "$LINT_STATUS" -ne 0 ]]; then
-          tail -n 30 "$LINT_LOG" | while IFS= read -r line; do
+          grep -E 'error:|warning:|require formatting|violations' "$LINT_LOG" | head -n 30 | while IFS= read -r line; do
             echo "::error::$lint_bin: ${line//%/%25}"
           done
           exit "$LINT_STATUS"
