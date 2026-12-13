@@ -5,6 +5,7 @@ import VaultCrypto
 
 /// 공유 시트에서 받은 항목을 보관함 업로드 큐에 적재하는 익스텐션입니다.
 ///
+/// 받을 폴더는 폴더 피커(`ShareFolderPickerViewController`)로 고릅니다.
 /// 파일·이미지·동영상은 먼저 App Group 컨테이너로 파일 복사해 크기를
 /// 확인한 뒤, 코어 `ShareUploadQueue(directory:)`에 적재합니다.
 /// 큐 경계가 `Data` 단위라 항목당 크기 상한을 두고, 초과하면 한국어
@@ -15,12 +16,11 @@ import VaultCrypto
 final class ShareViewController: UIViewController {
     /// 항목당 크기 상한입니다. 초과하면 한국어 오류로 거절합니다.
     nonisolated static let maximumItemBytes: Int64 = 64 * 1_024 * 1_024
-    /// 마지막 업로드 폴더를 기억하는 App Group 기본값 키입니다.
-    private static let lastFolderDefaultsKey = "share.lastUploadFolderPath"
 
     private let summaryLabel = UILabel()
     private let folderLabel = UILabel()
-    private let folderTextField = UITextField()
+    private let folderButton = UIButton(type: .system)
+    private let authHintLabel = UILabel()
     private let statusLabel = UILabel()
     private let activityIndicator = UIActivityIndicatorView(style: .medium)
     private let uploadButton = UIButton(type: .system)
@@ -28,6 +28,8 @@ final class ShareViewController: UIViewController {
 
     private var attachments: [NSItemProvider] = []
     private var isUploading = false
+    /// 선택된 업로드 대상 폴더 경로입니다(`/`는 보관함 루트).
+    private var selectedFolderPath = ShareFolderCatalog.lastUploadFolderPath()
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -46,17 +48,30 @@ final class ShareViewController: UIViewController {
         summaryLabel.font = .preferredFont(forTextStyle: .headline)
         summaryLabel.adjustsFontForContentSizeCategory = true
 
-        folderLabel.text = "올릴 폴더 경로"
+        folderLabel.text = "올릴 폴더"
         folderLabel.font = .preferredFont(forTextStyle: .subheadline)
         folderLabel.adjustsFontForContentSizeCategory = true
 
-        folderTextField.placeholder = "/ (보관함 루트)"
-        folderTextField.text = lastUploadFolderPath()
-        folderTextField.borderStyle = .roundedRect
-        folderTextField.autocorrectionType = .no
-        folderTextField.autocapitalizationType = .none
-        folderTextField.accessibilityLabel = "올릴 폴더 경로"
-        folderTextField.accessibilityHint = "비워 두면 보관함 루트에 올려요."
+        var folderConfiguration = UIButton.Configuration.bordered()
+        folderConfiguration.image = UIImage(systemName: "folder")
+        folderConfiguration.imagePadding = 8
+        folderConfiguration.titleAlignment = .leading
+        folderButton.configuration = folderConfiguration
+        folderButton.contentHorizontalAlignment = .leading
+        folderButton.addTarget(self, action: #selector(folderTapped), for: .touchUpInside)
+        folderButton.accessibilityHint = "공유한 항목을 받을 보관함 폴더를 골라요."
+        updateFolderButton()
+
+        authHintLabel.numberOfLines = 0
+        authHintLabel.textAlignment = .center
+        authHintLabel.font = .preferredFont(forTextStyle: .footnote)
+        authHintLabel.adjustsFontForContentSizeCategory = true
+        authHintLabel.textColor = .secondaryLabel
+        if ShareFolderCatalog.publishedAuthState() != true {
+            authHintLabel.text = "CloudVault 앱에서 로그인과 보관함 열기를 마친 뒤 업로드가 이어져요."
+        } else {
+            authHintLabel.isHidden = true
+        }
 
         statusLabel.numberOfLines = 0
         statusLabel.textAlignment = .center
@@ -83,7 +98,8 @@ final class ShareViewController: UIViewController {
         let stack = UIStackView(arrangedSubviews: [
             summaryLabel,
             folderLabel,
-            folderTextField,
+            folderButton,
+            authHintLabel,
             activityIndicator,
             statusLabel,
             buttonStack,
@@ -132,24 +148,22 @@ final class ShareViewController: UIViewController {
         return items.flatMap { $0.attachments ?? [] }
     }
 
-    private func lastUploadFolderPath() -> String {
-        let defaults = UserDefaults(suiteName: VaultCoreModule.appGroupIdentifier)
-        return defaults?.string(forKey: Self.lastFolderDefaultsKey) ?? "/"
+    private func updateFolderButton() {
+        let displayName = ShareFolderCatalog.displayName(forFolderPath: selectedFolderPath)
+        folderButton.configuration?.title = displayName
+        folderButton.accessibilityLabel = "올릴 폴더: \(displayName)"
     }
 
-    private func rememberUploadFolderPath(_ path: String) {
-        let defaults = UserDefaults(suiteName: VaultCoreModule.appGroupIdentifier)
-        defaults?.set(path, forKey: Self.lastFolderDefaultsKey)
-    }
-
-    /// 폴더 경로를 NFC 정규화하고 `/`로 시작하게 맞춥니다. 비면 루트입니다.
-    private func normalizedFolderPath(_ rawValue: String?) -> String {
-        let trimmed = (rawValue ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .precomposedStringWithCanonicalMapping
-        let segments = trimmed.split(separator: "/").map(String.init)
-            .filter { !$0.isEmpty && $0 != "." && $0 != ".." }
-        return segments.isEmpty ? "/" : "/" + segments.joined(separator: "/")
+    @objc private func folderTapped() {
+        guard !isUploading else { return }
+        let picker = ShareFolderPickerViewController(selectedFolderPath: selectedFolderPath)
+        picker.onSelect = { [weak self] path in
+            guard let self else { return }
+            selectedFolderPath = path
+            updateFolderButton()
+        }
+        let navigationController = UINavigationController(rootViewController: picker)
+        present(navigationController, animated: true)
     }
 
     // MARK: - 동작
@@ -169,6 +183,7 @@ final class ShareViewController: UIViewController {
         isUploading = true
         uploadButton.isEnabled = false
         cancelButton.isEnabled = false
+        folderButton.isEnabled = false
         activityIndicator.startAnimating()
         statusLabel.text = "보관함 업로드 큐에 넣고 있어요."
         Task {
@@ -181,6 +196,7 @@ final class ShareViewController: UIViewController {
             isUploading = false
             activityIndicator.stopAnimating()
             cancelButton.isEnabled = true
+            folderButton.isEnabled = true
             uploadButton.isEnabled = !attachments.isEmpty
         }
         guard let containerURL = FileManager.default.containerURL(
@@ -203,7 +219,7 @@ final class ShareViewController: UIViewController {
             return
         }
 
-        let folderPath = normalizedFolderPath(folderTextField.text)
+        let folderPath = selectedFolderPath
         let queue = ShareUploadQueue(directory: queueDirectory)
         let result = await enqueueAttachments(
             queue: queue,
@@ -252,7 +268,7 @@ final class ShareViewController: UIViewController {
         failureMessage: String?
     ) {
         if enqueuedCount > 0 {
-            rememberUploadFolderPath(folderPath)
+            ShareFolderCatalog.rememberUploadFolderPath(folderPath)
         }
         if enqueuedCount == attachments.count {
             statusLabel.text = "항목 \(enqueuedCount)개를 업로드 큐에 넣었어요. CloudVault 앱에서 업로드가 이어져요."

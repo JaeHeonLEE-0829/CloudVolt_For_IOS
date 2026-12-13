@@ -10,6 +10,9 @@ public struct VaultBrowserRootView: View {
     @State private var selectedTab: BrowserTab = .vault
     @State private var showsInspector = false
 
+    /// 재생 캐시 설정 화면에 넘길 실제 저장소 경계입니다.
+    private let playbackCacheActions: PlaybackCacheSettingsActions?
+
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
 
@@ -17,12 +20,14 @@ public struct VaultBrowserRootView: View {
         viewModel: BrowserViewModel = BrowserViewModel(),
         searchViewModel: SearchViewModel = SearchViewModel(),
         trashViewModel: TrashViewModel = TrashViewModel(),
-        transferViewModel: TransferViewModel = TransferViewModel()
+        transferViewModel: TransferViewModel = TransferViewModel(),
+        playbackCacheActions: PlaybackCacheSettingsActions? = nil
     ) {
         _viewModel = State(initialValue: viewModel)
         _searchViewModel = State(initialValue: searchViewModel)
         _trashViewModel = State(initialValue: trashViewModel)
         _transferViewModel = State(initialValue: transferViewModel)
+        self.playbackCacheActions = playbackCacheActions
     }
 
     /// 검색 결과 점프: 보관함 탭으로 돌아가 원본 폴더를 열고 항목을 선택합니다.
@@ -92,7 +97,8 @@ public struct VaultBrowserRootView: View {
                 VaultMoreWithPlaybackCacheView(
                     searchViewModel: searchViewModel,
                     trashViewModel: trashViewModel,
-                    onJump: handleJump
+                    onJump: handleJump,
+                    playbackCacheActions: playbackCacheActions
                 )
             }
             .tabItem {
@@ -150,7 +156,8 @@ public struct VaultBrowserRootView: View {
                 VaultMoreWithPlaybackCacheView(
                     searchViewModel: searchViewModel,
                     trashViewModel: trashViewModel,
-                    onJump: handleJump
+                    onJump: handleJump,
+                    playbackCacheActions: playbackCacheActions
                 )
             }
         } detail: {
@@ -178,7 +185,9 @@ struct BrowserPlaceholderView: View {
     }
 }
 
-/// 우측 인스펙터입니다. 선택 항목 속성을 보여줍니다.
+/// 속성 시트/인스펙터입니다. 선택 항목 수, 하위 포함 총
+/// 파일·폴더·바이트, 종류별 분포, 색인 기준 시각과 항목별
+/// 최근 다운로드 위치를 보여줍니다. (PRD 5.2)
 struct BrowserInspectorView: View {
     @Bindable var viewModel: BrowserViewModel
 
@@ -192,37 +201,119 @@ struct BrowserInspectorView: View {
                 }
             } else {
                 Form {
-                    Section("선택") {
-                        LabeledContent("파일", value: "\(viewModel.selectionSummary.fileCount)개")
-                        LabeledContent("폴더", value: "\(viewModel.selectionSummary.folderCount)개")
-                        LabeledContent(
-                            "총 크기",
-                            value: ByteCountFormatter.string(
-                                fromByteCount: viewModel.selectionSummary.totalBytes,
-                                countStyle: .file
-                            )
-                        )
-                    }
+                    summarySection
+                    kindDistributionSection
                     if viewModel.selectedItems.count == 1, let item = viewModel.selectedItems.first {
-                        Section("항목") {
-                            LabeledContent("이름", value: item.name)
-                            LabeledContent("종류", value: item.kind.koreanTitle)
-                            LabeledContent("위치", value: item.path)
-                            if let modifiedAt = item.modifiedAt {
-                                LabeledContent(
-                                    "수정일",
-                                    value: modifiedAt.formatted(date: .abbreviated, time: .shortened)
-                                )
-                            }
-                            if let location = item.lastDownloadLocation {
-                                LabeledContent("최근 다운로드 위치", value: location)
-                            }
-                        }
+                        itemSection(item)
                     }
+                    downloadSection
                 }
             }
         }
         .navigationTitle("속성")
+    }
+
+    private var summarySection: some View {
+        let summary = viewModel.selectionSummary
+        return Section("선택") {
+            LabeledContent("선택한 항목", value: "\(summary.selectedItemCount)개")
+            LabeledContent("파일 (하위 포함)", value: "\(summary.fileCount)개")
+            LabeledContent("폴더 (하위 포함)", value: "\(summary.folderCount)개")
+            LabeledContent(
+                "총 크기",
+                value: ByteCountFormatter.string(
+                    fromByteCount: summary.totalBytes,
+                    countStyle: .file
+                )
+            )
+            if let indexAsOf = summary.indexAsOf {
+                LabeledContent(
+                    "색인 기준 시각",
+                    value: indexAsOf.formatted(date: .abbreviated, time: .shortened)
+                )
+            } else {
+                LabeledContent("색인 기준 시각", value: "색인 정보 없음")
+            }
+        }
+    }
+
+    private var kindDistributionSection: some View {
+        Section("종류별 분포") {
+            ForEach(viewModel.selectionSummary.kindDistribution, id: \.kind) { entry in
+                LabeledContent {
+                    Text("\(entry.count)개")
+                } label: {
+                    Label(entry.kind.koreanTitle, systemImage: entry.kind.systemImage)
+                        .foregroundStyle(entry.kind.tintColor)
+                }
+            }
+        }
+    }
+
+    private func itemSection(_ item: VaultBrowserItem) -> some View {
+        Section("항목") {
+            LabeledContent("이름", value: item.name)
+            LabeledContent("종류", value: item.kind.koreanTitle)
+            LabeledContent("위치", value: item.path)
+            if !item.isDirectory {
+                LabeledContent(
+                    "크기",
+                    value: ByteCountFormatter.string(
+                        fromByteCount: item.size,
+                        countStyle: .file
+                    )
+                )
+            }
+            if let modifiedAt = item.modifiedAt {
+                LabeledContent(
+                    "수정일",
+                    value: modifiedAt.formatted(date: .abbreviated, time: .shortened)
+                )
+            }
+        }
+    }
+
+    /// 항목별 최근 다운로드 위치와 바로 열기입니다.
+    @ViewBuilder
+    private var downloadSection: some View {
+        let records = viewModel.selectedItems.compactMap { item in
+            viewModel.recentDownload(for: item).map { (item: item, record: $0) }
+        }
+        if !records.isEmpty {
+            Section("최근 다운로드 위치") {
+                ForEach(records.indices, id: \.self) { index in
+                    let entry = records[index]
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(entry.item.name)
+                            .font(.subheadline)
+                            .lineLimit(1)
+                        Text(entry.record.locationDisplay)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(
+                            entry.record.downloadedAt.formatted(
+                                date: .abbreviated,
+                                time: .shortened
+                            )
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        if entry.record.canOpen {
+                            Button {
+                                Task {
+                                    await viewModel.openRecentDownload(for: entry.item)
+                                }
+                            } label: {
+                                Label("바로 열기", systemImage: "arrow.up.forward.app")
+                            }
+                            .font(.subheadline)
+                            .accessibilityLabel("\(entry.item.name) 다운로드 위치 열기")
+                        }
+                    }
+                    .accessibilityElement(children: .contain)
+                }
+            }
+        }
     }
 }
 

@@ -1,8 +1,17 @@
 import Foundation
+import Observation
 import SwiftUI
 import VaultAppleAdapters
 import VaultCore
 import VaultUI
+
+/// 앱 루트 표시 상태입니다. 알림 델리게이트 콜백(@Sendable)에서도
+/// 안전장치 시트를 열 수 있도록 뷰 값 캡처 대신 객체로 둡니다.
+@MainActor
+@Observable
+final class RootPresentationState {
+    var showsSafety = false
+}
 
 /// Setup 화면 액션을 실제 OAuth/Keychain 어댑터에 연결합니다.
 ///
@@ -10,7 +19,12 @@ import VaultUI
 /// 토큰과 Client ID는 Keychain에만 저장하고, 로그나 파일에 남기지 않습니다.
 @MainActor
 final class SetupIntegration {
+    private let services: AppServiceIntegration
     private var authorizer: GoogleOAuthAuthorizer?
+
+    init(services: AppServiceIntegration) {
+        self.services = services
+    }
 
     func login(clientID: String) async throws {
         let configuration = GoogleOAuthConfiguration(clientID: clientID)
@@ -38,279 +52,67 @@ final class SetupIntegration {
                 Task { @MainActor in
                     self.cancelLogin()
                 }
+            },
+            saveVaultPasswords: { password, password2 in
+                // File Provider 팩토리가 읽는 공유 Keychain 키
+                // (vault.password/vault.password2)에 저장합니다.
+                try await self.services.saveVaultPasswords(
+                    password: password,
+                    password2: password2
+                )
             }
         )
-    }
-}
-
-/// 안전장치 설정·앱 잠금·Share 큐 인계를 앱 루트에 연결합니다.
-///
-/// 설정 저장은 `UserDefaults`에, 잠금 판정은 코어
-/// `AppLockStateMachine`에 맡깁니다. 백업 스냅샷과 진단 리포트는
-/// 코어(`SafetyBackupStore(directory:)`, `DiagnosticReportBuilder`)에
-/// 실제로 연결하고, 구독 상태와 복호화 계획은 Drive 실연동 전까지
-/// 목 동작을 씁니다(`SubscriptionMonitor`·
-/// `makeDecryptedBackupPlan(items:)` 연결 지점).
-@MainActor
-@Observable
-final class AppSafetyIntegration {
-    private(set) var settings: SafetySettings
-    private(set) var lockErrorMessage: String?
-    private(set) var isAuthenticating = false
-    /// Share Extension이 적재해 둔 업로드 대기 항목 수입니다.
-    private(set) var pendingShareCount = 0
-
-    @ObservationIgnored
-    private var lockMachine: AppLockStateMachine
-    @ObservationIgnored
-    private let biometricAdapter = BiometricLockAdapter()
-    @ObservationIgnored
-    private let defaults: UserDefaults
-
-    private enum DefaultsKey {
-        static let biometricLockEnabled = "safety.biometricLockEnabled"
-        static let autoLockInterval = "safety.autoLockInterval"
-        static let theme = "safety.theme"
-        static let fontSize = "safety.fontSize"
-        static let noteAutoHideSeconds = "safety.noteAutoHideSeconds"
-    }
-
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        let loaded = Self.loadSettings(from: defaults)
-        settings = loaded
-        // 잠금이 켜져 있으면 상태 머신이 시작 시점부터 잠긴 상태입니다.
-        lockMachine = AppLockStateMachine(
-            isEnabled: loaded.isBiometricLockEnabled,
-            interval: loaded.autoLockInterval
-        )
-    }
-
-    var isLocked: Bool {
-        settings.isBiometricLockEnabled && lockMachine.isLocked
-    }
-
-    var biometryTitle: String {
-        biometricAdapter.biometryKind.koreanTitle
-    }
-
-    /// 안전장치 화면 액션을 만듭니다.
-    ///
-    /// 백업·진단·설정 저장은 실제로 동작하고, 구독·복호화 계획은
-    /// Drive 실연동 전까지 목 동작을 씁니다.
-    func makeSafetyActions() -> SafetyActions {
-        var actions = SafetyActions.mock
-        actions.loadSnapshots = { [weak self] in
-            try await self?.loadSnapshots() ?? []
-        }
-        actions.createSnapshot = { [weak self] in
-            try await self?.createSnapshot() ?? []
-        }
-        actions.loadDiagnosticReport = { [weak self] in
-            await self?.makeDiagnosticReport() ?? ""
-        }
-        actions.saveSettings = { [weak self] newSettings in
-            await self?.applySettings(newSettings)
-        }
-        return actions
-    }
-
-    /// App Group 컨테이너 하위 안전 백업 저장소입니다.
-    private func backupStore() -> SafetyBackupStore? {
-        guard let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: VaultCoreModule.appGroupIdentifier
-        ) else {
-            return nil
-        }
-        return SafetyBackupStore(
-            directory: containerURL.appendingPathComponent(
-                "SafetyBackups",
-                isDirectory: true
-            )
-        )
-    }
-
-    private func loadSnapshots() throws -> [SafetySnapshot] {
-        guard let store = backupStore() else { return [] }
-        return try store.listSnapshots().map { metadata in
-            SafetySnapshot(
-                id: metadata.id,
-                createdAt: metadata.createdAt,
-                reason: metadata.reason,
-                sizeBytes: metadata.totalBytes,
-                fileCount: metadata.fileCount,
-                isVerified: store.verify(snapshotID: metadata.id)
-            )
-        }
-    }
-
-    private func createSnapshot() throws -> [SafetySnapshot] {
-        guard let store = backupStore() else {
-            throw AppSafetyError.backupUnavailable
-        }
-        // 실연동 지점: 즐겨찾기·전송 큐 등 로컬 상태 파일을 함께 넣으세요.
-        let settingsData = try JSONSerialization.data(
-            withJSONObject: [
-                "biometricLockEnabled": settings.isBiometricLockEnabled,
-                "autoLockIntervalSeconds": settings.autoLockInterval.rawValue,
-                "theme": settings.theme.rawValue,
-                "fontSize": settings.fontSize.rawValue,
-                "noteAutoHideSeconds": settings.noteAutoHideSeconds,
-            ],
-            options: [.sortedKeys]
-        )
-        _ = try store.createSnapshot(
-            reason: .manual,
-            files: [LocalStateFile(name: "settings.json", data: settingsData)],
-            now: Date()
-        )
-        return try loadSnapshots()
-    }
-
-    private func makeDiagnosticReport() -> String {
-        let appVersion = Bundle.main.object(
-            forInfoDictionaryKey: "CFBundleShortVersionString"
-        ) as? String ?? "알 수 없음"
-        return DiagnosticReportBuilder().makeReport(
-            appVersion: appVersion,
-            osVersion: ProcessInfo.processInfo.operatingSystemVersionString,
-            indexState: "확인 전",
-            transferSummary: "공유 업로드 대기 \(pendingShareCount)개"
-        )
-    }
-
-    func applySettings(_ newSettings: SafetySettings) {
-        settings = newSettings
-        defaults.set(newSettings.isBiometricLockEnabled, forKey: DefaultsKey.biometricLockEnabled)
-        defaults.set(newSettings.autoLockInterval.rawValue, forKey: DefaultsKey.autoLockInterval)
-        defaults.set(newSettings.theme.rawValue, forKey: DefaultsKey.theme)
-        defaults.set(newSettings.fontSize.rawValue, forKey: DefaultsKey.fontSize)
-        defaults.set(newSettings.noteAutoHideSeconds, forKey: DefaultsKey.noteAutoHideSeconds)
-        let wasLocked = lockMachine.isLocked
-        lockMachine = AppLockStateMachine(
-            isEnabled: newSettings.isBiometricLockEnabled,
-            interval: newSettings.autoLockInterval
-        )
-        if wasLocked, newSettings.isBiometricLockEnabled {
-            lockMachine.lockNow()
-        }
-    }
-
-    /// 백그라운드 전환을 상태 머신에 알립니다(자동 잠금 타이머 시작).
-    func noteBackgrounded() {
-        lockMachine.appDidEnterBackground(now: Date())
-    }
-
-    /// 포그라운드 복귀를 알립니다. 자동 잠금 시간이 지났으면 잠깁니다.
-    func noteForegrounded() {
-        _ = lockMachine.appWillEnterForeground(now: Date())
-    }
-
-    /// 생체 인증으로 잠금을 풉니다.
-    func authenticate() async {
-        guard isLocked, !isAuthenticating else { return }
-        isAuthenticating = true
-        defer { isAuthenticating = false }
-        do {
-            let authenticated = try await biometricAdapter.authenticate(
-                reason: "CloudVault 잠금을 풀기 위해 본인 확인이 필요해요."
-            )
-            guard authenticated else {
-                lockErrorMessage = "본인 확인에 실패했어요. 다시 시도해 주세요."
-                return
-            }
-            lockMachine.unlock()
-            lockErrorMessage = nil
-        } catch {
-            lockErrorMessage = (error as? LocalizedError)?.errorDescription
-                ?? "본인 확인에 실패했어요. 다시 시도해 주세요."
-        }
-    }
-
-    /// Share 큐 인계 확인 경계입니다.
-    ///
-    /// 앱 실행·포그라운드 복귀 시 대기 항목 수를 확인합니다.
-    /// 실연동 지점: 코어 전송 엔진이 준비되면 여기서 `pending()`을
-    /// 꺼내 업로드 큐로 넘기고, 성공한 항목을 `markHandedOff(id:)`로
-    /// 제거하세요. 지금은 개수만 표시합니다.
-    func checkShareQueueHandoff() async {
-        guard let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: VaultCoreModule.appGroupIdentifier
-        ) else {
-            pendingShareCount = 0
-            return
-        }
-        let queue = ShareUploadQueue(
-            directory: containerURL.appendingPathComponent(
-                "ShareUploadQueue",
-                isDirectory: true
-            )
-        )
-        let records = (try? queue.pending()) ?? []
-        pendingShareCount = records.count
-    }
-
-    func dismissPendingShareNotice() {
-        pendingShareCount = 0
-    }
-
-    // MARK: - 설정 저장 변환
-
-    private static func loadSettings(from defaults: UserDefaults) -> SafetySettings {
-        SafetySettings(
-            isBiometricLockEnabled: defaults.bool(forKey: DefaultsKey.biometricLockEnabled),
-            autoLockInterval: AutoLockInterval(
-                rawValue: defaults.integer(forKey: DefaultsKey.autoLockInterval)
-            ) ?? .immediate,
-            theme: SafetyTheme(
-                rawValue: defaults.string(forKey: DefaultsKey.theme) ?? ""
-            ) ?? .system,
-            fontSize: SafetyFontSize(
-                rawValue: defaults.string(forKey: DefaultsKey.fontSize) ?? ""
-            ) ?? .normal,
-            noteAutoHideSeconds: defaults.object(forKey: DefaultsKey.noteAutoHideSeconds) as? Int ?? 10
-        )
-    }
-}
-
-/// 앱 안전장치 연결 오류입니다.
-enum AppSafetyError: Error, LocalizedError {
-    case backupUnavailable
-
-    var errorDescription: String? {
-        switch self {
-        case .backupUnavailable:
-            "백업 저장 공간을 열지 못했어요. 앱을 다시 실행해 주세요."
-        }
     }
 }
 
 /// 앱 루트입니다. Setup 흐름을 유지하면서 Privacy Blur, 앱 잠금 게이트,
 /// 안전장치 시트, Share 큐 인계 확인을 얹습니다.
 struct CloudVaultRootView: View {
-    @State private var setupIntegration = SetupIntegration()
+    @State private var services: AppServiceIntegration
+    @State private var setupIntegration: SetupIntegration
+    @State private var extensionIntegration: AppExtensionIntegration
     @State private var safetyIntegration: AppSafetyIntegration
     @State private var safetyViewModel: SafetyViewModel
-    @State private var isSetupCompleted = false
-    @State private var showsSafety = false
+    @State private var browserViewModel: BrowserViewModel
+    @State private var presentation = RootPresentationState()
 
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
-        let integration = AppSafetyIntegration()
-        _safetyIntegration = State(initialValue: integration)
+        let services = AppServiceIntegration()
+        let extensionIntegration = AppExtensionIntegration()
+        let safetyIntegration = AppSafetyIntegration(
+            services: services,
+            extensionIntegration: extensionIntegration
+        )
+        _services = State(initialValue: services)
+        _setupIntegration = State(
+            initialValue: SetupIntegration(services: services)
+        )
+        _extensionIntegration = State(initialValue: extensionIntegration)
+        _safetyIntegration = State(initialValue: safetyIntegration)
         _safetyViewModel = State(
             initialValue: SafetyViewModel(
-                actions: integration.makeSafetyActions(),
-                settings: integration.settings
+                actions: safetyIntegration.makeSafetyActions(),
+                settings: safetyIntegration.settings
             )
+        )
+        _browserViewModel = State(
+            initialValue: BrowserViewModel(actions: services.makeBrowserActions())
+        )
+    }
+
+    private var showsSafetyBinding: Binding<Bool> {
+        Binding(
+            get: { presentation.showsSafety },
+            set: { presentation.showsSafety = $0 }
         )
     }
 
     var body: some View {
         ZStack {
             mainContent
-            if safetyIntegration.isLocked, isSetupCompleted {
+            if safetyIntegration.isLocked, extensionIntegration.isAuthenticated {
                 lockGate
             }
             if scenePhase != .active {
@@ -319,18 +121,45 @@ struct CloudVaultRootView: View {
         }
         .preferredColorScheme(preferredColorScheme)
         .dynamicTypeSize(dynamicTypeSize)
-        .sheet(isPresented: $showsSafety) {
+        .sheet(isPresented: showsSafetyBinding) {
             NavigationStack {
                 SafetyView(viewModel: safetyViewModel)
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
-                            Button("완료") { showsSafety = false }
+                            Button("완료") { presentation.showsSafety = false }
                         }
                     }
             }
         }
         .task {
+            // 알림 델리게이트는 앱 시작 시 한 번 설치합니다. 본문 탭은
+            // 안전장치 화면을 엽니다.
+            let presentation = presentation
+            let extensionIntegration = extensionIntegration
+            services.installNotificationDelegate {
+                if extensionIntegration.isAuthenticated {
+                    presentation.showsSafety = true
+                }
+            }
+            await extensionIntegration.restoreOnLaunch()
             await safetyIntegration.checkShareQueueHandoff()
+            if extensionIntegration.isAuthenticated {
+                await services.refreshSubscriptionAlerts()
+                await publishFolderSnapshotFromDrive()
+            }
+        }
+        .onChange(of: extensionIntegration.isAuthenticated) { _, isAuthenticated in
+            if !isAuthenticated {
+                // 로그아웃하면 안전장치 시트를 닫고 초기 설정으로
+                // 돌아갑니다(mainContent가 인증 상태를 봅니다).
+                presentation.showsSafety = false
+            }
+        }
+        .onChange(of: browserViewModel.publishableFolderPaths) { _, folderPaths in
+            // 탐색기 실목록이 바뀌면 Share 폴더 피커 스냅샷을 갱신합니다.
+            if extensionIntegration.isAuthenticated, !folderPaths.isEmpty {
+                extensionIntegration.publishFolderSnapshot(folderPaths)
+            }
         }
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
@@ -340,7 +169,10 @@ struct CloudVaultRootView: View {
                 safetyIntegration.noteForegrounded()
                 Task {
                     await safetyIntegration.checkShareQueueHandoff()
-                    if safetyIntegration.isLocked, isSetupCompleted {
+                    if extensionIntegration.isAuthenticated {
+                        await services.refreshSubscriptionAlerts()
+                    }
+                    if safetyIntegration.isLocked, extensionIntegration.isAuthenticated {
                         await safetyIntegration.authenticate()
                     }
                 }
@@ -352,34 +184,53 @@ struct CloudVaultRootView: View {
 
     @ViewBuilder
     private var mainContent: some View {
-        if isSetupCompleted {
+        if extensionIntegration.isAuthenticated {
             // 실제 Drive 목록 연동 전까지는 목 데이터 탐색기를 보여줍니다.
-            VaultBrowserRootView()
-                .overlay(alignment: .bottomTrailing) {
-                    safetyButton
-                }
-                .overlay(alignment: .top) {
-                    pendingShareBanner
-                }
+            // 썸네일·다운로드 위치·재생 캐시 설정은 실제 경계로 연결돼
+            // 있습니다.
+            VaultBrowserRootView(
+                viewModel: browserViewModel,
+                playbackCacheActions: services.makePlaybackCacheActions()
+            )
+            .overlay(alignment: .bottomTrailing) {
+                safetyButton
+            }
+            .overlay(alignment: .top) {
+                pendingShareBanner
+            }
         } else {
             SetupView(
                 viewModel: SetupViewModel(actions: setupIntegration.makeActions()),
                 onCompleted: {
-                    isSetupCompleted = true
-                    // 인증이 끝나면 파일 앱에 CloudVault 도메인을 등록합니다.
+                    // 보관함 비밀번호가 공유 Keychain에 저장된 뒤에만
+                    // 호출됩니다. 인증 상태를 게시하고 파일 앱에
+                    // CloudVault 도메인을 등록한 뒤, 알림 권한 요청과
+                    // 구독 상태·폴더 스냅샷 갱신을 이어서 수행합니다.
                     Task {
-                        try? await FileProviderDomainRegistrar().registerDomain()
+                        await extensionIntegration.handleSetupCompleted()
                         await safetyIntegration.checkShareQueueHandoff()
+                        await services.requestNotificationAuthorization()
+                        await services.refreshSubscriptionAlerts()
+                        await publishFolderSnapshotFromDrive()
                     }
                 }
             )
         }
     }
 
+    /// Drive 보관함 폴더 목록을 조회해 Share 폴더 피커 스냅샷으로
+    /// 게시합니다. 실패하면 이전 스냅샷을 유지합니다.
+    private func publishFolderSnapshotFromDrive() async {
+        guard let folderPaths = try? await services.fetchVaultFolderPaths() else {
+            return
+        }
+        extensionIntegration.publishFolderSnapshot(folderPaths)
+    }
+
     /// 더보기 탭을 건드리지 않는 안전장치 진입 버튼입니다.
     private var safetyButton: some View {
         Button {
-            showsSafety = true
+            presentation.showsSafety = true
         } label: {
             Label("안전장치", systemImage: "lock.shield.fill")
                 .font(.subheadline.bold())
@@ -499,9 +350,9 @@ struct CloudVaultApp: App {
     init() {
         // BGTaskScheduler 등록은 앱 실행 초기에 한 번만 합니다.
         // 실연동 지점: 코어 TransferEngine이 준비되면 핸들러 안에서
-        // 엔진 재개(큐 복원·전송 계속)를 호출하고, 전송 시작 시
-        // TransferBackgroundTaskAdapter().scheduleContinuation()으로
-        // 백그라운드 연장을 예약하세요.
+        // 엔진 재개(큐 복원·전송 계속)를 호출하세요. 전송 상태 변화는
+        // AppExtensionIntegration.applyTransferSnapshot으로 넘기면
+        // Live Activity 표시와 백그라운드 연장 예약이 함께 이뤄집니다.
         TransferBackgroundRegistration.register {
             // TODO(M5 실연동): 전송 엔진 계속 실행
         }

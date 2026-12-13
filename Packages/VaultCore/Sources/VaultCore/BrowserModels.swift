@@ -276,6 +276,11 @@ public struct BrowserSelection: Equatable, Sendable {
         selectedIDs.formUnion(ids)
     }
 
+    /// 드래그 선택 실시간 갱신용으로 선택 집합을 통째로 교체합니다.
+    public mutating func replaceSelection(with ids: Set<String>) {
+        selectedIDs = ids
+    }
+
     public mutating func clear() {
         selectedIDs.removeAll()
     }

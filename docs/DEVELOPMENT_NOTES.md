@@ -818,3 +818,115 @@
 - 공개 전환 전 비밀값 스캔: 추적 파일 196개와 전체 Git 히스토리에서 실제
   토큰/비밀번호/client secret/개인정보가 없음을 확인했습니다. 검출된 것은
   전부 더미 테스트 값, `example.com`, placeholder Client ID뿐입니다.
+
+---
+
+## CI 복구 노하우 (실행 #6~#41)
+
+실행 **#41(커밋 `58011f8`)에서 Linux·macOS 잡이 처음으로 전체 성공**했습니다.
+그 전까지 macOS iOS 빌드는 한 번도 통과한 적이 없었고, 실패 원인은 코드
+오류만이 아니라 결제·권한·로그 접근 같은 환경 문제가 겹쳐 있었습니다.
+아래는 재발 시 그대로 따라 할 수 있는 체크리스트입니다.
+
+### 결제/지출 한도 차단
+
+- [ ] 잡이 시작조차 못 하고 "The job was not started because recent account
+  payments have failed or your spending limit needs to be increased"가 뜨면
+  코드 오류가 아닙니다(실행 #6). 비공개 저장소의 Actions 결제/지출 한도
+  문제이므로, 코드를 고치며 재실행하지 말고 결제 상태부터 확인합니다.
+- [ ] 개발 중에는 저장소를 **공개로 전환**하면 Actions가 무료로 돌아 이
+  차단이 해소됩니다. 단, 공개 전환 전에 비밀값 스캔(추적 파일 + 전체 Git
+  히스토리)을 먼저 끝내야 합니다.
+- [ ] 계정 자체에 billing lock이 걸린 경우에는 공개 전환으로도 풀리지
+  않을 수 있습니다. 그때는 GitHub Billing 설정에서 결제 수단/한도를
+  직접 해결해야 합니다.
+
+### macOS 가드레일과 PyYAML
+
+- [ ] macOS 러너 기본 `python3`에는 PyYAML이 없어, 가드레일 스크립트의
+  `import yaml`이 실패해 iOS 빌드 단계에 도달하지 못할 수 있습니다.
+  스크립트는 가능하면 표준 라이브러리만으로 파싱하게 만듭니다.
+- [ ] pip로 설치해야 한다면 PEP 668(externally-managed-environment) 때문에
+  `pip install pyyaml`만으로는 거부됩니다. 러너에서는
+  `pip install --break-system-packages pyyaml`처럼
+  `--break-system-packages`를 붙여야 합니다.
+
+### Muse GitHub 앱의 workflows 권한 부재
+
+- [ ] Muse GitHub 앱에는 `workflows` 권한이 없어 `.github/workflows/`
+  파일 푸시가 `403 Resource not accessible by integration`으로 거부됩니다.
+  이 권한은 사용자도 추가로 부여할 수 없습니다(metadata 읽기와
+  code·issues·pull requests 읽기/쓰기뿐).
+- [ ] 그래서 워크플로 파일은 사용자가 GitHub 웹에서 직접 편집해야 합니다.
+  안내할 때는 삽입 위치와 최종 형태를 한 번에 정확히 제시합니다.
+- [ ] 단계(step)를 삽입할 때 기존 단계의 `name:`/`run:` 쌍 사이에 끼워
+  넣으면 YAML 구조가 깨져 "Invalid workflow file"이 됩니다. 새 단계는
+  기존 단계 블록이 끝난 뒤, 다음 `- name:`과 같은 들여쓰기로 통째로
+  넣어야 합니다.
+
+### 로그를 볼 수 없을 때: 어노테이션으로 드러내기
+
+- [ ] CI 로그를 로그인 없이/커넥터로 볼 수 없으면, `scripts/verify-env.sh`가
+  `xcodebuild` 출력의 `error:`/`note:`/`tail:` 줄을 골라
+  `::error::` 워크플로 명령으로 재출력하게 합니다. 어노테이션은 공개 API
+  `check-runs/{id}/annotations`로 조회할 수 있어 로그 없이도 실패 원인을
+  읽을 수 있습니다.
+- [ ] 단계마다 `::notice::`로 진행 표시를 남기고 단계별 타임아웃(예: 코어
+  테스트 각 10분, `xcodebuild` 15분)을 걸면, 잡이 멈춰도 마지막 notice
+  위치로 어디서 멈췄는지 드러납니다. 타임아웃 없이 오래 도는 잡은
+  "진행 중"인지 "멈춤"인지 구분할 수 없습니다.
+
+### FileProvider 프로토콜 함정
+
+- [ ] Extension 클래스는 `NSObject`를 상속해야 합니다. 빠뜨리면 프로토콜
+  적합성 오류가 납니다.
+- [ ] 프로토콜 메서드에는 `override`를 붙이지 않습니다(상위 클래스 메서드가
+  아님). 붙이면 컴파일 오류입니다.
+- [ ] `init(domain:)`은 비옵셔널 하나만 둡니다. 옵셔널 버전과 중복 정의하면
+  "multiple matching" 모호성 오류가 납니다.
+- [ ] `item(...)` 계열 메서드는 `Progress`를 반환해야 합니다.
+- [ ] `contentType`은 비옵셔널입니다. 옵셔널로 선언하면 프로토콜 요구사항과
+  맞지 않습니다.
+- [ ] `initialPage` 같은 상수는 `as NSFileProviderPage`로 명시 변환합니다.
+  암시적 변환에 기대면 타입 추론이 실패할 수 있습니다.
+
+### Swift 6 동시성 함정
+
+- [ ] `@MainActor @Observable` 뷰모델의 `nonisolated init`에서는 프로퍼티에
+  대입할 수 없습니다. 프로퍼티에 기본값을 추가해도 풀리지 않으므로,
+  init 자체를 메인 액터 격리로 두거나 초기화 방식을 바꿔야 합니다.
+- [ ] 뷰모델 확장이 다른 파일에 있으면 확장에도 `@MainActor`를 명시합니다.
+  본체 선언의 격리가 확장에 자동 적용되지 않습니다.
+- [ ] `private(set)` 프로퍼티는 다른 파일의 확장에서 세터에 접근할 수
+  없습니다. 확장에서 써야 하면 `internal(set)`로 엽니다.
+- [ ] `sending` 클로저가 캡처하는 `completionHandler`는 그대로 캡처하면
+  동시성 오류가 납니다. `@unchecked Sendable` 박스로 감싸 전달합니다.
+- [ ] `loadItem` 콜백의 `Any?` 값은 콜백 안에서 곧바로 Sendable 타입으로
+  변환한 뒤 밖으로 내보냅니다. `Any?`를 그대로 캡처해 넘기지 않습니다.
+- [ ] `Task` 안에서 `Self.` 정적 호출을 쓰면 `self` 캡처로 취급될 수
+  있으니, 캡처 의도를 확인하고 필요하면 타입명을 직접 씁니다.
+
+### SwiftFormat/SwiftLint는 빌드 뒤 단계
+
+- [ ] SwiftFormat/SwiftLint 단계가 `xcodebuild` 뒤에 있으면, 컴파일이
+  통과한 뒤에도 린트 위반으로 잡 전체가 실패할 수 있습니다. "빌드 성공"과
+  "잡 성공"을 구분해서 봅니다.
+- [ ] 린트 실패도 로그를 못 볼 수 있으므로, 위반 줄을 어노테이션으로
+  출력하게 해 두면 `check-runs/{id}/annotations`로 바로 확인할 수
+  있습니다.
+- [ ] 프로토콜이 요구하는 메서드 파라미터 수는 줄일 수 없으므로, 해당
+  줄에만 `swiftlint:disable:next` 예외를 답니다. 파일 전체를 끄지
+  않습니다.
+
+### 승인 카드 만료 대응
+
+- [ ] GitHub 쓰기는 매번 승인이 필요하고 승인 카드는 만료될 수 있습니다.
+  변경을 배치로 묶어 푸시 횟수를 최소화합니다(마일스톤/수정 묶음당 1회).
+- [ ] 카드가 만료되면 전체를 다시 만들지 말고, 같은 파일 묶음만 그대로
+  재푸시합니다. 만료는 사용자 거부가 아니므로 내용을 바꾸지 않습니다.
+
+### 복구 완료 기준
+
+- [ ] 실행 #41(커밋 `58011f8`)에서 Linux·macOS 잡이 처음으로 전체
+  성공했습니다. 이후 CI 실패는 이 커밋을 기준으로 "언제부터 깨졌는지"를
+  이분 탐색하면 됩니다.

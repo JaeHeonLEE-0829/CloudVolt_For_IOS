@@ -36,18 +36,34 @@ public struct BrowserActions: Sendable {
     public var createFolder: @Sendable (_ name: String, _ parentPath: String) async throws -> VaultBrowserItem
     public var rename: @Sendable (_ item: VaultBrowserItem, _ newName: String) async throws -> VaultBrowserItem
     public var move: @Sendable (_ items: [VaultBrowserItem], _ destinationPath: String, _ policy: MoveConflictPolicy) async throws -> Void
+    /// 복사입니다. 충돌 정책은 이동과 같은 규칙(둘 다 유지/병합)입니다.
+    public var copy: @Sendable (_ items: [VaultBrowserItem], _ destinationPath: String, _ policy: MoveConflictPolicy) async throws -> Void
     public var trash: @Sendable (_ items: [VaultBrowserItem]) async throws -> Void
+    /// 폴더 타일·호버 미리보기용 썸네일 데이터입니다. 없으면 `nil`이며
+    /// 화면은 종류 아이콘으로 폴백합니다. 어댑터가 VaultMedia를 연결합니다.
+    public var thumbnailData: @Sendable (
+        _ item: VaultBrowserItem,
+        _ renditionPixelSize: Int
+    ) async throws -> Data?
+    /// 최근 다운로드 위치를 파일 앱 등에서 바로 엽니다. 열었으면 `true`입니다.
+    public var openDownloadLocation: @Sendable (_ record: RecentDownloadRecord) async -> Bool
 
     public init(
         createFolder: @escaping @Sendable (String, String) async throws -> VaultBrowserItem,
         rename: @escaping @Sendable (VaultBrowserItem, String) async throws -> VaultBrowserItem,
         move: @escaping @Sendable ([VaultBrowserItem], String, MoveConflictPolicy) async throws -> Void,
-        trash: @escaping @Sendable ([VaultBrowserItem]) async throws -> Void
+        copy: @escaping @Sendable ([VaultBrowserItem], String, MoveConflictPolicy) async throws -> Void = { _, _, _ in },
+        trash: @escaping @Sendable ([VaultBrowserItem]) async throws -> Void,
+        thumbnailData: @escaping @Sendable (VaultBrowserItem, Int) async throws -> Data? = { _, _ in nil },
+        openDownloadLocation: @escaping @Sendable (RecentDownloadRecord) async -> Bool = { _ in false }
     ) {
         self.createFolder = createFolder
         self.rename = rename
         self.move = move
+        self.copy = copy
         self.trash = trash
+        self.thumbnailData = thumbnailData
+        self.openDownloadLocation = openDownloadLocation
     }
 
     /// 목 액션입니다. 네트워크 없이 화면 흐름만 검증합니다.
@@ -74,6 +90,58 @@ public struct BrowserActions: Sendable {
     }
 }
 
+/// 사용자의 충돌 해결 선택을 기다리는 이동/복사 요청입니다.
+///
+/// 자동 덮어쓰기 선택지는 없습니다. `둘 다 유지`와 `폴더 병합`
+/// 두 계획의 미리보기를 함께 들고 있어 다이얼로그가 결과를
+/// 그대로 보여줄 수 있습니다.
+public struct PendingMoveConflict: Equatable, Identifiable, Sendable {
+    public var operation: VaultJobOperation
+    public var items: [VaultBrowserItem]
+    public var destinationPath: String
+    /// `둘 다 유지` 계획입니다. 충돌 항목은 `이름 (1).ext`가 됩니다.
+    public var keepBothPlan: [MovePlanEntry]
+    /// `폴더 병합` 계획입니다. 파일 충돌은 둘 다 유지로 떨어집니다.
+    public var mergePlan: [MovePlanEntry]
+
+    public var id: String {
+        operation.rawValue + "|" + destinationPath + "|" + items.map(\.id).joined(separator: ",")
+    }
+
+    public init(
+        operation: VaultJobOperation,
+        items: [VaultBrowserItem],
+        destinationPath: String,
+        keepBothPlan: [MovePlanEntry],
+        mergePlan: [MovePlanEntry]
+    ) {
+        self.operation = operation
+        self.items = items
+        self.destinationPath = destinationPath
+        self.keepBothPlan = keepBothPlan
+        self.mergePlan = mergePlan
+    }
+
+    /// 충돌이 있는 항목만 추린 계획입니다.
+    public var conflictEntries: [MovePlanEntry] {
+        keepBothPlan.filter(\.isConflict)
+    }
+
+    /// 폴더끼리 병합할 수 있는 충돌이 있는지 여부입니다.
+    public var hasFolderMerge: Bool {
+        mergePlan.contains { entry in
+            if case .mergeIntoFolder = entry.action {
+                return true
+            }
+            return false
+        }
+    }
+
+    public var destinationTitle: String {
+        VaultPath.lastComponent(of: destinationPath)
+    }
+}
+
 /// 보관함 탐색기 뷰 모델입니다. 정렬·분류·충돌·Undo 로직은 VaultCore가 맡습니다.
 @MainActor
 @Observable
@@ -86,10 +154,23 @@ public final class BrowserViewModel {
     public internal(set) var pendingDeletions = PendingDeletionManager()
     public var deleteUndoDuration: DeleteUndoDuration = .default
     public internal(set) var errorMessage: String?
+    /// 로컬 이름 색인 기준 시각입니다. 속성 시트가 함께 표시합니다.
+    public internal(set) var indexAsOf: Date?
+    /// 항목별 최근 다운로드 위치 기록입니다. 기기 로컬 메타데이터입니다.
+    public internal(set) var downloadRecords: [String: RecentDownloadRecord] = [:]
+    /// 충돌 해결 다이얼로그를 기다리는 이동/복사 요청입니다.
+    public internal(set) var pendingMoveConflict: PendingMoveConflict?
+    /// 진행 중이거나 멈춰 있는 대량 이동/복사 작업입니다.
+    public internal(set) var moveJob: VaultJob?
     /// 호버 미리보기 크기(px)입니다. 200~1000 범위로 제한합니다.
     public var hoverPreviewSize: Double = 400 {
         didSet {
-            hoverPreviewSize = min(1_000, max(200, hoverPreviewSize))
+            // @Observable 매크로에서는 didSet 안 자기 대입이 다시
+            // didSet을 부르므로, 값이 실제로 바뀔 때만 대입합니다.
+            let clamped = min(1_000, max(200, hoverPreviewSize))
+            if clamped != hoverPreviewSize {
+                hoverPreviewSize = clamped
+            }
         }
     }
 
@@ -99,12 +180,23 @@ public final class BrowserViewModel {
     let clock: any BrowserClock
     @ObservationIgnored
     var expiryTask: Task<Void, Never>?
+    @ObservationIgnored
+    var moveJobTask: Task<Void, Never>?
+    /// 러너가 정리 중일 때 들어온 재개 요청입니다. 러너 종료 후
+    /// 이어서 다시 시작해 재개가 유실되지 않게 합니다.
+    @ObservationIgnored
+    var moveJobResumeRequested = false
+    /// 드래그 선택 시작 시점의 선택 스냅샷입니다.
+    @ObservationIgnored
+    var dragSelectionBase: Set<String>?
 
     public init(
         items: [VaultBrowserItem] = BrowserViewModel.mockItems,
         preferences: BrowserDisplayPreferences = BrowserDisplayPreferences(),
         favorites: FavoritesEngine = FavoritesEngine(),
         deleteUndoDuration: DeleteUndoDuration = .default,
+        indexAsOf: Date? = nil,
+        downloadRecords: [RecentDownloadRecord] = [],
         actions: BrowserActions = .mock,
         clock: any BrowserClock = SystemBrowserClock()
     ) {
@@ -116,6 +208,13 @@ public final class BrowserViewModel {
         pendingDeletions = PendingDeletionManager()
         self.deleteUndoDuration = deleteUndoDuration
         errorMessage = nil
+        self.indexAsOf = indexAsOf
+        self.downloadRecords = Dictionary(
+            downloadRecords.map { ($0.itemID, $0) },
+            uniquingKeysWith: { _, last in last }
+        )
+        pendingMoveConflict = nil
+        moveJob = nil
         hoverPreviewSize = 400
         self.actions = actions
         self.clock = clock
@@ -160,7 +259,16 @@ public final class BrowserViewModel {
             !selection.isSelected(item.id)
                 && selectedPaths.contains { item.path.hasPrefix($0 + "/") }
         }
-        return BrowserSelectionSummary.summarize(selected: selected, descendants: descendants)
+        return BrowserSelectionSummary.summarize(
+            selected: selected,
+            descendants: descendants,
+            indexAsOf: indexAsOf
+        )
+    }
+
+    /// 색인 재구축/증분 갱신 뒤 기준 시각을 반영합니다.
+    public func updateIndexAsOf(_ date: Date?) {
+        indexAsOf = date
     }
 
     /// 폴더 타일 2×2 미리보기용 첫 4개 미디어 항목입니다.
@@ -240,7 +348,39 @@ public final class BrowserViewModel {
     }
 
     public func endSelection() {
+        dragSelectionBase = nil
         selection.endSelectionMode()
+    }
+
+    /// 드래그 선택을 시작합니다. 시작 시점 선택을 기준으로 겹치는
+    /// 항목이 실시간으로 더해집니다.
+    public func beginDragSelection() {
+        if !selection.isSelectionMode {
+            selection.isSelectionMode = true
+        }
+        dragSelectionBase = selection.selectedIDs
+    }
+
+    /// 드래그 사각형과 겹치는 항목으로 선택을 실시간 갱신합니다.
+    public func updateDragSelection(
+        frames: [BrowserItemFrame],
+        dragRect: BrowserSelectionRect
+    ) {
+        if dragSelectionBase == nil {
+            beginDragSelection()
+        }
+        let visibleIDs = Set(currentItems.map(\.id))
+        let resolved = DragSelectionResolver.selectedIDs(
+            frames: frames,
+            dragRect: dragRect,
+            baseSelectedIDs: dragSelectionBase ?? []
+        )
+        selection.replaceSelection(with: resolved.intersection(visibleIDs.union(dragSelectionBase ?? [])))
+    }
+
+    /// 드래그 선택을 마칩니다. 선택 모드는 그대로 유지됩니다.
+    public func endDragSelection() {
+        dragSelectionBase = nil
     }
 
     public nonisolated static var mockItems: [VaultBrowserItem] {

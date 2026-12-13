@@ -1,5 +1,65 @@
 import SwiftUI
 import VaultCore
+#if canImport(UIKit)
+    import UIKit
+#endif
+
+/// 썸네일 데이터를 이미지로 보여줍니다. 데이터가 없으면 종류
+/// 아이콘으로 폴백합니다. 폴더 타일과 호버 미리보기가 공유합니다.
+struct BrowserThumbnailView: View {
+    @Bindable var viewModel: BrowserViewModel
+    let item: VaultBrowserItem
+    let size: Double
+    var renditionPixelSize: Int = 256
+
+    @State private var thumbnailData: Data?
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            content
+            if item.kind == .video {
+                Image(systemName: "play.circle.fill")
+                    .foregroundStyle(.white)
+                    .shadow(radius: 2)
+                    .padding(2)
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .task(id: item.id) {
+            thumbnailData = await viewModel.thumbnailData(
+                for: item,
+                renditionPixelSize: renditionPixelSize
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        #if canImport(UIKit)
+            if let thumbnailData, let image = UIImage(data: thumbnailData) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipped()
+            } else {
+                placeholder
+            }
+        #else
+            placeholder
+        #endif
+    }
+
+    private var placeholder: some View {
+        Image(systemName: item.kind.systemImage)
+            .font(.system(size: size * 0.45))
+            .foregroundStyle(item.kind.tintColor)
+            .frame(width: size, height: size)
+            .background(item.kind.tintColor.opacity(0.15))
+    }
+}
 
 /// 아이콘 셀·메뉴·툴바·토스트입니다.
 extension BrowserContentView {
@@ -10,17 +70,29 @@ extension BrowserContentView {
                 .font(.caption)
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
-            if viewModel.selection.isSelected(item.id) {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(CloudVaultDesignTokens.primaryAccent)
-                    .accessibilityLabel("선택됨")
+            HStack(spacing: 4) {
+                if viewModel.selection.isSelected(item.id) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(CloudVaultDesignTokens.primaryAccent)
+                        .accessibilityLabel("선택됨")
+                }
+                if viewModel.recentDownload(for: item) != nil {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("최근 다운로드 위치 있음")
+                }
             }
+            .font(.caption)
         }
         .frame(width: cellSize)
         .contentShape(Rectangle())
+        .background { frameReporter(for: item) }
         .onTapGesture { handleTap(item) }
         .onHover { hovering in
-            hoveredItem = hovering ? item : nil
+            updateHover(item, hovering: hovering)
+        }
+        .popover(item: hoverBinding(for: item)) { hovered in
+            hoverPreview(hovered)
         }
         .draggable(item.id)
         .dropDestination(for: String.self) { ids, _ in
@@ -33,18 +105,39 @@ extension BrowserContentView {
     @ViewBuilder
     func folderTileOrIcon(_ item: VaultBrowserItem, cellSize: Double) -> some View {
         let previews = viewModel.folderPreviewItems(for: item)
-        if item.isDirectory, previews.count >= 2 {
-            // 폴더 타일 2×2 미리보기입니다. 실제 썸네일은 M6에서 연결합니다.
-            LazyVGrid(columns: [GridItem(.fixed(cellSize / 2 - 4)), GridItem(.fixed(cellSize / 2 - 4))], spacing: 4) {
-                ForEach(Array(previews.prefix(4))) { preview in
-                    Image(systemName: preview.kind.systemImage)
-                        .frame(width: cellSize / 2 - 4, height: cellSize / 2 - 4)
-                        .background(preview.kind.tintColor.opacity(0.15))
-                        .foregroundStyle(preview.kind.tintColor)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
+        if item.isDirectory, !previews.isEmpty {
+            // 폴더 타일 2×2 미리보기입니다. 내부 첫 4개 사진/동영상
+            // 썸네일을 보여주고, 모자란 칸은 빈 칸으로 채웁니다.
+            // 썸네일 데이터가 없으면 종류 아이콘으로 폴백합니다.
+            let slotSize = cellSize / 2 - 4
+            LazyVGrid(
+                columns: [GridItem(.fixed(slotSize)), GridItem(.fixed(slotSize))],
+                spacing: 4
+            ) {
+                ForEach(0 ..< 4, id: \.self) { index in
+                    if index < previews.count {
+                        BrowserThumbnailView(
+                            viewModel: viewModel,
+                            item: previews[index],
+                            size: slotSize
+                        )
                         .accessibilityHidden(true)
+                    } else {
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(Color.secondary.opacity(0.08))
+                            .frame(width: slotSize, height: slotSize)
+                            .accessibilityHidden(true)
+                    }
                 }
             }
+            .accessibilityLabel("\(item.name) 폴더, 미리보기 \(previews.count)개")
+        } else if item.kind == .image || item.kind == .video {
+            BrowserThumbnailView(
+                viewModel: viewModel,
+                item: item,
+                size: cellSize * 0.72
+            )
+            .accessibilityHidden(true)
         } else {
             itemIcon(item, size: cellSize * 0.55)
         }
@@ -76,18 +169,58 @@ extension BrowserContentView {
         )
     }
 
+    /// iPad 트랙패드 호버입니다. 스쳐 지나갈 때 팝오버가 깜빡이지
+    /// 않도록 잠깐 머문 뒤에만 미리보기를 띄웁니다.
+    func updateHover(_ item: VaultBrowserItem, hovering: Bool) {
+        hoverTask?.cancel()
+        guard hovering, !viewModel.selection.isSelectionMode else {
+            if hoveredItem?.id == item.id {
+                hoveredItem = nil
+            }
+            return
+        }
+        hoverTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled else {
+                return
+            }
+            hoveredItem = item
+        }
+    }
+
     func hoverPreview(_ item: VaultBrowserItem) -> some View {
-        VStack(spacing: 12) {
-            itemIcon(item, size: 96)
+        // 호버 미리보기 크기는 200~1000px 범위입니다. (PRD 5.2)
+        let previewSize = viewModel.hoverPreviewSize
+        return VStack(spacing: 12) {
+            if item.kind == .image || item.kind == .video {
+                BrowserThumbnailView(
+                    viewModel: viewModel,
+                    item: item,
+                    size: previewSize - 32,
+                    renditionPixelSize: 1_024
+                )
+            } else if item.isDirectory, !viewModel.folderPreviewItems(for: item).isEmpty {
+                folderTileOrIcon(item, cellSize: previewSize - 32)
+            } else {
+                itemIcon(item, size: 96)
+            }
             Text(item.name)
                 .font(.headline)
                 .multilineTextAlignment(.center)
             Text(detailText(item))
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            if let record = viewModel.recentDownload(for: item) {
+                Label(
+                    "최근 다운로드: \(record.locationDisplay)",
+                    systemImage: "arrow.down.circle"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
         }
         .padding()
-        .frame(width: min(viewModel.hoverPreviewSize, 420))
+        .frame(width: previewSize)
         .accessibilityLabel("\(item.name) 미리보기")
     }
 
@@ -106,6 +239,37 @@ extension BrowserContentView {
             renameText = item.name
         } label: {
             Label("이름 바꾸기", systemImage: "pencil")
+        }
+        Button {
+            destinationRequest = MoveDestinationRequest(
+                operation: .move,
+                items: menuTargets(for: item)
+            )
+        } label: {
+            Label("이동…", systemImage: "arrow.right.doc.on.clipboard")
+        }
+        Button {
+            destinationRequest = MoveDestinationRequest(
+                operation: .copy,
+                items: menuTargets(for: item)
+            )
+        } label: {
+            Label("복사…", systemImage: "doc.on.doc")
+        }
+        Button {
+            if !viewModel.selection.isSelected(item.id) {
+                viewModel.toggleSelection(item)
+            }
+            showsInspector = true
+        } label: {
+            Label("속성", systemImage: "info.circle")
+        }
+        if let record = viewModel.recentDownload(for: item), record.canOpen {
+            Button {
+                Task { await viewModel.openRecentDownload(for: item) }
+            } label: {
+                Label("최근 다운로드 위치 열기", systemImage: "arrow.down.circle")
+            }
         }
         Button {
             viewModel.toggleSelection(item)
@@ -132,6 +296,17 @@ extension BrowserContentView {
         }
     }
 
+    /// 컨텍스트 메뉴 작업 대상입니다. 선택 모드에서 선택된 항목을
+    /// 눌렀으면 선택 전체가 대상이 됩니다.
+    func menuTargets(for item: VaultBrowserItem) -> [VaultBrowserItem] {
+        if viewModel.selection.isSelectionMode,
+           viewModel.selection.isSelected(item.id),
+           viewModel.selectedItems.count > 1 {
+            return viewModel.selectedItems
+        }
+        return [item]
+    }
+
     func handleDrop(ids: [String], onto target: VaultBrowserItem) -> Bool {
         guard target.isDirectory else {
             return false
@@ -140,9 +315,8 @@ extension BrowserContentView {
         guard !moving.isEmpty else {
             return false
         }
-        Task {
-            await viewModel.move(items: moving, to: target.path, policy: .keepBoth)
-        }
+        // 드롭 이동도 충돌 시 자동 덮어쓰지 않고 다이얼로그를 거칩니다.
+        viewModel.requestMoveOrCopy(items: moving, to: target.path, operation: .move)
         return true
     }
 
@@ -173,6 +347,22 @@ extension BrowserContentView {
                     }
                 }
                 Toggle("폴더 미리보기", isOn: $viewModel.preferences.folderPreviewsEnabled)
+                Section("호버 미리보기 크기") {
+                    Slider(
+                        value: $viewModel.hoverPreviewSize,
+                        in: 200 ... 1_000,
+                        step: 50
+                    ) {
+                        Text("호버 미리보기 크기")
+                    } minimumValueLabel: {
+                        Text("200")
+                    } maximumValueLabel: {
+                        Text("1000")
+                    }
+                    Text("\(Int(viewModel.hoverPreviewSize))px")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             } label: {
                 Label("보기 옵션", systemImage: "line.3.horizontal.decrease.circle")
             }
@@ -194,6 +384,42 @@ extension BrowserContentView {
             .keyboardShortcut("n", modifiers: [.command, .shift])
 
             if viewModel.selection.isSelectionMode {
+                Menu {
+                    Text("끌어서 범위 선택할 수 있어요.")
+                    Button {
+                        destinationRequest = MoveDestinationRequest(
+                            operation: .move,
+                            items: viewModel.selectedItems
+                        )
+                    } label: {
+                        Label("이동…", systemImage: "arrow.right.doc.on.clipboard")
+                    }
+                    Button {
+                        destinationRequest = MoveDestinationRequest(
+                            operation: .copy,
+                            items: viewModel.selectedItems
+                        )
+                    } label: {
+                        Label("복사…", systemImage: "doc.on.doc")
+                    }
+                    Button {
+                        showsInspector = true
+                    } label: {
+                        Label("속성", systemImage: "info.circle")
+                    }
+                    Button(role: .destructive) {
+                        _ = viewModel.requestDelete(items: viewModel.selectedItems)
+                    } label: {
+                        Label("삭제", systemImage: "trash")
+                    }
+                } label: {
+                    Label(
+                        "\(viewModel.selection.count)개 선택됨",
+                        systemImage: "checkmark.circle"
+                    )
+                }
+                .disabled(viewModel.selection.isEmpty)
+                .accessibilityLabel("선택한 항목 작업")
                 Button("전체 선택") {
                     viewModel.selectAllCurrent()
                 }

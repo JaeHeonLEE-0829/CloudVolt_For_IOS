@@ -1,6 +1,15 @@
 import SwiftUI
 import VaultCore
 
+/// 드래그 선택용 항목 프레임 수집 키입니다.
+struct BrowserItemFramePreferenceKey: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
 /// 현재 폴더 내용입니다. 목록/아이콘, 분류 헤더, 다중 선택, Undo 토스트를 담습니다.
 struct BrowserContentView: View {
     @Bindable var viewModel: BrowserViewModel
@@ -17,6 +26,16 @@ struct BrowserContentView: View {
     @State var showsSearch = false
     @State var mediaViewModel = MediaViewModel()
     @State var showsMediaViewer = false
+    @State var destinationRequest: MoveDestinationRequest?
+    @State var itemFrames: [String: CGRect] = [:]
+    @State var dragStart: CGPoint?
+    @State var dragCurrent: CGPoint?
+    @State var hoverTask: Task<Void, Never>?
+
+    @Environment(\.horizontalSizeClass) var horizontalSizeClass
+
+    /// 드래그 선택 좌표 공간 이름입니다.
+    static let contentCoordinateSpace = "browserContent"
 
     var body: some View {
         VStack(spacing: 0) {
@@ -27,7 +46,32 @@ struct BrowserContentView: View {
         .navigationTitle(VaultPath.lastComponent(of: viewModel.currentPath))
         .searchable(text: $searchText, prompt: "현재 폴더에서 찾기")
         .toolbar { toolbarContent }
-        .overlay(alignment: .bottom) { undoToast }
+        .overlay(alignment: .bottom) {
+            VStack(spacing: 8) {
+                if let job = viewModel.moveJob {
+                    MoveJobBannerView(viewModel: viewModel, job: job)
+                }
+                undoToast
+            }
+        }
+        .sheet(item: $destinationRequest) { request in
+            MoveDestinationPickerView(viewModel: viewModel, request: request)
+        }
+        .sheet(item: pendingConflictBinding) { conflict in
+            MoveConflictDialogView(viewModel: viewModel, conflict: conflict)
+                .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: compactInspectorPresented) {
+            NavigationStack {
+                BrowserInspectorView(viewModel: viewModel)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("닫기") { showsInspector = false }
+                        }
+                    }
+            }
+            .presentationDetents([.medium, .large])
+        }
         .fullScreenCover(isPresented: $showsMediaViewer) {
             NavigationStack {
                 MediaViewerView(viewModel: mediaViewModel) {
@@ -74,6 +118,21 @@ struct BrowserContentView: View {
         )
     }
 
+    var pendingConflictBinding: Binding<PendingMoveConflict?> {
+        Binding(
+            get: { viewModel.pendingMoveConflict },
+            set: { if $0 == nil { viewModel.cancelPendingMoveConflict() } }
+        )
+    }
+
+    /// iPhone(compact)에서는 인스펙터 대신 속성 시트로 보여줍니다.
+    var compactInspectorPresented: Binding<Bool> {
+        Binding(
+            get: { showsInspector && horizontalSizeClass == .compact },
+            set: { showsInspector = $0 }
+        )
+    }
+
     var errorPresented: Binding<Bool> {
         Binding(
             get: { viewModel.errorMessage != nil },
@@ -106,10 +165,96 @@ struct BrowserContentView: View {
             } description: {
                 Text("이 폴더에는 아직 항목이 없어요.")
             }
-        } else if viewModel.preferences.viewMode == .list {
-            listContent
         } else {
-            gridContent
+            // 선택 모드에서는 스크롤을 잠그고 드래그 사각형으로
+            // 범위 선택합니다. 선택을 마치면 다시 스크롤할 수 있어요.
+            ZStack(alignment: .topLeading) {
+                if viewModel.preferences.viewMode == .list {
+                    listContent
+                } else {
+                    gridContent
+                }
+                dragSelectionOverlay
+            }
+            .coordinateSpace(name: Self.contentCoordinateSpace)
+            .onPreferenceChange(BrowserItemFramePreferenceKey.self) { frames in
+                itemFrames = frames
+            }
+            .simultaneousGesture(dragSelectionGesture)
+        }
+    }
+
+    @ViewBuilder
+    var dragSelectionOverlay: some View {
+        if let dragStart, let dragCurrent {
+            let rect = CGRect(
+                x: min(dragStart.x, dragCurrent.x),
+                y: min(dragStart.y, dragCurrent.y),
+                width: abs(dragCurrent.x - dragStart.x),
+                height: abs(dragCurrent.y - dragStart.y)
+            )
+            RoundedRectangle(cornerRadius: 4)
+                .fill(CloudVaultDesignTokens.primaryAccent.opacity(0.15))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 4)
+                        .stroke(CloudVaultDesignTokens.primaryAccent, lineWidth: 1)
+                }
+                .frame(width: rect.width, height: rect.height)
+                .offset(x: rect.minX, y: rect.minY)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    var dragSelectionGesture: some Gesture {
+        DragGesture(
+            minimumDistance: 12,
+            coordinateSpace: .named(Self.contentCoordinateSpace)
+        )
+        .onChanged { value in
+            guard viewModel.selection.isSelectionMode else {
+                return
+            }
+            if dragStart == nil {
+                dragStart = value.startLocation
+                viewModel.beginDragSelection()
+            }
+            dragCurrent = value.location
+            let frames = itemFrames.map { id, rect in
+                BrowserItemFrame(
+                    itemID: id,
+                    rect: BrowserSelectionRect(
+                        x: rect.minX,
+                        y: rect.minY,
+                        width: rect.width,
+                        height: rect.height
+                    )
+                )
+            }
+            viewModel.updateDragSelection(
+                frames: frames,
+                dragRect: BrowserSelectionRect(
+                    from: value.startLocation.x,
+                    value.startLocation.y,
+                    to: value.location.x,
+                    value.location.y
+                )
+            )
+        }
+        .onEnded { _ in
+            dragStart = nil
+            dragCurrent = nil
+            viewModel.endDragSelection()
+        }
+    }
+
+    /// 항목 프레임을 드래그 선택 좌표 공간 기준으로 보고합니다.
+    func frameReporter(for item: VaultBrowserItem) -> some View {
+        GeometryReader { proxy in
+            Color.clear.preference(
+                key: BrowserItemFramePreferenceKey.self,
+                value: [item.id: proxy.frame(in: .named(Self.contentCoordinateSpace))]
+            )
         }
     }
 
@@ -128,6 +273,7 @@ struct BrowserContentView: View {
             }
         }
         .listStyle(.plain)
+        .scrollDisabled(viewModel.selection.isSelectionMode)
     }
 
     var gridContent: some View {
@@ -150,6 +296,7 @@ struct BrowserContentView: View {
             }
             .padding()
         }
+        .scrollDisabled(viewModel.selection.isSelectionMode)
     }
 
     @ViewBuilder
@@ -184,6 +331,11 @@ struct BrowserContentView: View {
             itemIcon(item, size: 32)
             itemTitleBlock(item)
             Spacer()
+            if viewModel.recentDownload(for: item) != nil {
+                Image(systemName: "arrow.down.circle.fill")
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("최근 다운로드 위치 있음")
+            }
             if viewModel.isFavorite(item) {
                 Image(systemName: "star.fill")
                     .foregroundStyle(CloudVaultDesignTokens.favoriteStar)
@@ -191,9 +343,10 @@ struct BrowserContentView: View {
             }
         }
         .contentShape(Rectangle())
+        .background { frameReporter(for: item) }
         .onTapGesture { handleTap(item) }
         .onHover { hovering in
-            hoveredItem = hovering ? item : nil
+            updateHover(item, hovering: hovering)
         }
         .popover(item: hoverBinding(for: item)) { hovered in
             hoverPreview(hovered)

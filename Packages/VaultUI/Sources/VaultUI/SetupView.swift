@@ -43,6 +43,13 @@ public struct SetupView: View {
         .tint(brandColor)
         .onChange(of: viewModel.isCompleted) { _, completed in
             if completed {
+                // 보관함 비밀번호를 공유 Keychain에 먼저 저장해야
+                // File Provider가 보관함을 열 수 있습니다.
+                Task { await viewModel.persistVaultPasswordsIfNeeded() }
+            }
+        }
+        .onChange(of: viewModel.vaultPasswordsSaved) { _, saved in
+            if saved {
                 onCompleted?()
             }
         }

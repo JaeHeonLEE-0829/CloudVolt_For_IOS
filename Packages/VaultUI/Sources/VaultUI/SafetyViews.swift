@@ -10,7 +10,8 @@ import VaultCore
 /// 연결하는 것을 전제합니다.
 public struct SafetyView: View {
     @Bindable var viewModel: SafetyViewModel
-    @Environment(\.colorScheme) private var colorScheme
+    @State private var showsLogoutConfirmation = false
+    @Environment(\.colorScheme) var colorScheme
 
     public init(viewModel: SafetyViewModel) {
         self.viewModel = viewModel
@@ -35,6 +36,7 @@ public struct SafetyView: View {
             decryptedBackupSection
             lockSection
             appearanceSection
+            accountSection
         }
         .navigationTitle("안전장치")
         .tint(CloudVaultDesignTokens.primaryAccent(for: colorScheme))
@@ -43,6 +45,18 @@ public struct SafetyView: View {
         }
         .refreshable {
             await viewModel.load()
+        }
+        .confirmationDialog(
+            "로그아웃할까요?",
+            isPresented: $showsLogoutConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("로그아웃", role: .destructive) {
+                Task { await viewModel.logout() }
+            }
+            Button("취소", role: .cancel) {}
+        } message: {
+            Text("이 기기에서 로그인 토큰과 보관함 비밀번호를 지워요. Google Drive의 보관함 파일은 그대로 남고, 복구키트와 Client ID로 다시 연결할 수 있어요.")
         }
         .alert("문제가 생겼어요", isPresented: errorPresented) {
             Button("확인") { viewModel.dismissError() }
@@ -58,49 +72,31 @@ public struct SafetyView: View {
         )
     }
 
-    // MARK: - 구독 알림
+    // MARK: - 계정
 
-    private var subscriptionSection: some View {
-        Section("Google 저장 용량 구독") {
-            if viewModel.isLoading, viewModel.snapshots.isEmpty {
-                HStack(spacing: 12) {
-                    ProgressView()
-                    Text("구독 상태를 확인하고 있어요.")
-                        .foregroundStyle(.secondary)
+    @ViewBuilder
+    private var accountSection: some View {
+        if viewModel.canLogout {
+            Section {
+                Button(role: .destructive) {
+                    showsLogoutConfirmation = true
+                } label: {
+                    if viewModel.isLoggingOut {
+                        HStack(spacing: 12) {
+                            ProgressView()
+                            Text("로그아웃하고 있어요.")
+                        }
+                    } else {
+                        Label("로그아웃", systemImage: "rectangle.portrait.and.arrow.right")
+                    }
                 }
-            }
-            if viewModel.subscriptionStatus.alert != .none {
-                let alert = viewModel.subscriptionStatus.alert
-                Label(alert.safetyKoreanTitle, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(CloudVaultDesignTokens.warning(for: colorScheme))
-                    .font(.headline)
-                Text(alert.safetyKoreanMessage)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            } else {
-                Label("구독 상태가 정상이에요.", systemImage: "checkmark.shield.fill")
-                    .foregroundStyle(CloudVaultDesignTokens.success(for: colorScheme))
-            }
-            if let endsAt = viewModel.subscriptionStatus.endsAt {
-                LabeledContent(
-                    "종료일",
-                    value: endsAt.formatted(date: .abbreviated, time: .omitted)
-                )
-            }
-            if viewModel.subscriptionStatus.totalBytes > 0 {
-                VStack(alignment: .leading, spacing: 6) {
-                    ProgressView(value: viewModel.subscriptionStatus.usageFraction)
-                        .accessibilityLabel("저장 용량 사용률")
-                        .accessibilityValue(
-                            "\(Int((viewModel.subscriptionStatus.usageFraction * 100).rounded()))퍼센트"
-                        )
-                    Text(
-                        "\(byteText(viewModel.subscriptionStatus.usedBytes)) / "
-                            + byteText(viewModel.subscriptionStatus.totalBytes)
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                }
+                .disabled(viewModel.isLoggingOut)
+                .accessibilityLabel("로그아웃")
+                .accessibilityHint("이 기기에서 로그인 토큰과 보관함 비밀번호를 지워요.")
+            } header: {
+                Text("계정")
+            } footer: {
+                Text("로그아웃하면 파일 앱의 CloudVault 위치도 함께 해제돼요.")
             }
         }
     }
@@ -198,41 +194,6 @@ public struct SafetyView: View {
             Text("문제 해결 · 진단 리포트")
         } footer: {
             Text("비밀번호·토큰·Drive ID·암호화 파일명은 자동으로 가려진 상태로만 공유돼요.")
-        }
-    }
-
-    // MARK: - 전체 복호화 백업
-
-    private var decryptedBackupSection: some View {
-        Section {
-            if let plan = viewModel.decryptedBackupPlan {
-                LabeledContent("백업할 항목", value: "\(plan.itemCount)개")
-                LabeledContent("전체 용량", value: byteText(plan.totalBytes))
-                LabeledContent("백업 대상", value: plan.destinationDescription)
-                Button {
-                    Task { await viewModel.startDecryptedBackup() }
-                } label: {
-                    if viewModel.isStartingDecryptedBackup {
-                        HStack(spacing: 12) {
-                            ProgressView()
-                            Text("복호화 백업을 시작하고 있어요.")
-                        }
-                    } else {
-                        Label("전체 복호화 백업 시작", systemImage: "externaldrive.fill.badge.checkmark")
-                    }
-                }
-                .disabled(viewModel.isStartingDecryptedBackup || plan.isEmpty)
-            } else {
-                Button {
-                    Task { await viewModel.loadDecryptedBackupPlan() }
-                } label: {
-                    Label("복호화 백업 계획 확인", systemImage: "list.bullet.clipboard")
-                }
-            }
-        } header: {
-            Text("보관함 전체 복호화 백업")
-        } footer: {
-            Text("구독 종료나 용량 축소에 대비해 보관함 전체를 복호화해 로컬·외장 저장소에 복사해요.")
         }
     }
 

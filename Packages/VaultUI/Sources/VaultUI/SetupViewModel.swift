@@ -21,6 +21,12 @@ public final class SetupViewModel {
     public internal(set) var showsValidationMessage = false
     /// Google 로그인 만료 상태입니다. 어댑터가 실제 토큰 상태로 갱신합니다.
     public var driveLoginExpiry: DriveLoginExpiryState
+    /// 보관함 비밀번호를 공유 Keychain에 저장하는 중인지 여부입니다.
+    public internal(set) var isSavingVaultPasswords = false
+    /// 보관함 비밀번호 저장이 끝났는지 여부입니다. 설정 완료 콜백은
+    /// 이 값이 참이 된 뒤에만 호출돼야 합니다(File Provider가 같은
+    /// Keychain 값을 읽습니다).
+    public internal(set) var vaultPasswordsSaved = false
 
     @ObservationIgnored
     let actions: SetupActions
@@ -89,6 +95,31 @@ public final class SetupViewModel {
         errorMessage = nil
         recoveryKitImported = false
         showsValidationMessage = false
+        isSavingVaultPasswords = false
+        vaultPasswordsSaved = false
+    }
+
+    /// 설정이 완료됐으면 보관함 비밀번호를 공유 Keychain에 저장합니다.
+    ///
+    /// 이미 저장했거나 완료 전이면 아무것도 하지 않고 현재 저장 여부를
+    /// 돌려줍니다. 실패하면 한국어 오류를 표시하고 `false`를 돌려주므로,
+    /// 화면은 완료 콜백을 미루고 다시 시도 버튼을 보여줄 수 있습니다.
+    @discardableResult
+    public func persistVaultPasswordsIfNeeded() async -> Bool {
+        guard isCompleted, !vaultPasswordsSaved, !isSavingVaultPasswords else {
+            return vaultPasswordsSaved
+        }
+        isSavingVaultPasswords = true
+        defer { isSavingVaultPasswords = false }
+        do {
+            try await actions.saveVaultPasswords(state.password, state.password2)
+            vaultPasswordsSaved = true
+            errorMessage = nil
+            return true
+        } catch {
+            presentError(error)
+            return false
+        }
     }
 
     /// 오류 배너를 닫습니다.

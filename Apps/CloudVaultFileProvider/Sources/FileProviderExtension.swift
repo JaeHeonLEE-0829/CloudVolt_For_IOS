@@ -18,12 +18,13 @@ import VaultCore
 final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
     /// 제공자 팩토리 경계입니다.
     ///
-    /// 실연동 지점: App Group 컨테이너(`VaultCoreModule.appGroupIdentifier`)와
-    /// 공유 Keychain에서 인증 상태를 확인해, 로그인·보관함 열기가 끝난
-    /// 경우에만 `VaultFileProviding` 구현체를 만들어 돌려주세요.
-    /// 인증 전이면 `nil`을 돌려줘 `notAuthenticated`로 이어지게 합니다.
+    /// 기본값은 App Group 인증 상태와 공유 Keychain(토큰·Client ID·
+    /// 보관함 비밀번호)을 확인해, 로그인·보관함 열기가 끝난 경우에만
+    /// 실제 제공자(`VaultDriveFileProvider`)를 만듭니다. 인증 전이면
+    /// `nil`이라 모든 요청이 `notAuthenticated`로 거절됩니다.
+    /// 테스트에서는 이 값을 교체해 목 제공자를 주입할 수 있습니다.
     nonisolated(unsafe) static var providerFactory: @Sendable () -> (any VaultFileProviding)? = {
-        nil
+        FileProviderProviderFactory.makeProvider()
     }
 
     var provider: (any VaultFileProviding)? {

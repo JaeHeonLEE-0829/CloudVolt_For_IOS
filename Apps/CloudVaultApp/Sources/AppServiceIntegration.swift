@@ -1,0 +1,568 @@
+import DriveClient
+import Foundation
+import UIKit
+import UniformTypeIdentifiers
+import VaultAppleAdapters
+import VaultCore
+import VaultCrypto
+import VaultMedia
+import VaultUI
+
+/// 앱 계층 통합 오류입니다. 비밀값·Drive 식별자는 담지 않습니다.
+enum AppServiceError: Error, LocalizedError {
+    case notConnected
+    case destinationSelectionCancelled
+    case destinationPickerUnavailable
+
+    var errorDescription: String? {
+        switch self {
+        case .notConnected:
+            "아직 Google 계정과 보관함이 연결되지 않았어요. 초기 설정을 먼저 마쳐 주세요."
+        case .destinationSelectionCancelled:
+            "백업할 폴더를 고르지 않아 백업을 시작하지 않았어요."
+        case .destinationPickerUnavailable:
+            "폴더 선택 화면을 열지 못했어요. 잠시 후 다시 시도해 주세요."
+        }
+    }
+}
+
+/// 공유 Keychain·Drive·VaultMedia·구독 알림·복호화 백업을 앱 루트와
+/// 화면 경계(`SetupActions`·`BrowserActions`·`SafetyActions`·
+/// `PlaybackCacheSettingsActions`)에 연결하는 통합 지점입니다.
+///
+/// - 토큰·Client ID·보관함 비밀번호는 공유 Keychain 그룹
+///   (`$(AppIdentifierPrefix)local.cloudvault`, entitlement 첫 그룹이라
+///   기본 그룹)에서 읽고 씁니다. File Provider 익스텐션이 같은
+///   서비스(`local.cloudvault`)·키(`vault.password` 등)로 읽습니다.
+/// - 서비스 객체(썸네일·구독 코디네이터·백업 러너)는 캐시하고,
+///   설정 완료·로그아웃 때 `invalidateCaches()`로 비웁니다.
+@MainActor
+final class AppServiceIntegration {
+    private let secretStore = KeychainSecretStore()
+    private let playbackCacheStore = PlaybackCacheStore.makeDefault()
+
+    private var cachedThumbnailService: VideoThumbnailService?
+    private var cachedMediaProvider: DriveMediaDataProvider?
+    private var cachedSubscriptionCoordinator: SubscriptionAlertCoordinator?
+    private var notificationDelegate: SubscriptionNotificationDelegate?
+    private var cachedBackupRunner: DecryptedBackupDestinationRunner?
+    private var cachedBackupService: DecryptedVaultBackupService?
+    private var folderPickerPresenter: FolderPickerPresenter?
+
+    // MARK: - 연결 상태·클라이언트 구성
+
+    /// Client ID와 토큰이 모두 저장돼 있는지 여부입니다.
+    func isConnected() async -> Bool {
+        let clientID = try? await secretStore.secret(forKey: KeychainKey.googleOAuthClientID)
+        let tokenSet = try? await secretStore.secret(forKey: KeychainKey.googleOAuthTokenSet)
+        return clientID??.isEmpty == false && tokenSet??.isEmpty == false
+    }
+
+    /// 저장된 Client ID로 Drive 클라이언트를 만듭니다.
+    /// 토큰 갱신은 `KeychainOAuthTokenStore`가 맡습니다.
+    func makeDriveClient() async throws -> DriveClient {
+        guard let clientID = try await secretStore.secret(
+            forKey: KeychainKey.googleOAuthClientID
+        ), !clientID.isEmpty else {
+            throw AppServiceError.notConnected
+        }
+        let configuration = GoogleOAuthConfiguration(clientID: clientID)
+        return DriveClient(
+            configuration: DriveClientConfiguration(
+                vaultFolderName: VaultCoreModule.defaultVaultFolderName
+            ),
+            tokenProvider: KeychainOAuthTokenStore(configuration: configuration)
+        )
+    }
+
+    /// 공유 Keychain의 보관함 비밀번호로 암복호화 코어를 만듭니다.
+    func makeCrypt() async throws -> VaultCrypt {
+        guard let password = try await secretStore.secret(
+            forKey: KeychainKey.vaultPassword
+        ), !password.isEmpty else {
+            throw AppServiceError.notConnected
+        }
+        let password2 = try await secretStore.secret(
+            forKey: KeychainKey.vaultPassword2
+        ) ?? ""
+        return VaultCrypt(password: password, password2: password2)
+    }
+
+    /// 설정 완료 시 보관함 비밀번호를 공유 Keychain에 저장합니다.
+    ///
+    /// 키 이름은 File Provider 팩토리(`FileProviderKeychain`)와 같은
+    /// `vault.password`/`vault.password2`입니다(`KeychainKey` 상수).
+    func saveVaultPasswords(password: String, password2: String) async throws {
+        try await secretStore.setSecret(password, forKey: KeychainKey.vaultPassword)
+        try await secretStore.setSecret(password2, forKey: KeychainKey.vaultPassword2)
+        invalidateCaches()
+    }
+
+    /// 캐시된 서비스 객체를 비웁니다(설정 완료·로그아웃 시).
+    func invalidateCaches() {
+        cachedThumbnailService = nil
+        cachedMediaProvider = nil
+        cachedSubscriptionCoordinator = nil
+        cachedBackupRunner = nil
+        cachedBackupService = nil
+    }
+
+    /// App Group `SharedState` 디렉터리입니다.
+    func sharedStateDirectory() -> URL {
+        let containerURL = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: VaultCoreModule.appGroupIdentifier
+        ) ?? FileManager.default.temporaryDirectory
+        return containerURL.appendingPathComponent("SharedState", isDirectory: true)
+    }
+
+    // MARK: - 로그아웃
+
+    /// 로그아웃 전체 흐름입니다.
+    ///
+    /// 인증 상태를 먼저 내려 File Provider가 즉시 거절하게 한 뒤,
+    /// 구독 알림을 지우고 공유 Keychain 비밀값(토큰·Client ID·
+    /// Client Secret·보관함 비밀번호)을 모두 삭제합니다.
+    func performLogout(extensionIntegration: AppExtensionIntegration) async throws {
+        await cachedBackupRunner?.cancel()
+        await extensionIntegration.handleLogout()
+        if let coordinator = cachedSubscriptionCoordinator {
+            try? await coordinator.clear()
+        }
+        var firstError: Error?
+        for key in KeychainKey.all {
+            do {
+                try await secretStore.setSecret(nil, forKey: key)
+            } catch {
+                if firstError == nil {
+                    firstError = error
+                }
+            }
+        }
+        invalidateCaches()
+        if let firstError {
+            throw firstError
+        }
+    }
+
+    // MARK: - 탐색기 썸네일·다운로드 위치
+
+    /// 탐색기 액션입니다. 폴더 연산은 실목록 연동 전까지 목 동작을
+    /// 유지하고, 썸네일과 다운로드 위치 열기만 실제 경계로 연결합니다.
+    func makeBrowserActions() -> BrowserActions {
+        var actions = BrowserActions.mock
+        actions.thumbnailData = { [weak self] item, renditionPixelSize in
+            guard let self else { return nil }
+            return try await thumbnailData(
+                for: item,
+                renditionPixelSize: renditionPixelSize
+            )
+        }
+        actions.openDownloadLocation = { [weak self] record in
+            guard let self else { return false }
+            return await openDownloadLocation(record)
+        }
+        return actions
+    }
+
+    /// 이미지·동영상 썸네일 데이터입니다. 만들 수 없으면 `nil`이라
+    /// 화면이 종류 아이콘으로 폴백합니다.
+    func thumbnailData(
+        for item: VaultBrowserItem,
+        renditionPixelSize: Int
+    ) async throws -> Data? {
+        // 실목록 연동 전 목 항목은 Drive에 없으므로 건너뜁니다.
+        guard !item.isDirectory, !item.id.hasPrefix("mock-") else {
+            return nil
+        }
+        switch item.kind {
+        case .image:
+            let provider = try await mediaProvider()
+            let plainSize = item.size > 0
+                ? item.size
+                : try await provider.plainSize(itemID: item.id)
+            guard plainSize > 0,
+                  plainSize <= Int64(VaultMediaModule.maximumImageByteCount)
+            else {
+                return nil
+            }
+            let data = try await provider.readPlainRange(
+                itemID: item.id,
+                range: 0 ..< plainSize
+            )
+            return try ThumbnailImageGenerator.makeThumbnail(
+                data: data,
+                maxPixelSize: renditionPixelSize
+            )
+        case .video:
+            let service = try await thumbnailService()
+            return try await service.makeThumbnail(
+                itemID: item.id,
+                fileName: item.name,
+                rendition: Self.thumbnailRendition(pixelSize: renditionPixelSize)
+            )
+        default:
+            return nil
+        }
+    }
+
+    private static func thumbnailRendition(pixelSize: Int) -> ThumbnailRendition {
+        switch pixelSize {
+        case ...ThumbnailRendition.small.maxPixelSize:
+            .small
+        case ...ThumbnailRendition.medium.maxPixelSize:
+            .medium
+        case ...ThumbnailRendition.primary.maxPixelSize:
+            .primary
+        default:
+            .largePreview
+        }
+    }
+
+    private func mediaProvider() async throws -> DriveMediaDataProvider {
+        if let cachedMediaProvider {
+            return cachedMediaProvider
+        }
+        let provider = try await DriveMediaDataProvider(
+            client: makeDriveClient(),
+            crypt: makeCrypt()
+        )
+        cachedMediaProvider = provider
+        return provider
+    }
+
+    private func thumbnailService() async throws -> VideoThumbnailService {
+        if let cachedThumbnailService {
+            return cachedThumbnailService
+        }
+        let service = try await VideoThumbnailService(provider: mediaProvider())
+        cachedThumbnailService = service
+        return service
+    }
+
+    /// 최근 다운로드 위치를 파일 앱에서 엽니다.
+    ///
+    /// 로컬 경로가 실제로 있을 때만 `shareddocuments://`로 파일 앱에
+    /// 해당 폴더를 보여줍니다. 파일이면 부모 폴더를 엽니다.
+    func openDownloadLocation(_ record: RecentDownloadRecord) -> Bool {
+        guard let localPath = record.localPath, !localPath.isEmpty else {
+            return false
+        }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(
+            atPath: localPath,
+            isDirectory: &isDirectory
+        ) else {
+            return false
+        }
+        let directoryPath = isDirectory.boolValue
+            ? localPath
+            : (localPath as NSString).deletingLastPathComponent
+        let encodedPath = directoryPath.addingPercentEncoding(
+            withAllowedCharacters: .urlPathAllowed
+        ) ?? directoryPath
+        guard let url = URL(string: "shareddocuments://\(encodedPath)") else {
+            return false
+        }
+        _ = UIApplication.shared.open(url)
+        return true
+    }
+
+    // MARK: - 재생 캐시 설정
+
+    /// 재생 캐시 설정 화면 경계입니다. 실저장소 상태로 응답합니다.
+    func makePlaybackCacheActions() -> PlaybackCacheSettingsActions {
+        let store = playbackCacheStore
+        return PlaybackCacheSettingsActions(
+            loadStatus: {
+                try await Self.cacheSnapshot(from: store.status())
+            },
+            updateCapacity: { capacity in
+                try await Self.cacheSnapshot(from: store.updateCapacity(capacity))
+            },
+            updateExpiry: { expiry in
+                try await Self.cacheSnapshot(from: store.updateExpiry(expiry))
+            },
+            clear: {
+                _ = try await store.clear()
+                return try await Self.cacheSnapshot(from: store.status())
+            }
+        )
+    }
+
+    private nonisolated static func cacheSnapshot(
+        from status: PlaybackCacheStatus
+    ) -> PlaybackCacheSettingsSnapshot {
+        PlaybackCacheSettingsSnapshot(
+            capacity: status.capacity,
+            expiry: status.expiry,
+            usedBytes: status.usedByteCount,
+            locationText: status.locationText,
+            freeSpaceText: status.freeSpaceText
+        )
+    }
+}
+
+// MARK: - 구독 알림
+
+extension AppServiceIntegration {
+    /// 구독 알림 코디네이터입니다(캐시됨).
+    ///
+    /// 상태는 Drive `about.get` 용량으로 판정합니다. Google One
+    /// 종료일은 Drive API가 알려 주지 않아, 저장된 기록의 종료일
+    /// (사용자 입력 연동 전까지 `nil`)을 주입합니다.
+    func subscriptionCoordinator() async throws -> SubscriptionAlertCoordinator {
+        if let cachedSubscriptionCoordinator {
+            return cachedSubscriptionCoordinator
+        }
+        let recordStore = FileSubscriptionAlertRecordStore(
+            directory: sharedStateDirectory()
+        )
+        let coordinator = try await SubscriptionAlertCoordinator(
+            provider: DriveSubscriptionStateProvider(
+                client: makeDriveClient(),
+                expiryDateProvider: {
+                    await (try? recordStore.loadRecord())??.expiryDate
+                }
+            ),
+            store: recordStore,
+            scheduler: makeSubscriptionNotificationScheduler()
+        )
+        cachedSubscriptionCoordinator = coordinator
+        return coordinator
+    }
+
+    /// 알림 델리게이트를 설치합니다. 앱 시작 시 한 번 호출하세요.
+    ///
+    /// "내일 다시 알림"은 코디네이터 스누즈로, 본문 탭은 `onOpen`으로
+    /// 연결합니다. 델리게이트 객체는 이 통합 객체가 보관합니다.
+    func installNotificationDelegate(onOpen: @escaping @MainActor @Sendable () -> Void) {
+        guard notificationDelegate == nil else { return }
+        let delegate = SubscriptionNotificationDelegate(
+            onSnoozeTomorrow: { [weak self] in
+                guard let self else { return }
+                _ = try? await subscriptionCoordinator().snoozeTomorrow()
+            },
+            onOpen: {
+                await onOpen()
+            }
+        )
+        delegate.install()
+        notificationDelegate = delegate
+    }
+
+    /// 구독 상태를 조회해 알림 예약을 갱신합니다.
+    ///
+    /// 앱 시작·포그라운드 복귀·설정 완료 시 호출하세요. 미연결이거나
+    /// 조회에 실패하면 조용히 넘어갑니다(다음 기회에 다시 시도).
+    func refreshSubscriptionAlerts() async {
+        guard await isConnected() else { return }
+        _ = try? await subscriptionCoordinator().refresh()
+    }
+
+    /// 알림 권한을 요청합니다. 설정 완료 직후처럼 맥락이 있을 때만
+    /// 호출하세요.
+    func requestNotificationAuthorization() async {
+        _ = try? await subscriptionCoordinator().requestAuthorization()
+    }
+
+    /// 안전장치 화면용 구독 상태 표시 모델입니다.
+    func loadSubscriptionStatus() async throws -> SafetySubscriptionStatus {
+        let recordStore = FileSubscriptionAlertRecordStore(
+            directory: sharedStateDirectory()
+        )
+        let record = try await recordStore.loadRecord()
+        let provider = try await DriveSubscriptionStateProvider(
+            client: makeDriveClient(),
+            expiryDateProvider: { record?.expiryDate }
+        )
+        let state = try await provider.currentSubscriptionState()
+        // 스누즈 중에도 화면에는 미뤄 둔 알림과 재알림 시각을 함께
+        // 보여주므로, 표시용 판정은 스누즈를 빼고 평가합니다.
+        let alert = SubscriptionMonitor().evaluate(state: state, now: Date())
+        return SafetySubscriptionStatus(
+            alert: alert,
+            endsAt: state.expiryDate,
+            usedBytes: state.usedQuotaBytes,
+            totalBytes: state.totalQuotaBytes == Int64.max ? 0 : state.totalQuotaBytes,
+            snoozedUntil: record?.snoozedUntil
+        )
+    }
+
+    /// 구독 알림을 내일 아침 9시로 미루고 재알림 시각을 돌려줍니다.
+    func snoozeSubscriptionAlert() async throws -> Date? {
+        try await subscriptionCoordinator().snoozeTomorrow()?.nextReminderDate
+    }
+}
+
+// MARK: - 전체 복호화 백업
+
+extension AppServiceIntegration {
+    /// 백업 서비스와 목적지 러너를 만듭니다(캐시됨).
+    private func backupRunner() async throws -> (
+        runner: DecryptedBackupDestinationRunner,
+        service: DecryptedVaultBackupService
+    ) {
+        if let cachedBackupRunner, let cachedBackupService {
+            return (cachedBackupRunner, cachedBackupService)
+        }
+        let client = try await makeDriveClient()
+        let crypt = try await makeCrypt()
+        let service = DecryptedVaultBackupService(
+            engine: DecryptedVaultBackupEngine(
+                crypt: crypt,
+                sourceProvider: DriveDecryptedBackupCipherSourceProvider(client: client),
+                freeBytesProvider: { url in
+                    SecurityScopedDestinationAccess.availableCapacityBytes(at: url)
+                }
+            ),
+            listing: DriveVaultListing(client: client, crypt: crypt)
+        )
+        let runner = DecryptedBackupDestinationRunner(
+            service: service,
+            store: FileDecryptedBackupDestinationStore(
+                directory: sharedStateDirectory()
+            )
+        )
+        cachedBackupRunner = runner
+        cachedBackupService = service
+        return (runner, service)
+    }
+
+    /// 안전장치 화면용 복호화 백업 계획입니다.
+    func loadDecryptedBackupPlan() async throws -> SafetyDecryptedBackupPlan {
+        let (runner, service) = try await backupRunner()
+        let destinationName = (try? runner.savedDestinationDisplayName()) ?? nil
+        let destinationDescription = destinationName.map { "선택한 폴더: \($0)" }
+            ?? "백업 시작 시 폴더를 골라요"
+        do {
+            let plan = try await service.plan()
+            return SafetyDecryptedBackupPlan(
+                itemCount: plan.fileCount + plan.directoryCount,
+                totalBytes: plan.totalPlainBytes,
+                destinationDescription: destinationDescription
+            )
+        } catch DecryptedBackupError.emptyPlan {
+            return SafetyDecryptedBackupPlan(
+                itemCount: 0,
+                totalBytes: 0,
+                destinationDescription: destinationDescription
+            )
+        }
+    }
+
+    /// 전체 복호화 백업을 실행합니다.
+    ///
+    /// 저장된 목적지가 없으면 문서 피커로 폴더를 고르게 하고 북마크를
+    /// 저장한 뒤 실행합니다. 진행률은 메인 액터 콜백으로 전달합니다.
+    func runDecryptedBackup(
+        conflictPolicy: TransferConflictPolicy,
+        progress: @escaping @MainActor @Sendable (SafetyDecryptedBackupProgress) -> Void
+    ) async throws -> SafetyDecryptedBackupResult {
+        let (runner, _) = try await backupRunner()
+        let savedDestinationName = (try? runner.savedDestinationDisplayName()) ?? nil
+        if savedDestinationName == nil {
+            let url = try await pickBackupDestinationFolder()
+            let didStartAccess = url.startAccessingSecurityScopedResource()
+            defer {
+                if didStartAccess {
+                    url.stopAccessingSecurityScopedResource()
+                }
+            }
+            try runner.saveDestination(url: url)
+        }
+        let result = try await runner.run(conflictPolicy: conflictPolicy) { coreProgress in
+            await progress(SafetyDecryptedBackupProgress(progress: coreProgress))
+        }
+        return SafetyDecryptedBackupResult(result: result)
+    }
+
+    /// 진행 중인 전체 복호화 백업을 취소합니다.
+    func cancelDecryptedBackup() async {
+        await cachedBackupRunner?.cancel()
+    }
+
+    /// 문서 피커로 백업 목적지 폴더를 고릅니다.
+    private func pickBackupDestinationFolder() async throws -> URL {
+        let presenter = FolderPickerPresenter()
+        folderPickerPresenter = presenter
+        defer { folderPickerPresenter = nil }
+        return try await presenter.pickFolder()
+    }
+
+    /// 보관함 폴더 경로 목록을 Drive에서 조회합니다.
+    ///
+    /// Share 폴더 피커 스냅샷 게시용입니다. 폴더만 재귀 조회합니다.
+    func fetchVaultFolderPaths() async throws -> [String] {
+        let listing = try await DriveVaultListing(
+            client: makeDriveClient(),
+            crypt: makeCrypt()
+        )
+        return try await listing.folderPaths()
+    }
+}
+
+/// 문서 피커로 폴더 하나를 고르는 프레젠터입니다.
+@MainActor
+final class FolderPickerPresenter: NSObject {
+    private var continuation: CheckedContinuation<URL, Error>?
+
+    func pickFolder() async throws -> URL {
+        guard continuation == nil,
+              let presenter = Self.topViewController()
+        else {
+            throw AppServiceError.destinationPickerUnavailable
+        }
+        return try await withCheckedThrowingContinuation { continuation in
+            self.continuation = continuation
+            let picker = UIDocumentPickerViewController(
+                forOpeningContentTypes: [.folder],
+                asCopy: false
+            )
+            picker.delegate = self
+            picker.allowsMultipleSelection = false
+            picker.shouldShowFileExtensions = true
+            presenter.present(picker, animated: true)
+        }
+    }
+
+    private func finish(with result: Result<URL, Error>) {
+        guard let continuation else { return }
+        self.continuation = nil
+        continuation.resume(with: result)
+    }
+
+    private static func topViewController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+        let window = scenes
+            .flatMap(\.windows)
+            .first { $0.isKeyWindow } ?? scenes.first?.windows.first
+        var top = window?.rootViewController
+        while let presented = top?.presentedViewController {
+            top = presented
+        }
+        return top
+    }
+}
+
+extension FolderPickerPresenter: UIDocumentPickerDelegate {
+    nonisolated func documentPicker(
+        _: UIDocumentPickerViewController,
+        didPickDocumentsAt urls: [URL]
+    ) {
+        let url = urls.first
+        Task { @MainActor in
+            if let url {
+                finish(with: .success(url))
+            } else {
+                finish(with: .failure(AppServiceError.destinationSelectionCancelled))
+            }
+        }
+    }
+
+    nonisolated func documentPickerWasCancelled(_: UIDocumentPickerViewController) {
+        Task { @MainActor in
+            finish(with: .failure(AppServiceError.destinationSelectionCancelled))
+        }
+    }
+}

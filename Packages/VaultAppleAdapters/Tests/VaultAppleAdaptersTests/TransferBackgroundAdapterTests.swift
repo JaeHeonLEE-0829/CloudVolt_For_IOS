@@ -141,10 +141,97 @@ final class TransferBackgroundAdapterTests: XCTestCase {
         XCTAssertEqual(networkState.koreanTitle, "제약된 연결")
     }
 
+    func testCoordinatorStartsUpdatesAndEnds() async {
+        let controller = RecordingLiveActivityController()
+        let scheduler = RecordingBackgroundScheduler()
+        let coordinator = TransferLiveActivityCoordinator(
+            controller: controller,
+            scheduler: scheduler
+        )
+        let running = TransferLiveActivityState(snapshot: makeSnapshot())
+        await coordinator.apply(state: running)
+        await coordinator.apply(state: running)
+        let activeWhileRunning = await coordinator.isActive
+        XCTAssertTrue(activeWhileRunning)
+
+        let done = TransferLiveActivityState(
+            batchTitle: "사진 올리기",
+            direction: .upload,
+            progress: 1,
+            transferredBytes: 4_000,
+            totalBytes: 4_000,
+            activeFileCount: 0,
+            remainingFileCount: 0
+        )
+        await coordinator.apply(state: done)
+        // 이미 끝난 뒤의 완료 상태는 다시 end를 호출하지 않습니다.
+        await coordinator.apply(state: done)
+        let activeAfterDone = await coordinator.isActive
+        XCTAssertFalse(activeAfterDone)
+
+        let events = await controller.events
+        XCTAssertEqual(events, ["start", "update", "end"])
+        XCTAssertEqual(scheduler.scheduleCount, 2)
+        XCTAssertEqual(scheduler.cancelCount, 2)
+    }
+
+    func testCoordinatorApplySnapshot() async {
+        let controller = RecordingLiveActivityController()
+        let scheduler = RecordingBackgroundScheduler()
+        let coordinator = TransferLiveActivityCoordinator(
+            controller: controller,
+            scheduler: scheduler
+        )
+        await coordinator.apply(snapshot: makeSnapshot(), etaSeconds: 60)
+        let events = await controller.events
+        XCTAssertEqual(events, ["start"])
+        XCTAssertEqual(scheduler.scheduleCount, 1)
+    }
+
     func testBackgroundTaskIdentifier() {
         XCTAssertEqual(
             TransferBackgroundRegistration.taskIdentifier,
             "local.cloudvault.transfer-continuation"
         )
+    }
+}
+
+/// 코디네이터 호출 순서를 기록하는 목 컨트롤러입니다.
+private actor RecordingLiveActivityController: TransferLiveActivityControlling {
+    private(set) var events: [String] = []
+
+    func start(state _: TransferLiveActivityState) async {
+        events.append("start")
+    }
+
+    func update(state _: TransferLiveActivityState) async {
+        events.append("update")
+    }
+
+    func end(state _: TransferLiveActivityState) async {
+        events.append("end")
+    }
+}
+
+/// 예약·취소 횟수를 기록하는 목 스케줄러입니다.
+private final class RecordingBackgroundScheduler: TransferBackgroundScheduling, @unchecked Sendable {
+    private let lock = NSLock()
+    private var schedules = 0
+    private var cancels = 0
+
+    var scheduleCount: Int {
+        lock.withLock { schedules }
+    }
+
+    var cancelCount: Int {
+        lock.withLock { cancels }
+    }
+
+    func scheduleContinuation() {
+        lock.withLock { schedules += 1 }
+    }
+
+    func cancelContinuation() {
+        lock.withLock { cancels += 1 }
     }
 }

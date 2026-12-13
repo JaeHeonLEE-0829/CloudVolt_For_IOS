@@ -4,6 +4,71 @@ import VaultCore
 /// 폴더·이동·삭제·즐겨찾기 작업입니다.
 @MainActor
 public extension BrowserViewModel {
+    /// Share 폴더 피커 스냅샷 게시용 폴더 경로 목록입니다.
+    ///
+    /// 실목록 연동 전 목 항목(`mock-` 접두사)은 제외합니다. 앱 루트는
+    /// 이 값이 바뀔 때 `publishFolderSnapshot`을 호출하세요.
+    var publishableFolderPaths: [String] {
+        folderTree
+            .filter { !$0.id.hasPrefix("mock-") }
+            .map(\.path)
+    }
+
+    // MARK: - 썸네일·최근 다운로드 위치
+
+    /// 폴더 타일·호버 미리보기 썸네일 데이터입니다. 없으면 `nil`입니다.
+    func thumbnailData(
+        for item: VaultBrowserItem,
+        renditionPixelSize: Int = 256
+    ) async -> Data? {
+        try? await actions.thumbnailData(item, renditionPixelSize)
+    }
+
+    // MARK: - 최근 다운로드 위치
+
+    /// 항목의 최근 다운로드 기록입니다. 기록이 없으면 항목에 저장된
+    /// 표시 문자열로 만든 표시 전용 기록을 돌려줍니다.
+    func recentDownload(for item: VaultBrowserItem) -> RecentDownloadRecord? {
+        if let record = downloadRecords[item.id] {
+            return record
+        }
+        guard let location = item.lastDownloadLocation, !location.isEmpty else {
+            return nil
+        }
+        return RecentDownloadRecord(itemID: item.id, locationDisplay: location)
+    }
+
+    /// 다운로드 완료 시 위치를 기록합니다. 로컬 메타데이터만 바꿉니다.
+    func recordDownload(
+        item: VaultBrowserItem,
+        locationDisplay: String,
+        localPath: String? = nil,
+        at date: Date? = nil
+    ) {
+        let record = RecentDownloadRecord(
+            itemID: item.id,
+            locationDisplay: locationDisplay,
+            localPath: localPath,
+            downloadedAt: date ?? clock.now()
+        )
+        downloadRecords[item.id] = record
+        if let index = allItems.firstIndex(where: { $0.id == item.id }) {
+            allItems[index].lastDownloadLocation = locationDisplay
+        }
+    }
+
+    /// 최근 다운로드 위치를 바로 엽니다. 열지 못하면 한국어 오류를 띄웁니다.
+    func openRecentDownload(for item: VaultBrowserItem) async {
+        guard let record = recentDownload(for: item), record.canOpen else {
+            errorMessage = "이 항목의 다운로드 위치를 바로 열 수 없어요."
+            return
+        }
+        let opened = await actions.openDownloadLocation(record)
+        if !opened {
+            errorMessage = "다운로드 위치를 열지 못했어요. 파일 앱에서 직접 확인해 주세요."
+        }
+    }
+
     // MARK: - 폴더/이름/이동/삭제
 
     func createFolder(named rawName: String) async {
@@ -44,32 +109,8 @@ public extension BrowserViewModel {
         return MoveConflictPlanner.plan(moving: items, into: destinationItems, policy: policy)
     }
 
-    func move(
-        items: [VaultBrowserItem],
-        to destinationPath: String,
-        policy: MoveConflictPolicy
-    ) async {
-        let plan = movePlan(items: items, to: destinationPath, policy: policy)
-        do {
-            try await actions.move(items, destinationPath, policy)
-            for entry in plan {
-                guard let index = allItems.firstIndex(where: { $0.id == entry.itemID }) else {
-                    continue
-                }
-                if case .mergeIntoFolder = entry.action {
-                    // 병합된 폴더 자체는 대상 폴더로 흡수됩니다.
-                    allItems.remove(at: index)
-                } else {
-                    allItems[index].name = entry.destinationName
-                    allItems[index].path = VaultPath.appending(entry.destinationName, to: destinationPath)
-                }
-            }
-            selection.clear()
-            errorMessage = nil
-        } catch {
-            presentError(error)
-        }
-    }
+    // 이동/복사 실행은 `BrowserViewModel+MoveJob.swift`가 맡습니다.
+    // 충돌 다이얼로그와 대량 작업(VaultJob) 진행률·중단·재개를 포함합니다.
 
     /// 삭제를 유예 상태로 둡니다. 만료 전에는 실제 삭제 액션을 부르지 않습니다.
     @discardableResult

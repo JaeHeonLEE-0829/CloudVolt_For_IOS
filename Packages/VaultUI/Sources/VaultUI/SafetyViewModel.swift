@@ -40,6 +40,27 @@ public struct SafetyActions: Sendable {
     public var startDecryptedBackup: @Sendable () async throws -> Void
     /// 안전장치·화면 설정을 저장합니다.
     public var saveSettings: @Sendable (_ settings: SafetySettings) async throws -> Void
+    /// 구독 알림을 내일 아침 9시로 미루고 재알림 시각을 돌려줍니다.
+    ///
+    /// 코디네이터는 `SubscriptionAlertCoordinator.snoozeTomorrow()`를
+    /// 연결하세요. 미룰 알림이 없으면 `nil`을 돌려줍니다.
+    public var snoozeSubscriptionAlert: @Sendable () async throws -> Date?
+    /// 전체 복호화 백업을 진행률과 함께 실행합니다.
+    ///
+    /// 코디네이터는 `DecryptedVaultBackupService`나 북마크 러너를 연결하고,
+    /// 코어 `DecryptedBackupProgress`를 표시 모델로 바꿔 전달하세요.
+    /// `nil`이면 기존 `startDecryptedBackup`만 사용합니다.
+    public var runDecryptedBackup: (
+        @Sendable (
+            _ conflictPolicy: TransferConflictPolicy,
+            _ progress: @escaping @MainActor @Sendable (SafetyDecryptedBackupProgress) -> Void
+        ) async throws -> SafetyDecryptedBackupResult
+    )?
+    /// 진행 중인 전체 복호화 백업을 취소합니다.
+    public var cancelDecryptedBackup: @Sendable () async -> Void
+    /// 로그아웃합니다. 토큰·보관함 비밀번호 삭제와 인증 상태·도메인
+    /// 해제는 앱 계층이 수행합니다. `nil`이면 로그아웃 버튼을 숨깁니다.
+    public var logout: (@Sendable () async throws -> Void)?
 
     public init(
         loadSnapshots: @escaping @Sendable () async throws -> [SafetySnapshot] = { [] },
@@ -53,7 +74,16 @@ public struct SafetyActions: Sendable {
             SafetyDecryptedBackupPlan()
         },
         startDecryptedBackup: @escaping @Sendable () async throws -> Void = {},
-        saveSettings: @escaping @Sendable (SafetySettings) async throws -> Void = { _ in }
+        saveSettings: @escaping @Sendable (SafetySettings) async throws -> Void = { _ in },
+        snoozeSubscriptionAlert: @escaping @Sendable () async throws -> Date? = { nil },
+        runDecryptedBackup: (
+            @Sendable (
+                TransferConflictPolicy,
+                @escaping @MainActor @Sendable (SafetyDecryptedBackupProgress) -> Void
+            ) async throws -> SafetyDecryptedBackupResult
+        )? = nil,
+        cancelDecryptedBackup: @escaping @Sendable () async -> Void = {},
+        logout: (@Sendable () async throws -> Void)? = nil
     ) {
         self.loadSnapshots = loadSnapshots
         self.createSnapshot = createSnapshot
@@ -63,6 +93,10 @@ public struct SafetyActions: Sendable {
         self.loadDecryptedBackupPlan = loadDecryptedBackupPlan
         self.startDecryptedBackup = startDecryptedBackup
         self.saveSettings = saveSettings
+        self.snoozeSubscriptionAlert = snoozeSubscriptionAlert
+        self.runDecryptedBackup = runDecryptedBackup
+        self.cancelDecryptedBackup = cancelDecryptedBackup
+        self.logout = logout
     }
 
     /// 목 액션입니다. 실제 파일·계정에 닿지 않고 예시 데이터만 돌려줍니다.
@@ -85,7 +119,33 @@ public struct SafetyActions: Sendable {
             loadSubscriptionStatus: { SafetyMockData.subscriptionStatus },
             loadDecryptedBackupPlan: { SafetyMockData.decryptedBackupPlan },
             startDecryptedBackup: {},
-            saveSettings: { _ in }
+            saveSettings: { _ in },
+            snoozeSubscriptionAlert: {
+                SubscriptionMonitor().nextMorning(from: Date())
+            },
+            runDecryptedBackup: { _, progress in
+                let plan = SafetyMockData.decryptedBackupPlan
+                for step in 1 ... 3 {
+                    let fraction = Double(step) / 3
+                    await progress(
+                        SafetyDecryptedBackupProgress(
+                            completedFileCount: Int(Double(plan.itemCount) * fraction),
+                            totalFileCount: plan.itemCount,
+                            completedBytes: Int64(Double(plan.totalBytes) * fraction),
+                            totalBytes: plan.totalBytes,
+                            currentRelativePath: step < 3 ? "사진/가족사진.jpg" : nil
+                        )
+                    )
+                }
+                return SafetyDecryptedBackupResult(
+                    writtenFileCount: plan.itemCount,
+                    skippedFileCount: 0,
+                    writtenBytes: plan.totalBytes,
+                    failureCount: 0,
+                    wasCancelled: false
+                )
+            },
+            cancelDecryptedBackup: {}
         )
     }
 }
@@ -125,17 +185,21 @@ public struct SafetySubscriptionStatus: Equatable, Sendable {
     public var endsAt: Date?
     public var usedBytes: Int64
     public var totalBytes: Int64
+    /// "내일 다시 알림"으로 미뤄 둔 재알림 시각입니다.
+    public var snoozedUntil: Date?
 
     public init(
         alert: SubscriptionAlert = .none,
         endsAt: Date? = nil,
         usedBytes: Int64 = 0,
-        totalBytes: Int64 = 0
+        totalBytes: Int64 = 0,
+        snoozedUntil: Date? = nil
     ) {
         self.alert = alert
         self.endsAt = endsAt
         self.usedBytes = max(usedBytes, 0)
         self.totalBytes = max(totalBytes, 0)
+        self.snoozedUntil = snoozedUntil
     }
 
     /// 0...1 사용률입니다. 전체 용량을 모르면 0입니다.
@@ -258,89 +322,15 @@ public extension AutoLockInterval {
 }
 
 public extension SubscriptionAlert {
-    /// 구독 알림의 한국어 제목입니다.
+    /// 구독 알림의 한국어 제목입니다. 코어 문구를 그대로 씁니다.
     var safetyKoreanTitle: String {
-        switch self {
-        case .none: "구독 상태가 정상이에요"
-        case .endingSoon: "구독이 곧 끝나요"
-        case .ended: "구독이 끝났어요"
-        case .quotaShrunk: "저장 용량이 줄었어요"
-        case .overQuota: "저장 용량을 초과했어요"
-        }
+        koreanTitle
     }
 
-    /// 구독 알림의 한국어 설명입니다.
+    /// 구독 알림의 한국어 설명입니다. 코어 문구를 그대로 씁니다.
     var safetyKoreanMessage: String {
-        switch self {
-        case .none:
-            "지금은 알려드릴 구독 문제가 없어요."
-        case let .endingSoon(daysLeft):
-            "종료일까지 \(daysLeft)일 남았어요. 보관함 전체를 복호화해 로컬이나 외장 저장소에 백업해 두는 것을 권해요."
-        case .ended:
-            "구독이 종료됐어요. 파일이 지워지기 전에 전체 복호화 백업을 실행해 주세요."
-        case .quotaShrunk:
-            "전체 저장 용량이 이전보다 줄었어요. 사용량이 새 용량을 넘지 않는지 확인해 주세요."
-        case .overQuota:
-            "사용량이 저장 용량을 초과했어요. 업로드가 막힐 수 있으니 전체 복호화 백업을 권해요."
-        }
+        koreanMessage
     }
-}
-
-/// 목 데이터입니다. 실제 식별자·토큰을 담지 않습니다.
-public enum SafetyMockData {
-    public static var snapshots: [SafetySnapshot] {
-        let now = Date()
-        return [
-            SafetySnapshot(
-                id: "mock-snapshot-daily",
-                createdAt: now.addingTimeInterval(-3_600),
-                reason: .daily,
-                sizeBytes: 2_097_152,
-                fileCount: 12,
-                isVerified: true
-            ),
-            SafetySnapshot(
-                id: "mock-snapshot-manual",
-                createdAt: now.addingTimeInterval(-86_400),
-                reason: .manual,
-                sizeBytes: 1_572_864,
-                fileCount: 11,
-                isVerified: true
-            ),
-            SafetySnapshot(
-                id: "mock-snapshot-new-build",
-                createdAt: now.addingTimeInterval(-172_800),
-                reason: .newBuild,
-                sizeBytes: 1_048_576,
-                fileCount: 10,
-                isVerified: false
-            ),
-        ]
-    }
-
-    public static let diagnosticReport = """
-    CloudVault 진단 리포트 (민감정보 마스킹됨)
-    앱 버전: 0.1.0
-    계정: •••@•••
-    Drive 폴더 ID: •••
-    토큰: •••
-    로컬 상태 파일: 정상
-    """
-
-    public static var subscriptionStatus: SafetySubscriptionStatus {
-        SafetySubscriptionStatus(
-            alert: .endingSoon(daysLeft: 5),
-            endsAt: Date().addingTimeInterval(5 * 86_400),
-            usedBytes: 1_610_612_736_000,
-            totalBytes: 2_199_023_255_552
-        )
-    }
-
-    public static let decryptedBackupPlan = SafetyDecryptedBackupPlan(
-        itemCount: 1_248,
-        totalBytes: 48_318_382_080,
-        destinationDescription: "파일 앱에서 고른 폴더"
-    )
 }
 
 /// 안전장치 화면 뷰 모델입니다.
@@ -356,6 +346,14 @@ public final class SafetyViewModel {
     public private(set) var isCreatingSnapshot = false
     public private(set) var isLoadingDiagnosticReport = false
     public private(set) var isStartingDecryptedBackup = false
+    public private(set) var isSnoozingSubscriptionAlert = false
+    public private(set) var isLoggingOut = false
+    /// 전체 복호화 백업 진행 상태입니다. 실행 전에는 `nil`입니다.
+    public private(set) var decryptedBackupProgress: SafetyDecryptedBackupProgress?
+    /// 마지막 전체 복호화 백업 결과입니다.
+    public private(set) var decryptedBackupResult: SafetyDecryptedBackupResult?
+    /// 목적지에 같은 이름이 있을 때의 처리 정책입니다.
+    public private(set) var decryptedBackupConflictPolicy: TransferConflictPolicy = .keepBoth
     public private(set) var errorMessage: String?
     public private(set) var statusMessage: String?
 
@@ -431,6 +429,26 @@ public final class SafetyViewModel {
         }
     }
 
+    /// 구독 알림을 내일 아침 9시로 미룹니다.
+    public func snoozeSubscriptionAlert() async {
+        guard !isSnoozingSubscriptionAlert else { return }
+        isSnoozingSubscriptionAlert = true
+        defer { isSnoozingSubscriptionAlert = false }
+        do {
+            if let until = try await actions.snoozeSubscriptionAlert() {
+                subscriptionStatus.snoozedUntil = until
+                statusMessage = "내일 아침 9시에 다시 알려드릴게요."
+            } else {
+                errorMessage = "미룰 구독 알림이 없어요."
+            }
+        } catch {
+            errorMessage = Self.koreanMessage(
+                for: error,
+                fallback: "알림을 미루지 못했어요."
+            )
+        }
+    }
+
     /// 전체 복호화 백업을 시작합니다. 계획이 없으면 먼저 불러옵니다.
     public func startDecryptedBackup() async {
         guard !isStartingDecryptedBackup else { return }
@@ -442,13 +460,61 @@ public final class SafetyViewModel {
             return
         }
         isStartingDecryptedBackup = true
+        decryptedBackupResult = nil
+        decryptedBackupProgress = SafetyDecryptedBackupProgress(
+            totalFileCount: plan.itemCount,
+            totalBytes: plan.totalBytes
+        )
         defer { isStartingDecryptedBackup = false }
         do {
-            try await actions.startDecryptedBackup()
-            statusMessage = "전체 복호화 백업을 시작했어요."
+            if let runDecryptedBackup = actions.runDecryptedBackup {
+                let result = try await runDecryptedBackup(
+                    decryptedBackupConflictPolicy
+                ) { [weak self] progress in
+                    self?.decryptedBackupProgress = progress
+                }
+                decryptedBackupResult = result
+                statusMessage = result.wasCancelled
+                    ? "전체 복호화 백업을 취소했어요."
+                    : "전체 복호화 백업을 시작했어요."
+            } else {
+                try await actions.startDecryptedBackup()
+                statusMessage = "전체 복호화 백업을 시작했어요."
+            }
         } catch {
             errorMessage = Self.koreanMessage(for: error, fallback: "복호화 백업을 시작하지 못했어요.")
         }
+    }
+
+    /// 진행 중인 전체 복호화 백업을 취소합니다.
+    public func cancelDecryptedBackup() async {
+        guard isStartingDecryptedBackup else { return }
+        await actions.cancelDecryptedBackup()
+    }
+
+    /// 로그아웃 버튼을 보여줄지 여부입니다.
+    public var canLogout: Bool {
+        actions.logout != nil
+    }
+
+    /// 로그아웃합니다. 성공하면 앱 루트가 초기 설정 화면으로 돌아갑니다.
+    public func logout() async {
+        guard let logout = actions.logout, !isLoggingOut else { return }
+        isLoggingOut = true
+        defer { isLoggingOut = false }
+        do {
+            try await logout()
+        } catch {
+            errorMessage = Self.koreanMessage(
+                for: error,
+                fallback: "로그아웃하지 못했어요. 잠시 후 다시 시도해 주세요."
+            )
+        }
+    }
+
+    /// 백업 충돌 정책을 바꿉니다.
+    public func setDecryptedBackupConflictPolicy(_ policy: TransferConflictPolicy) {
+        decryptedBackupConflictPolicy = policy
     }
 
     /// 설정을 바꾸고 저장합니다. 저장에 실패하면 이전 값으로 되돌립니다.

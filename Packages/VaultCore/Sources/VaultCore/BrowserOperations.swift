@@ -320,20 +320,27 @@ public struct BrowserNavigationHistory: Equatable, Sendable {
 
 /// 선택 항목 속성 집계입니다. (PRD 5.2 속성 시트)
 public struct BrowserSelectionSummary: Equatable, Sendable {
+    /// 사용자가 직접 고른 항목 수입니다. 하위 항목은 포함하지 않습니다.
+    public var selectedItemCount: Int
+    /// 하위 포함 총 파일 수입니다.
     public var fileCount: Int
+    /// 하위 포함 총 폴더 수입니다.
     public var folderCount: Int
+    /// 하위 포함 총 바이트입니다.
     public var totalBytes: Int64
     public var kindCounts: [VaultFileKind: Int]
     /// 색인 기준 시각입니다. 색인이 없으면 `nil`입니다.
     public var indexAsOf: Date?
 
     public init(
+        selectedItemCount: Int = 0,
         fileCount: Int,
         folderCount: Int,
         totalBytes: Int64,
         kindCounts: [VaultFileKind: Int],
         indexAsOf: Date?
     ) {
+        self.selectedItemCount = selectedItemCount
         self.fileCount = fileCount
         self.folderCount = folderCount
         self.totalBytes = totalBytes
@@ -341,18 +348,38 @@ public struct BrowserSelectionSummary: Equatable, Sendable {
         self.indexAsOf = indexAsOf
     }
 
+    /// 종류별 분포를 많은 순(동률이면 한국어 이름순)으로 돌려줍니다.
+    public var kindDistribution: [(kind: VaultFileKind, count: Int)] {
+        kindCounts
+            .map { (kind: $0.key, count: $0.value) }
+            .sorted { lhs, rhs in
+                if lhs.count != rhs.count {
+                    return lhs.count > rhs.count
+                }
+                return lhs.kind.koreanTitle < rhs.kind.koreanTitle
+            }
+    }
+
     /// 선택 항목과 (알려진) 하위 항목을 한 번에 집계합니다.
+    ///
+    /// 부모 폴더와 그 하위 항목을 함께 선택해도 같은 항목을 두 번
+    /// 세지 않도록 식별자 기준으로 중복을 제거합니다.
     public static func summarize(
         selected: [VaultBrowserItem],
         descendants: [VaultBrowserItem] = [],
         indexAsOf: Date? = nil
     ) -> BrowserSelectionSummary {
-        let all = selected + descendants
+        var seenIDs = Set<String>()
+        var all: [VaultBrowserItem] = []
+        for item in selected + descendants where seenIDs.insert(item.id).inserted {
+            all.append(item)
+        }
         var kindCounts: [VaultFileKind: Int] = [:]
         for item in all {
             kindCounts[item.kind, default: 0] += 1
         }
         return BrowserSelectionSummary(
+            selectedItemCount: Set(selected.map(\.id)).count,
             fileCount: all.filter { !$0.isDirectory }.count,
             folderCount: all.filter(\.isDirectory).count,
             totalBytes: all.filter { !$0.isDirectory }.reduce(0) { $0 + max(0, $1.size) },

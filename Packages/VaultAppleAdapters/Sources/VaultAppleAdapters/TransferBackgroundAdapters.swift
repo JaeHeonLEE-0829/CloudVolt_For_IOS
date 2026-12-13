@@ -132,6 +132,66 @@ public struct NoopTransferLiveActivityController: TransferLiveActivityControllin
     public func end(state _: TransferLiveActivityState) async {}
 }
 
+/// 전송 상태 변화를 Live Activity와 백그라운드 예약에 함께 반영합니다.
+///
+/// 남은 작업이 있으면 Live Activity를 시작(또는 갱신)하고 백그라운드
+/// 계속 작업을 예약합니다. 남은 작업이 없으면 Live Activity를 끝내고
+/// 예약을 취소합니다. 전송 엔진 스냅샷이 바뀔 때마다 `apply`를
+/// 호출하면 됩니다. 플랫폼 어댑터는 팩토리 함수로 주입합니다.
+public actor TransferLiveActivityCoordinator {
+    private let controller: any TransferLiveActivityControlling
+    private let scheduler: any TransferBackgroundScheduling
+    private var isActivityActive = false
+
+    public init(
+        controller: any TransferLiveActivityControlling,
+        scheduler: any TransferBackgroundScheduling
+    ) {
+        self.controller = controller
+        self.scheduler = scheduler
+    }
+
+    /// 플랫폼에 맞는 어댑터로 만든 코디네이터입니다.
+    public init() {
+        controller = makeTransferLiveActivityController()
+        scheduler = makeTransferBackgroundScheduler()
+    }
+
+    /// Live Activity가 표시 중인지 여부입니다.
+    public var isActive: Bool {
+        isActivityActive
+    }
+
+    /// 큐 스냅샷을 표시 상태로 바꿔 반영합니다.
+    public func apply(snapshot: TransferQueueSnapshot, etaSeconds: TimeInterval? = nil) async {
+        await apply(state: TransferLiveActivityState(snapshot: snapshot, etaSeconds: etaSeconds))
+    }
+
+    /// 표시 상태를 반영합니다.
+    public func apply(state: TransferLiveActivityState) async {
+        guard state.hasRemainingWork else {
+            await finish(state: state)
+            return
+        }
+        if isActivityActive {
+            await controller.update(state: state)
+        } else {
+            await controller.start(state: state)
+            isActivityActive = true
+        }
+        scheduler.scheduleContinuation()
+    }
+
+    /// Live Activity를 끝내고 백그라운드 예약을 취소합니다.
+    public func finish(state: TransferLiveActivityState) async {
+        if isActivityActive {
+            await controller.end(state: state)
+            isActivityActive = false
+        }
+        scheduler.cancelContinuation()
+    }
+}
+
 /// 네트워크 도달 가능성 상태입니다.
 public enum TransferNetworkState: Equatable, Sendable {
     case online
@@ -297,6 +357,16 @@ public enum TransferBackgroundRegistration {
                 activeFileCount = state.activeFileCount
                 remainingFileCount = state.remainingFileCount
                 etaSeconds = state.etaSeconds
+            }
+
+            /// 예: `42%`
+            public var progressPercentText: String {
+                "\(Int((min(max(progress, 0), 1) * 100).rounded()))%"
+            }
+
+            /// 남은 파일이 있는지 여부입니다.
+            public var hasRemainingWork: Bool {
+                remainingFileCount > 0
             }
         }
 

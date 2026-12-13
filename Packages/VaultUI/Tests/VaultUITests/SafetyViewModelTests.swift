@@ -130,6 +130,41 @@ final class SafetyViewModelTests: XCTestCase {
         XCTAssertTrue(viewModel.snapshots.isEmpty)
     }
 
+    func testLogoutHiddenWithoutActionAndRunsWhenConnected() async {
+        let mockViewModel = SafetyViewModel()
+        XCTAssertFalse(mockViewModel.canLogout)
+        await mockViewModel.logout()
+        XCTAssertNil(mockViewModel.errorMessage)
+
+        let box = LogoutCallBox()
+        var actions = SafetyActions.mock
+        actions.logout = {
+            await box.record()
+        }
+        let viewModel = SafetyViewModel(actions: actions)
+        XCTAssertTrue(viewModel.canLogout)
+        await viewModel.logout()
+        let calls = await box.calls
+        XCTAssertEqual(calls, 1)
+        XCTAssertFalse(viewModel.isLoggingOut)
+        XCTAssertNil(viewModel.errorMessage)
+    }
+
+    func testLogoutFailureShowsKoreanError() async {
+        var actions = SafetyActions.mock
+        actions.logout = {
+            throw SafetyTestError(message: "internal failure 0x2A")
+        }
+        let viewModel = SafetyViewModel(actions: actions)
+
+        await viewModel.logout()
+        XCTAssertEqual(
+            viewModel.errorMessage,
+            "로그아웃하지 못했어요. 잠시 후 다시 시도해 주세요."
+        )
+        XCTAssertFalse(viewModel.isLoggingOut)
+    }
+
     func testKoreanTitles() {
         XCTAssertEqual(BackupReason.daily.safetyKoreanTitle, "일일 백업")
         XCTAssertEqual(BackupReason.beforeRestore.safetyKoreanTitle, "복원 전 백업")
@@ -157,5 +192,13 @@ private actor SavedSettingsBox {
     private(set) var values: [SafetySettings] = []
     func append(_ settings: SafetySettings) {
         values.append(settings)
+    }
+}
+
+private actor LogoutCallBox {
+    private(set) var calls = 0
+
+    func record() {
+        calls += 1
     }
 }

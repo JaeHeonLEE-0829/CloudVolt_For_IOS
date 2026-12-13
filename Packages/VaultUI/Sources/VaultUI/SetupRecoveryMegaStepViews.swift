@@ -142,10 +142,28 @@ struct SetupCompletedView: View {
                 .accessibilityHidden(true)
             Text("설정이 완료됐어요")
                 .font(.title3.bold())
-            Text("보관함 탐색기는 다음 단계에서 연결돼요. 복구키트를 안전한 곳에 보관했는지 한 번 더 확인해 주세요.")
+            Text("복구키트를 안전한 곳에 보관했는지 한 번 더 확인해 주세요.")
                 .font(.body)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if viewModel.isSavingVaultPasswords {
+                HStack(spacing: 12) {
+                    ProgressView()
+                    Text("보관함 비밀번호를 안전하게 저장하고 있어요.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            } else if !viewModel.vaultPasswordsSaved {
+                Button {
+                    Task { await viewModel.persistVaultPasswordsIfNeeded() }
+                } label: {
+                    Text("비밀번호 저장 다시 시도")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .accessibilityLabel("보관함 비밀번호 저장 다시 시도")
+            }
             Button {
                 viewModel.reset()
             } label: {

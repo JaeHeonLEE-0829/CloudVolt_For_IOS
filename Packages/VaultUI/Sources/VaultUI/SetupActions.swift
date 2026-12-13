@@ -42,6 +42,11 @@ public struct SetupActions: Sendable {
     public var saveRecoveryKit: @Sendable (String) async throws -> Void
     /// MEGA 계정을 연결합니다. 인자는 이메일과 2단계 인증 코드입니다.
     public var connectMega: @Sendable (String, String) async throws -> Void
+    /// 설정 완료 시 보관함 비밀번호(password/password2)를 공유
+    /// Keychain에 저장합니다. File Provider 익스텐션이 같은 키로 읽어
+    /// 보관함을 열므로, 이 저장이 성공해야 설정 완료로 넘어갑니다.
+    /// 값은 로그·오류 메시지에 절대 포함하지 마세요.
+    public var saveVaultPasswords: @Sendable (String, String) async throws -> Void
 
     public init(
         login: @escaping @Sendable (String) async throws -> Void = { _ in
@@ -66,6 +71,11 @@ public struct SetupActions: Sendable {
             throw SetupActionError.notConnected(
                 "아직 MEGA 연결이 준비되지 않았어요. 지금은 건너뛰고 나중에 설정에서 연결할 수 있어요."
             )
+        },
+        saveVaultPasswords: @escaping @Sendable (String, String) async throws -> Void = { _, _ in
+            throw SetupActionError.notConnected(
+                "보관함 비밀번호를 안전하게 저장할 연결이 아직 준비되지 않았어요. 앱 업데이트 후 다시 시도해 주세요."
+            )
         }
     ) {
         self.login = login
@@ -73,6 +83,7 @@ public struct SetupActions: Sendable {
         self.importRecoveryKit = importRecoveryKit
         self.saveRecoveryKit = saveRecoveryKit
         self.connectMega = connectMega
+        self.saveVaultPasswords = saveVaultPasswords
     }
 
     /// 실제 어댑터가 연결되지 않은 기본 액션입니다.
@@ -87,7 +98,8 @@ public struct SetupActions: Sendable {
             login: { _ in },
             cancelLogin: {},
             saveRecoveryKit: { _ in },
-            connectMega: { _, _ in }
+            connectMega: { _, _ in },
+            saveVaultPasswords: { _, _ in }
         )
     }
 }

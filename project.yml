@@ -80,6 +80,10 @@ targets:
       properties:
         com.apple.security.application-groups:
           - group.local.cloudvault
+        # 첫 번째 그룹이 기본 Keychain 그룹이 되어, 메인 앱이 저장한
+        # 토큰·보관함 비밀번호를 File Provider 익스텐션이 읽을 수 있습니다.
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)local.cloudvault
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.cloudvault
@@ -89,6 +93,10 @@ targets:
     dependencies:
       - package: VaultCore
         product: VaultCore
+      - package: VaultCrypto
+        product: VaultCrypto
+      - package: DriveClient
+        product: DriveClient
       - package: VaultAppleAdapters
         product: VaultAppleAdapters
       - package: VaultMedia
@@ -100,6 +108,8 @@ targets:
       - target: CloudVaultFileProvider
         embed: true
       - target: CloudVaultShare
+        embed: true
+      - target: CloudVaultWidgets
         embed: true
   CloudVaultFileProvider:
     type: app-extension
@@ -127,6 +137,9 @@ targets:
       properties:
         com.apple.security.application-groups:
           - group.local.cloudvault
+        # 메인 앱과 공유하는 Keychain 그룹입니다(토큰·보관함 비밀번호 조회용).
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)local.cloudvault
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.cloudvault.fileprovider
@@ -185,6 +198,35 @@ targets:
         product: DriveClient
       - package: VaultCore
         product: VaultCore
+  CloudVaultWidgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: Apps/CloudVaultWidgets/Sources
+    info:
+      path: Apps/CloudVaultWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: CloudVault 전송
+        CFBundleName: $(PRODUCT_NAME)
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundlePackageType: XPC!
+        CFBundleInfoDictionaryVersion: "6.0"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.cloudvault.widgets
+        INFOPLIST_FILE: Apps/CloudVaultWidgets/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        APPLICATION_EXTENSION_API_ONLY: YES
+    # Live Activity 속성 타입(CloudVaultTransferAttributes) 공유를 위해
+    # VaultAppleAdapters만 링크합니다. VLCKit/librclone 링크 금지.
+    dependencies:
+      - package: VaultAppleAdapters
+        product: VaultAppleAdapters
   CloudVaultAppTests:
     type: bundle.unit-test
     platform: iOS
@@ -206,6 +248,7 @@ schemes:
         CloudVaultApp: all
         CloudVaultFileProvider: all
         CloudVaultShare: all
+        CloudVaultWidgets: all
         CloudVaultAppTests: [test]
     test:
       targets:
