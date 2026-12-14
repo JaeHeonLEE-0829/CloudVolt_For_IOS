@@ -46,6 +46,9 @@ public extension BrowserViewModel {
             }
             allItems = items
             hasLoadedLiveItems = actions.isLiveDataSource
+            hasCompleteLiveListing = actions.isLiveDataSource
+            directFolderItems = [:]
+            folderLoadStates = [:]
             indexAsOf = clock.now()
             selection.retainOnly(existingIDs: Set(items.map(\.id)))
             let currentFolderExists = currentPath == VaultPath.root
@@ -64,12 +67,17 @@ public extension BrowserViewModel {
     /// 루트 폴더부터 보이게 해 큰 보관함에서도 스피너만 보이지
     /// 않게 합니다. 최종 목록이 도착하면 `refreshItems()`가
     /// 선택·현재 폴더를 확정합니다.
+    ///
+    /// 이미 전체 목록이 있으면(다시 불러오기) 부분 목록으로 덮지
+    /// 않습니다. 깊은 폴더를 보던 화면이 비지 않게 하기 위해서입니다.
+    /// 바로 불러온 폴더의 항목은 부분 목록에 없더라도 유지합니다.
     func applyPartialItems(_ partialItems: [VaultBrowserItem]) {
-        guard isLoadingItems else {
+        guard isLoadingItems, !hasCompleteLiveListing else {
             return
         }
-        allItems = partialItems
+        allItems = mergingDirectFolderItems(into: partialItems)
         hasLoadedLiveItems = actions.isLiveDataSource
+        loadCurrentFolderIfNeeded()
     }
 
     /// 로그아웃 시 목록과 선택을 비웁니다. 이전 계정의 항목이
@@ -77,6 +85,9 @@ public extension BrowserViewModel {
     func clearItems() {
         allItems = []
         hasLoadedLiveItems = false
+        hasCompleteLiveListing = false
+        directFolderItems = [:]
+        folderLoadStates = [:]
         indexAsOf = nil
         selection = BrowserSelection()
         history = BrowserNavigationHistory()

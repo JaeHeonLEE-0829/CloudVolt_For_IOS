@@ -59,6 +59,8 @@ final class AppServiceIntegration {
     var cachedStreamServer: LoopbackStreamServer?
     /// 미디어 뷰어가 만들고 있는 QuickLook 임시 파일 작업입니다.
     var previewFileTask: (itemID: String, task: Task<URL, Error>)?
+    /// 이번 실행에서 활동 로그에 남긴 썸네일 실패 건수입니다.
+    var loggedThumbnailFailureCount = 0
 
     // MARK: - 연결 상태·클라이언트 구성
 
@@ -171,6 +173,8 @@ final class AppServiceIntegration {
             }
         }
         invalidateCaches()
+        // 다음에 로그인하는 계정이 이전 보관함의 썸네일을 보지 않도록 지웁니다.
+        await AppThumbnailCache.shared.removeAll()
         if let firstError {
             throw firstError
         }
@@ -180,60 +184,6 @@ final class AppServiceIntegration {
 
     // 탐색기·검색·휴지통·전송 실연동 액션은
     // `AppVaultBrowserIntegration.swift`가 맡습니다.
-
-    /// 이미지·동영상 썸네일 데이터입니다. 만들 수 없으면 `nil`이라
-    /// 화면이 종류 아이콘으로 폴백합니다.
-    func thumbnailData(
-        for item: VaultBrowserItem,
-        renditionPixelSize: Int
-    ) async throws -> Data? {
-        // 실목록 연동 전 목 항목은 Drive에 없으므로 건너뜁니다.
-        guard !item.isDirectory, !item.id.hasPrefix("mock-") else {
-            return nil
-        }
-        switch item.kind {
-        case .image:
-            let provider = try await mediaProvider()
-            let plainSize = item.size > 0
-                ? item.size
-                : try await provider.plainSize(itemID: item.id)
-            guard plainSize > 0,
-                  plainSize <= Int64(VaultMediaModule.maximumImageByteCount)
-            else {
-                return nil
-            }
-            let data = try await provider.readPlainRange(
-                itemID: item.id,
-                range: 0 ..< plainSize
-            )
-            return try ThumbnailImageGenerator.makeThumbnail(
-                data: data,
-                maxPixelSize: renditionPixelSize
-            )
-        case .video:
-            let service = try await thumbnailService()
-            return try await service.makeThumbnail(
-                itemID: item.id,
-                fileName: item.name,
-                rendition: Self.thumbnailRendition(pixelSize: renditionPixelSize)
-            )
-        default:
-            return nil
-        }
-    }
-
-    private static func thumbnailRendition(pixelSize: Int) -> ThumbnailRendition {
-        switch pixelSize {
-        case ...ThumbnailRendition.small.maxPixelSize:
-            .small
-        case ...ThumbnailRendition.medium.maxPixelSize:
-            .medium
-        case ...ThumbnailRendition.primary.maxPixelSize:
-            .primary
-        default:
-            .largePreview
-        }
-    }
 
     func mediaProvider() async throws -> DriveMediaDataProvider {
         if let cachedMediaProvider {

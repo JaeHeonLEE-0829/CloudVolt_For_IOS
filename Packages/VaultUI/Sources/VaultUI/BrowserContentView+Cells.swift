@@ -144,6 +144,21 @@ extension BrowserContentView {
         }
     }
 
+    /// 목록 보기 줄 맨 앞 그림입니다. 사진·동영상은 썸네일을 보여 주고,
+    /// 나머지와 썸네일을 못 만든 항목은 종류 아이콘으로 둡니다.
+    ///
+    /// 아이콘 보기와 같은 픽셀 크기(256)를 써서 한 번 만든 썸네일을
+    /// 두 보기가 함께 씁니다.
+    @ViewBuilder
+    func rowLeadingIcon(_ item: VaultBrowserItem) -> some View {
+        if !item.isDirectory, item.kind == .image || item.kind == .video {
+            BrowserThumbnailView(viewModel: viewModel, item: item, size: 32)
+                .accessibilityHidden(true)
+        } else {
+            itemIcon(item, size: 32)
+        }
+    }
+
     func itemIcon(_ item: VaultBrowserItem, size: Double) -> some View {
         Image(systemName: item.kind.systemImage)
             .font(.system(size: size * 0.8))

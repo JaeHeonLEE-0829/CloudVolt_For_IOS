@@ -58,6 +58,47 @@ actor DriveVaultBrowserService {
         }
     }
 
+    /// 폴더 하나의 직속 항목만 바로 불러옵니다.
+    ///
+    /// 전체 목록(`loadItems`)이 도는 중에도 따로 호출할 수 있습니다.
+    /// 결과는 경로→Drive ID 캐시에도 합쳐, 방금 연 폴더 안에서 폴더
+    /// 생성·이동 대상을 찾을 수 있게 합니다.
+    /// - Parameters:
+    ///   - folderID: 폴더의 Drive ID입니다. 루트는 `nil`입니다.
+    ///   - path: 폴더의 평문 경로입니다.
+    func loadFolderItems(
+        folderID: String?,
+        path: String
+    ) async throws -> [VaultBrowserItem] {
+        do {
+            let listing = try await DriveVaultListing(
+                client: makeClient(),
+                crypt: makeCrypt()
+            )
+            let resolvedID: String
+            if let folderID {
+                resolvedID = folderID
+            } else if let cachedRootFolderID {
+                resolvedID = cachedRootFolderID
+            } else {
+                resolvedID = try await listing.rootFolderID()
+                cachedRootFolderID = resolvedID
+            }
+            let items = try await listing.directItems(folderID: resolvedID, path: path)
+            let itemIDs = Set(items.map(\.id))
+            cachedItems.removeAll { $0.parentID == resolvedID || itemIDs.contains($0.id) }
+            cachedItems.append(contentsOf: items)
+            return items
+        } catch {
+            AppActivityLog.logFailure(
+                category: .browser,
+                action: "폴더 하나 불러오기",
+                error: error
+            )
+            throw error
+        }
+    }
+
     /// 휴지통 엔진입니다. 보관함 루트 ID가 필요해 목록을 먼저 확보합니다.
     func trashEngine() async throws -> VaultTrashEngine {
         let client = try await makeClient()
