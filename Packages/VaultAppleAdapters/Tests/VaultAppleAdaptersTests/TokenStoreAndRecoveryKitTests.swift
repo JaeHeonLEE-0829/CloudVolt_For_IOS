@@ -121,6 +121,17 @@ final class RecoveryKitAdapterTests: XCTestCase {
         XCTAssertEqual(try RecoveryKitAdapter.kit(fromData: RecoveryKitAdapter.data(for: kit)), kit)
     }
 
+    func testDataUsesBOMAndCRLFLikeDesktopOriginal() throws {
+        let kit = makeKit()
+        let data = RecoveryKitAdapter.data(for: kit)
+        XCTAssertEqual(Array(data.prefix(3)), [0xEF, 0xBB, 0xBF])
+        let text = try XCTUnwrap(String(data: data, encoding: .utf8))
+        XCTAssertTrue(text.hasSuffix("\r\n"))
+        // BOM 뒤의 모든 줄바꿈이 CRLF여야 합니다(홀로 남은 LF 없음).
+        XCTAssertFalse(text.replacingOccurrences(of: "\r\n", with: "").contains("\n"))
+        XCTAssertEqual(try RecoveryKitAdapter.kit(fromData: data), kit)
+    }
+
     func testInvalidDataThrows() {
         XCTAssertThrowsError(
             try RecoveryKitAdapter.kit(fromData: Data([0xFF, 0xFE, 0xFD]))

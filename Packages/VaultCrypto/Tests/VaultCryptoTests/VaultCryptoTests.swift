@@ -234,6 +234,59 @@ final class VaultCryptoTests: XCTestCase {
         ))
     }
 
+    func testRecoveryKitTextMatchesDesktopTemplate() throws {
+        let kit = RecoveryKit(password: "dummy-password-1234", password2: "dummy-salt-123456")
+        let createdOn = try XCTUnwrap(
+            Calendar.current.date(from: DateComponents(year: 2026, month: 1, day: 2))
+        )
+        // 공백 수까지 데스크톱 원본 템플릿과 동일해야 합니다.
+        let expectedLines = [
+            "CloudVault 복구 키트",
+            "작성일: 2026-01-02",
+            "",
+            "이 두 값을 잃으면 보관함의 모든 파일을 영구히 열 수 없습니다.",
+            "이 파일을 Google Drive 에 올리지 마세요. 비밀번호 관리자나 종이 등 2곳 이상에 보관하세요.",
+            "",
+            "비밀번호(password)      : dummy-password-1234",
+            "보조 비밀번호(password2) : dummy-salt-123456",
+            "",
+            "보관함 설정",
+            "  저장 위치            : Google Drive 의 \"gdrive:vault\"",
+            "  파일명 암호화        : standard",
+            "  폴더명 암호화        : true",
+            "  파일명 인코딩        : base32",
+            "",
+            "이 앱 없이 복구하는 방법 (rclone 만 있으면 됩니다. https://rclone.org)",
+            "  1) rclone config create gdrive drive scope=drive",
+            "     (브라우저가 열리면 같은 Google 계정으로 로그인)",
+            "  2) rclone config create gcrypt crypt remote=gdrive:vault "
+                + "filename_encryption=standard directory_name_encryption=true "
+                + "password=dummy-password-1234 password2=dummy-salt-123456 --obscure",
+            "  3) rclone copy gcrypt: D:\\복구폴더 -P",
+        ]
+        XCTAssertEqual(kit.text(createdOn: createdOn), expectedLines.joined(separator: "\n") + "\n")
+        XCTAssertFalse(kit.text(createdOn: createdOn).contains("\r"))
+
+        // 작성일을 생략하면 오늘 날짜가 YYYY-MM-DD로 들어갑니다.
+        let defaultDateLine = String(kit.text().split(separator: "\n")[1])
+        XCTAssertTrue(defaultDateLine.hasPrefix("작성일: "))
+        XCTAssertEqual(defaultDateLine.count, "작성일: YYYY-MM-DD".count)
+    }
+
+    func testRecoveryKitParseBOMAndCRLFOriginal() throws {
+        let kit = RecoveryKit(password: "dummy-password-1234", password2: "dummy-salt-123456")
+        // 데스크톱 원본 파일 형식: UTF-8 BOM + CRLF, 뒤에 개인 메모가 붙을 수 있습니다.
+        let original = "\u{FEFF}"
+            + kit.text().replacingOccurrences(of: "\n", with: "\r\n")
+            + "개인 메모는 형식의 일부가 아닙니다.\r\n"
+        let parsed = try RecoveryKit.parse(original)
+        XCTAssertEqual(parsed, kit)
+        XCTAssertEqual(parsed.password, "dummy-password-1234")
+        XCTAssertEqual(parsed.password2, "dummy-salt-123456")
+        XCTAssertEqual(parsed.storageLocation, "gdrive:vault")
+        XCTAssertEqual(parsed.filenameEncoding, "base32")
+    }
+
     func testEmptyPassword2RoundTrip() throws {
         let crypt = VaultCrypt(password: password, password2: "")
         let encrypted = try crypt.encryptName("파일.txt")

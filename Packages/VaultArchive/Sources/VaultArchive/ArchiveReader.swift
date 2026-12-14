@@ -1,9 +1,9 @@
 // swiftlint:disable file_length cyclomatic_complexity function_body_length large_tuple optional_data_string_conversion opening_brace
 import Foundation
 
-/// ZIP/TAR/GZIP/TAR.GZ 목록·추출을 담당하는 자체 엔진.
+/// ZIP/TAR/GZIP/TAR.GZ/BZIP2/TAR.BZ2 목록·추출을 담당하는 자체 엔진.
 ///
-/// 7z/RAR/BZ2/XZ는 `ArchiveError.unsupportedFormat`으로 명시적으로
+/// 7z/RAR/XZ는 `ArchiveError.unsupportedFormat`으로 명시적으로
 /// 거부하며, 향후 어댑터는 `ArchiveEngineProviding` 뒤에 연결한다.
 /// 비밀번호를 받는 API는 두지 않는다. 암호화 항목은
 /// `ArchiveError.passwordRequired`로 알리고, 비밀번호 평문이
@@ -17,7 +17,7 @@ public struct ArchiveReader: ArchiveEngineProviding {
     }
 
     public var supportedFormats: Set<ArchiveFormat> {
-        [.zip, .tar, .gzip, .tarGzip]
+        [.zip, .tar, .gzip, .tarGzip, .bzip2, .tarBzip2]
     }
 
     public func listEntries(
@@ -194,22 +194,62 @@ public struct ArchiveReader: ArchiveEngineProviding {
                 data: data, maxOutputBytes: maxOutputBytes
             )
             let tarData = try gzip.decompress(maxOutputBytes: maxOutputBytes)
-            return try TarParser.parse(data: tarData, nameEncoding: nameEncoding)
-                .map { parsed in
-                    // TAR 데이터는 해제된 버퍼 기준이므로 내용을 들고 다닌다.
-                    ParsedEntry(
-                        entry: parsed.entry,
-                        payload: .inline(try? TarParser.entryData(parsed, from: tarData))
-                    )
-                }
-        case .sevenZip, .rar, .bzip2, .tarBzip2, .xz, .tarXz, .unknown:
+            return try Self.tarEntries(
+                tarData: tarData, nameEncoding: nameEncoding
+            )
+        case .bzip2:
+            // BZIP2에는 원본 파일명·크기 메타데이터가 없어 전체를 풀어
+            // 단일 파일 항목으로 노출한다. CRC는 BZIP2 전용 변형이라
+            // IEEE CRC-32 필드에는 넣지 않는다.
+            let contents = try BZip2.decompress(
+                data, maxOutputBytes: maxOutputBytes
+            )
+            let entry = ArchiveEntry(
+                path: Self.singleFileEntryName(
+                    fileName: fileName, suffixes: [".bz2", ".bz"]
+                ),
+                size: UInt64(contents.count),
+                compressedSize: UInt64(data.count)
+            )
+            return [ParsedEntry(entry: entry, payload: .inline(contents))]
+        case .tarBzip2:
+            let tarData = try BZip2.decompress(
+                data, maxOutputBytes: maxOutputBytes
+            )
+            return try Self.tarEntries(
+                tarData: tarData, nameEncoding: nameEncoding
+            )
+        case .sevenZip, .rar, .xz, .tarXz, .unknown:
             throw ArchiveError.unsupportedFormat(format)
         }
     }
 
+    /// 해제된 TAR 버퍼를 파싱한다. 항목 내용은 버퍼 기준이라 들고 다닌다.
+    private static func tarEntries(
+        tarData: Data,
+        nameEncoding: ArchiveNameEncodingChoice
+    ) throws -> [ParsedEntry] {
+        try TarParser.parse(data: tarData, nameEncoding: nameEncoding)
+            .map { parsed in
+                ParsedEntry(
+                    entry: parsed.entry,
+                    payload: .inline(try? TarParser.entryData(parsed, from: tarData))
+                )
+            }
+    }
+
     private static func gzipEntryName(fileName: String) -> String {
+        singleFileEntryName(
+            fileName: fileName, suffixes: [".gz", ".gzip", ".tgz"]
+        )
+    }
+
+    private static func singleFileEntryName(
+        fileName: String,
+        suffixes: [String]
+    ) -> String {
         var name = (fileName as NSString).lastPathComponent
-        for suffix in [".gz", ".gzip", ".tgz"] where name.lowercased().hasSuffix(suffix) {
+        for suffix in suffixes where name.lowercased().hasSuffix(suffix) {
             name = String(name.dropLast(suffix.count))
             break
         }
@@ -229,11 +269,11 @@ public struct ArchiveReader: ArchiveEngineProviding {
         case let .gzip(gzip):
             return try gzip.decompress(maxOutputBytes: maxOutputBytes)
         case let .inline(contents):
-            guard let contents else {
-                throw ArchiveError.corrupt("항목 데이터를 읽을 수 없습니다.")
-            }
             if parsed.entry.isSymlink || parsed.entry.isHardLink {
                 throw ArchiveError.linkBlocked(entryPath: parsed.entry.path)
+            }
+            guard let contents else {
+                throw ArchiveError.corrupt("항목 데이터를 읽을 수 없습니다.")
             }
             return contents
         }

@@ -13,8 +13,8 @@
 - [ ] 새 암호화 보관함 생성 (자동 32B `base64url` 생성 또는 직접 입력, 12자 이상 강제)
 - [ ] 기존 보관함 연결 (비밀번호 + 보조 비밀번호 직접 입력)
 - [x] 빈 보관함 재설정 (`vaultIsEmpty`를 암호화 레이어가 아닌 **원본 Drive 폴더 직접 조회**로 검증 후에만 허용)
-- [ ] `CloudVault-복구키트.txt` 내보내기 (데스크톱과 동일 포맷) 및 `recoveryKitSaved` 플래그 기록
-- [ ] `CloudVault-복구키트.txt` 파싱 가져오기 + QR 코드 오프라인 스캔/생성 지원
+- [x] `CloudVault-복구키트.txt` 내보내기 (데스크톱과 동일 포맷) 및 `recoveryKitSaved` 플래그 기록
+- [x] `CloudVault-복구키트.txt` 파싱 가져오기 + QR 코드 오프라인 스캔/생성 지원
 - [ ] (선택) MEGA 계정 연결 및 2FA 코드 입력
 
 ## 2. `rclone crypt` 100% 호환 코어 (`VaultCrypto`)
@@ -81,7 +81,7 @@
 - [ ] Extension 메모리 상한 내 안정 동작 (Go/`librclone`/`VLCKit` 미포함 검증)
 
 ## 9. 원격 압축 해제 & 비밀번호 금고 (`VaultArchive`)
-- [ ] ZIP, 7z, RAR, TAR/GZ/BZ2/XZ 및 분할 압축 세트 인식·해제
+- [ ] ZIP, TAR/GZ/BZ2 해제 완료. 7z, RAR, XZ 및 분할 압축 세트 인식·해제
 - [x] 진행 단계: `받는 중` → `확인 중` → `암호` → `푸는 중` → `정리` → `올리는 중`
 - [x] Zip Slip(`../`) 차단 및 대소문자/NFC 충돌 파일명 쌍 사전 차단
 - [x] ZIP 레거시 인코딩 선택 (`자동` / `한국어 CP949` / `일본어 Shift-JIS` / `UTF-8`)
@@ -109,13 +109,12 @@ M0~M8 구현이 로컬에서 완료됐습니다. 위 `[ ]` 항목은 코드 경�
 구현됐지만 실제 계정·실기기·macOS CI 검증이 끝나지 않아 완료로
 표시하지 않은 항목입니다. 주요 미완 사유:
 
-- **실계정 검증 필요**: Google OAuth 로그인/Drive 실호출, 복구 키트
-  데스크톱 원본 형식 대조, MEGA 실제 API, 구독 용량 실데이터 연동.
+- **실계정 검증 필요**: Google OAuth 로그인/Drive 실호출, MEGA 실제 API, 구독 용량 실데이터 연동.
 - **실기기·macOS CI 검증 필요**: File Provider 도메인 등록과 파일 앱
   실동작(제공자 팩토리 실연동 포함), Share Extension 업로드 큐 인계
   완료, BGProcessingTask/Live Activity 위젯, Face ID·Privacy Blur,
   SwiftUI 전체 컴파일.
-- **기능 경계 한계**: 7z/RAR/BZ2/XZ 해제, ZIP 암호 복호화, 분할
+- **기능 경계 한계**: 7z/RAR/XZ 해제, ZIP 암호 복호화, 분할
   압축 결합 추출, VLCKit 폴백 엔진, 동영상 썸네일 실추출, 폴더
   2×2 실제 썸네일, 대용량 스트리밍 추출/전송 일부.
 - **배포 전 결정 필요**: 실제 OAuth Client ID 주입, 코드 서명·
@@ -126,8 +125,8 @@ M8 섹션과 전체 회고를 참고하세요.
 
 ## 남은 항목 차단 사유 (2026-12-14)
 
-- OAuth 로그인·Client ID·보관함 생성/연결·복구 키트: 코드는 있으나 실제 OAuth Client ID와 실계정 검증, 데스크톱 복구 키트 원본 샘플 대조가 필요합니다.
+- OAuth 로그인·보관함 생성/연결: iOS Client ID 적용 완료, 실계정·실기기 검증이 필요합니다. 복구 키트는 데스크톱 원본 형식 대조 완료(BOM+CRLF).
 - MEGA 연결·2FA·마이그레이션 큐: 실API·실계정 검증이 필요합니다.
-- VLCKit 폴백, 7z/RAR/BZ2/XZ 해제: 라이브러리 도입(LGPL 등 라이선스) 결정이 필요합니다.
+- VLCKit 폴백, 7z/RAR/XZ 해제: 라이브러리 도입(LGPL 등 라이선스) 결정이 필요합니다.
 - BGProcessingTask·Live Activity, FileProvider 온디맨드 동작, Extension 메모리: 코드와 위젯은 구현됐으나 실기기 검증이 남았습니다.
 - 구독 알림·전체 복호화 백업: 구현·배선 완료. Google One 종료일은 Drive API가 제공하지 않아 설정(안전장치) 화면에서 사용자가 직접 입력·변경·삭제하는 UI를 연동했고, 저장 시 구독 알림 평가를 다시 실행해 종료 7일 전·종료일 예약을 갱신합니다. 실기기 알림 검증이 필요합니다.

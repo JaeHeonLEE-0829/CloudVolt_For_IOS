@@ -478,9 +478,8 @@ final class VaultArchiveTests: XCTestCase {
         let cases: [(String, Data, ArchiveFormat)] = [
             ("a.7z", Data([0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C]), .sevenZip),
             ("a.rar", Data([0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00]), .rar),
-            ("a.bz2", Data("BZh9".utf8), .bzip2),
             ("a.xz", Data([0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00, 0x00]), .xz),
-            ("a.tar.bz2", Data("BZh9".utf8), .tarBzip2),
+            ("a.tar.xz", Data([0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00, 0x00]), .tarXz),
         ]
         for (fileName, data, format) in cases {
             XCTAssertThrowsError(

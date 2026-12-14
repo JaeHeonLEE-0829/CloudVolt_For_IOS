@@ -50,9 +50,13 @@ public enum RecoveryKitAdapter {
         kit.text()
     }
 
-    /// 파일 저장·공유용 UTF-8 데이터입니다.
+    /// 파일 저장·공유용 데이터입니다.
+    ///
+    /// 데스크톱 원본과 동일하게 UTF-8 BOM을 붙이고 CRLF로 줄바꿈합니다.
     public static func data(for kit: RecoveryKit) -> Data {
-        Data(kit.text().utf8)
+        var data = Data([0xEF, 0xBB, 0xBF])
+        data.append(Data(kit.text().replacingOccurrences(of: "\n", with: "\r\n").utf8))
+        return data
     }
 
     public static func kit(fromText text: String) throws -> RecoveryKit {

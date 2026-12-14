@@ -5,8 +5,8 @@ import VaultCore
 /// M7 압축 포맷 탐지·목록·추출의 공개 타입.
 ///
 /// 외부 의존성을 추가하지 않는다는 결정(오프라인 재현성, Extension 메모리,
-/// 라이선스)에 따라 ZIP/TAR/GZIP와 DEFLATE는 순수 Swift로 자체 구현한다.
-/// 7z/RAR/BZ2/XZ는 탐지만 하고 `ArchiveError.unsupportedFormat`을 던지며,
+/// 라이선스)에 따라 ZIP/TAR/GZIP/BZIP2와 DEFLATE는 순수 Swift로 자체 구현한다.
+/// 7z/RAR/XZ는 탐지만 하고 `ArchiveError.unsupportedFormat`을 던지며,
 /// 향후 어댑터는 `ArchiveEngineProviding` 경계 뒤에 연결한다.
 public enum ArchiveFormat: String, CaseIterable, Equatable, Sendable {
     case zip
@@ -24,9 +24,9 @@ public enum ArchiveFormat: String, CaseIterable, Equatable, Sendable {
     /// 현재 자체 엔진이 목록/추출까지 지원하는 포맷인지 여부.
     public var isSupportedByBuiltInEngine: Bool {
         switch self {
-        case .zip, .tar, .gzip, .tarGzip:
+        case .zip, .tar, .gzip, .tarGzip, .bzip2, .tarBzip2:
             true
-        case .sevenZip, .rar, .bzip2, .tarBzip2, .xz, .tarXz, .unknown:
+        case .sevenZip, .rar, .xz, .tarXz, .unknown:
             false
         }
     }
@@ -95,7 +95,7 @@ public struct ArchiveEntry: Equatable, Sendable {
 /// 아카이브 처리 오류. 메시지는 한국어로 제공하며, 비밀번호 등
 /// 비밀값은 어떤 경우에도 오류에 포함하지 않는다.
 public enum ArchiveError: Error, Equatable, Sendable, LocalizedError {
-    /// 탐지는 됐지만 자체 엔진이 지원하지 않는 포맷(7z/RAR/BZ2/XZ 등).
+    /// 탐지는 됐지만 자체 엔진이 지원하지 않는 포맷(7z/RAR/XZ 등).
     case unsupportedFormat(ArchiveFormat)
     /// 암호화된 항목이라 비밀번호가 필요하지만, 전통 ZipCrypto/AES
     /// 복호화는 아직 지원하지 않는다.
@@ -155,7 +155,7 @@ public enum ArchiveError: Error, Equatable, Sendable, LocalizedError {
     }
 }
 
-/// 향후 7z/RAR/BZ2/XZ 어댑터를 연결할 경계.
+/// 향후 7z/RAR/XZ 어댑터를 연결할 경계.
 /// 자체 엔진(`ArchiveReader`)도 이 프로토콜을 따른다.
 public protocol ArchiveEngineProviding: Sendable {
     var supportedFormats: Set<ArchiveFormat> { get }
