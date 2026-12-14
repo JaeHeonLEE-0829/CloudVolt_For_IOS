@@ -1,3 +1,4 @@
+// swiftlint:disable opening_brace
 import Foundation
 
 /// 대량 이동/복사 작업 종류입니다. (PRD 5.2 `VaultJob`)
@@ -259,7 +260,8 @@ public struct VaultJob: Codable, Equatable, Identifiable, Sendable {
             return false
         }
         for index in entries.indices
-            where entries[index].status == .pending || entries[index].status == .running {
+            where entries[index].status == .pending || entries[index].status == .running
+        {
             entries[index].status = .skipped
         }
         state = .cancelled
@@ -331,10 +333,7 @@ public struct VaultJob: Codable, Equatable, Identifiable, Sendable {
     }
 
     private mutating func finishIfNeeded() {
-        guard state == .running || state == .paused else {
-            return
-        }
-        guard remainingCount == 0 else {
+        guard state == .running || state == .paused, remainingCount == 0 else {
             return
         }
         state = failedCount > 0 ? .failed : .completed
@@ -443,3 +442,5 @@ public enum DragSelectionResolver {
         return result
     }
 }
+
+// swiftlint:enable opening_brace

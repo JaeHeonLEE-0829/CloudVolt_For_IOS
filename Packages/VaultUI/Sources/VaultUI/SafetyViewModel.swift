@@ -1,4 +1,4 @@
-// swiftlint:disable opening_brace
+// swiftlint:disable opening_brace file_length
 import Foundation
 import Observation
 import VaultCore

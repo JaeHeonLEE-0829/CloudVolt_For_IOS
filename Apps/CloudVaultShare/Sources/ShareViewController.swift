@@ -1,3 +1,4 @@
+// swiftlint:disable function_body_length
 import UIKit
 import UniformTypeIdentifiers
 import VaultCore
@@ -283,3 +284,5 @@ final class ShareViewController: UIViewController {
 
     // MARK: - 항목 스테이징(파일 복사 경계)
 }
+
+// swiftlint:enable function_body_length

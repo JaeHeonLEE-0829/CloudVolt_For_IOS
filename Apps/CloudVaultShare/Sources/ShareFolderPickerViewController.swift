@@ -42,7 +42,7 @@ final class ShareFolderPickerViewController: UITableViewController {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
+    required init?(coder _: NSCoder) {
         fatalError("init(coder:)는 사용하지 않습니다.")
     }
 
@@ -90,11 +90,11 @@ final class ShareFolderPickerViewController: UITableViewController {
         }
     }
 
-    override func numberOfSections(in tableView: UITableView) -> Int {
+    override func numberOfSections(in _: UITableView) -> Int {
         visibleSections().count
     }
 
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+    override func tableView(_: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch visibleSections()[section] {
         case .root, .manual:
             1
@@ -106,7 +106,7 @@ final class ShareFolderPickerViewController: UITableViewController {
     }
 
     override func tableView(
-        _ tableView: UITableView,
+        _: UITableView,
         titleForHeaderInSection section: Int
     ) -> String? {
         visibleSections()[section].title
@@ -178,7 +178,7 @@ final class ShareFolderManualEntryViewController: UIViewController {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
+    required init?(coder _: NSCoder) {
         fatalError("init(coder:)는 사용하지 않습니다.")
     }
 

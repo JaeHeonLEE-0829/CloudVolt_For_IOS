@@ -922,6 +922,13 @@
 - [ ] 프로토콜이 요구하는 메서드 파라미터 수는 줄일 수 없으므로, 해당
   줄에만 `swiftlint:disable:next` 예외를 답니다. 파일 전체를 끄지
   않습니다.
+- [ ] SwiftFormat `wrapMultilineStatementBraces`는 다중행 조건의 여는
+  중괄호를 다음 줄로 내리는데, 이는 SwiftLint `opening_brace`와 충돌합니다.
+  해당 파일에는 기존 관례대로 파일 상단 `swiftlint:disable opening_brace`와
+  파일 끝 `swiftlint:enable opening_brace` 쌍을 둡니다(끝 주석 앞에는
+  SwiftFormat이 요구하는 빈 줄 필요). 길이 규칙(`file_length` 등) 예외도
+  같은 disable/enable 쌍으로 답니다. `file_length`만 blanket disable이
+  허용돼 enable이 없어도 됩니다.
 
 ### 승인 카드 만료 대응
 

@@ -1,3 +1,4 @@
+// swiftlint:disable opening_brace
 import Foundation
 import VaultCore
 
@@ -256,7 +257,8 @@ public extension BrowserViewModel {
 
     private func failureMessage(for error: Error) -> String {
         if let localized = error as? LocalizedError,
-           let message = localized.errorDescription {
+           let message = localized.errorDescription
+        {
             return message
         }
         return "항목을 처리하지 못했어요. 잠시 후 다시 시도해 주세요."
@@ -274,7 +276,8 @@ public extension BrowserViewModel {
         var targets: [VaultBrowserItem] = []
         for item in items where seenIDs.insert(item.id).inserted {
             if item.isDirectory,
-               destinationPath == item.path || destinationPath.hasPrefix(item.path + "/") {
+               destinationPath == item.path || destinationPath.hasPrefix(item.path + "/")
+            {
                 errorMessage = "폴더를 자기 자신이나 그 안쪽으로 옮길 수 없어요."
                 return []
             }
@@ -400,3 +403,5 @@ public extension BrowserViewModel {
         allItems.filter { $0.id == root.id || $0.path.hasPrefix(root.path + "/") }
     }
 }
+
+// swiftlint:enable opening_brace

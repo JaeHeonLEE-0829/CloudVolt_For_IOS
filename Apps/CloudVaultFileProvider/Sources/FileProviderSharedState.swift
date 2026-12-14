@@ -1,3 +1,4 @@
+// swiftlint:disable opening_brace nesting
 import DriveClient
 import Foundation
 import Security
@@ -318,3 +319,5 @@ enum FileProviderProviderFactory {
         return try? JSONDecoder().decode(StoredOAuthTokenSet.self, from: data)
     }
 }
+
+// swiftlint:enable opening_brace nesting

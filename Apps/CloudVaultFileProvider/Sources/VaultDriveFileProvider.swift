@@ -95,15 +95,14 @@ actor VaultDriveFileProvider: VaultFileProviding {
                 pageSize: 1
             )
         ).files.first { !$0.isFolder }
-        let uploaded: DriveFile
-        if let existing {
-            uploaded = try await drive.uploadResumable(
+        let uploaded: DriveFile = if let existing {
+            try await drive.uploadResumable(
                 name: encryptedName,
                 data: ciphertext,
                 existingFileID: existing.id
             )
         } else {
-            uploaded = try await drive.uploadResumable(
+            try await drive.uploadResumable(
                 name: encryptedName,
                 parentID: parentDriveID,
                 data: ciphertext
@@ -143,11 +142,10 @@ actor VaultDriveFileProvider: VaultFileProviding {
             addParents: addParents,
             removeParents: removeParents
         )
-        let displayName: String
-        if let newName {
-            displayName = newName.precomposedStringWithCanonicalMapping
+        let displayName: String = if let newName {
+            newName.precomposedStringWithCanonicalMapping
         } else {
-            displayName = try decryptName(of: updated)
+            try decryptName(of: updated)
         }
         return VaultFileProviderItemModel(
             id: updated.id,
@@ -198,10 +196,10 @@ actor VaultDriveFileProvider: VaultFileProviding {
         for file: DriveFile,
         parentID: String?
     ) throws -> VaultFileProviderItemModel {
-        VaultFileProviderItemModel(
+        try VaultFileProviderItemModel(
             id: file.id,
             parentID: parentID,
-            name: try decryptName(of: file),
+            name: decryptName(of: file),
             isDirectory: file.isFolder,
             size: file.isFolder ? 0 : Self.plainSize(cipherSize: file.size ?? 0),
             modifiedAt: file.modifiedTime

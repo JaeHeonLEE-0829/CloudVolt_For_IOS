@@ -1,3 +1,4 @@
+// swiftlint:disable function_body_length opening_brace
 import SwiftUI
 import VaultCore
 #if canImport(UIKit)
@@ -301,7 +302,8 @@ extension BrowserContentView {
     func menuTargets(for item: VaultBrowserItem) -> [VaultBrowserItem] {
         if viewModel.selection.isSelectionMode,
            viewModel.selection.isSelected(item.id),
-           viewModel.selectedItems.count > 1 {
+           viewModel.selectedItems.count > 1
+        {
             return viewModel.selectedItems
         }
         return [item]
@@ -539,3 +541,5 @@ extension BrowserContentView {
         }
     }
 }
+
+// swiftlint:enable function_body_length opening_brace

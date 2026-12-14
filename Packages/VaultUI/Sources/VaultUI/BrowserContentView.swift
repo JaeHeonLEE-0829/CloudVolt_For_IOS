@@ -1,3 +1,4 @@
+// swiftlint:disable type_body_length function_body_length
 import SwiftUI
 import VaultCore
 
@@ -375,3 +376,5 @@ struct BrowserContentView: View {
         .accessibilityHint(item.isDirectory ? "두 번 탭하면 폴더가 열려요" : "두 번 탭하면 선택돼요")
     }
 }
+
+// swiftlint:enable type_body_length function_body_length

@@ -1,3 +1,4 @@
+// swiftlint:disable type_body_length
 import Foundation
 import VaultCore
 import VaultUI
@@ -338,9 +339,11 @@ private final class MoveGate: @unchecked Sendable {
     func release() {
         lock.lock()
         released = true
-        let continuation = self.continuation
+        let continuation = continuation
         self.continuation = nil
         lock.unlock()
         continuation?.resume()
     }
 }
+
+// swiftlint:enable type_body_length

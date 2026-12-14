@@ -1,3 +1,4 @@
+// swiftlint:disable type_body_length
 import Foundation
 @testable import VaultCrypto
 import XCTest
@@ -237,7 +238,7 @@ final class VaultCryptoTests: XCTestCase {
     func testRecoveryKitTextMatchesDesktopTemplate() throws {
         let kit = RecoveryKit(password: "dummy-password-1234", password2: "dummy-salt-123456")
         let createdOn = try XCTUnwrap(
-            Calendar.current.date(from: DateComponents(year: 2026, month: 1, day: 2))
+            Calendar.current.date(from: DateComponents(year: 2_026, month: 1, day: 2))
         )
         // 공백 수까지 데스크톱 원본 템플릿과 동일해야 합니다.
         let expectedLines = [
@@ -308,3 +309,5 @@ extension Data {
         self.init(bytes)
     }
 }
+
+// swiftlint:enable type_body_length

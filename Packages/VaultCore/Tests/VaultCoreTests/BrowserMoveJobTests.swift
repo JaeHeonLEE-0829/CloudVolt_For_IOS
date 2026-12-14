@@ -19,7 +19,7 @@ final class BrowserMoveJobTests: XCTestCase {
         )
     }
 
-    func testJobProgressPauseResumeAndCompletion() throws {
+    func testJobProgressPauseResumeAndCompletion() {
         var job = VaultJob.make(
             operation: .move,
             items: [item("1", "a.txt"), item("2", "b.txt"), item("3", "c.txt")],

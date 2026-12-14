@@ -1,4 +1,4 @@
-// swiftlint:disable cyclomatic_complexity
+// swiftlint:disable cyclomatic_complexity function_body_length
 // 복구키트 필드별 분기가 많아 파서 복잡도가 높습니다.
 import Foundation
 
@@ -149,4 +149,4 @@ public struct RecoveryKit: Sendable, Equatable {
     }
 }
 
-// swiftlint:enable cyclomatic_complexity
+// swiftlint:enable cyclomatic_complexity function_body_length

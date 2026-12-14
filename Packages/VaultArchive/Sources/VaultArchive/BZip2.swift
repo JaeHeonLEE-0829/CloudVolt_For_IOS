@@ -140,7 +140,7 @@ private struct HuffmanTable {
         var first = 0
         var index = 0
         for length in 1 ... maxLength {
-            code = (code << 1) | (try reader.readBit())
+            code = try (code << 1) | (reader.readBit())
             let count = counts[length]
             if code - first < count {
                 return symbols[index + (code - first)]
@@ -316,7 +316,7 @@ private struct Decoder {
                 }
                 lengths[symbol] = current
             }
-            tables.append(try HuffmanTable(lengths: lengths))
+            try tables.append(HuffmanTable(lengths: lengths))
         }
 
         // Huffman 심볼을 풀어 BWT 변환된 블록 바이트를 만든다.

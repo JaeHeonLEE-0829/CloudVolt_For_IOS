@@ -29,12 +29,12 @@
   - **Tier 1 — Linux 완전 테스트 가능 코어 (Apple 전용 SDK `import` 절대 금지)**:
     - `VaultCrypto`: 순수 Swift `rclone crypt` 암복호화, `rclone obscure` 복호화, 키 파생(`scrypt`), 파일명 EME/base32hex/NFC 변환, 복구 키트 파서/생성기.
     - `DriveClient`: Google Drive REST API v3 클라이언트, Range Read, Resumable Upload, Changes/Trash API. **네트워크 파일에는 반드시 `#if canImport(FoundationNetworking) import FoundationNetworking #endif`를 포함하십시오.**
-    - `VaultCore`: 로컬 이름 인덱스(`GRDB.swift` SQLite + FTS5), 전송 매니저 상태 머신, 휴지통 복원 엔진, 즐겨찾기/최근검색/설정/안전백업/진단, 구독 상태 평가.
+    - `VaultCore`: 로컬 이름 인덱스(SQLite C API 직접 래퍼 + FTS5, 외부 의존성 없음), 전송 매니저 상태 머신, 휴지통 복원 엔진, 즐겨찾기/최근검색/설정/안전백업/진단, 구독 상태 평가.
     - **엄격 금지**: 위 3개 코어 패키지에는 `UIKit`, `SwiftUI`, `Security`, `FileProvider`, `AVFoundation`, `AppAuth`, `KeychainAccess`, `VLCKit`, `LocalAuthentication` 등 Apple 전용 프레임워크를 절대 `import`하지 마십시오. Keychain·OAuth·생체잠금·문서피커 등은 코어에서 `Sendable` Protocol로 추상화하십시오.
   - **Tier 2 — Apple 전용 어댑터 & UI (macOS / GitHub Actions `macos-15`에서 빌드·검증)**:
-    - `VaultAppleAdapters`: Keychain(`KeychainAccess`), OAuth PKCE(`AppAuth-iOS`), Face ID/Touch ID, `BGProcessingTask`, Live Activity.
-    - `VaultMedia`: 4단계 썸네일(64/256/512/1024px) 스토어, `AVAssetResourceLoaderDelegate` Range 복호화 스트리밍(1차) + 토큰 보호 `127.0.0.1` Loopback HTTP 프록시 & `VLCKit` 폴백(2차).
-    - `VaultArchive`: ZIP(`ZIPFoundation`), 7z(`PLzmaSDK`), RAR(`UnrarKit`), TAR/GZ/BZ2/XZ(`SWCompression`) 해제, Zip Slip·파일명 충돌 검증, Keychain 비밀번호 금고(최대 50개).
+    - `VaultAppleAdapters`: Keychain(Security 직접 구현), OAuth PKCE(`ASWebAuthenticationSession` 자체 구현), Face ID/Touch ID, `BGProcessingTask`, Live Activity.
+    - `VaultMedia`: 4단계 썸네일(64/256/512/1024px) 스토어, `AVAssetResourceLoaderDelegate` Range 복호화 스트리밍(1차) + 토큰 보호 `127.0.0.1` Loopback HTTP 프록시(`VLCKit` 폴백은 LGPL·크기·심사 부담으로 보류, 프로토콜 경계만 유지).
+    - `VaultArchive`: ZIP/TAR/GZIP/BZIP2 순수 Swift 자체 해제(DEFLATE·Huffman·BWT 자체 구현, 외부 의존성 없음). XZ/7z(LZMA 규모)·RAR(unrar 라이선스)는 보류, Zip Slip·파일명 충돌 검증, Keychain 비밀번호 금고(최대 50개).
     - `VaultUI`: iPhone/iPadOS 적응형 뷰, 디자인 토큰, SF Symbols 및 파일 종류별 컬러 시스템, Dynamic Type.
 - **앱 및 익스텐션 타깃 (`Apps/`)**:
   - `CloudVaultApp`: 메인 앱 (선택적으로 MEGA 마이그레이션용 슬림 `librclone.xcframework` 포함 가능).
@@ -87,8 +87,9 @@ swiftlint lint --strict
 
 ---
 
-## 5. Git 및 작업 위생 규칙
+## 5. Git 및 협업 작업 위생 규칙
 
+- **세션을 시작할 때 열린 이슈와 최근 CI 결과를 먼저 확인하십시오.** 이 저장소는 협업 에이전트와 공유되며, 협업 에이전트가 이슈·풀리퀘스트·메시지를 남길 수 있습니다. 원격 변경과 겹치는 작업은 충돌을 피하고, 처리 결과는 해당 이슈/PR에 남기십시오.
 - **사용자가 명시적으로 요청하기 전에는 `git commit`, `git amend`, `git push`를 수행하지 마십시오.**
 - 작업 중 임시 파일/스크래치는 저장소 바깥이나 `.derived-data/`에 두고, 불필요한 부수 변경은 작업 종료 전 원복하십시오.
 - `.xcodeproj` 대신 `project.yml`과 Swift 패키지 파일이 항상 최신 상태와 일치하도록 유지하십시오.
