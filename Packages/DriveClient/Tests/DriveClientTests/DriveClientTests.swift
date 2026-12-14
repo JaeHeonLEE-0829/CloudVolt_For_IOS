@@ -473,20 +473,12 @@ final class DriveClientErrorAndUploadTests: XCTestCase {
         let request = try XCTUnwrap(transport.requests.first)
         let query = queryItems(of: request)
         XCTAssertEqual(query["q"], "trashed = true")
-        XCTAssertEqual(query["orderBy"], "trashedTime desc")
+        // Drive orderBy 유효 키에 trashedTime이 없어 보내면 400이므로 없어야 합니다.
+        XCTAssertNil(query["orderBy"])
         XCTAssertTrue(query["fields"]?.contains("trashedTime") == true)
         XCTAssertTrue(query["fields"]?.contains("explicitlyTrashed") == true)
     }
 
-    func testEmptyTrashRequest() async throws {
-        let transport = MockTransport(responses: [
-            DriveHTTPResponse(statusCode: 204),
-        ])
-        try await makeClient(transport).emptyTrash()
-        let request = try XCTUnwrap(transport.requests.first)
-        XCTAssertEqual(request.method, "POST")
-        XCTAssertTrue(request.url.absoluteString.contains("files/emptyTrash"))
-    }
 
     func testTrashRestoreAndPermanentDeleteRequests() async throws {
         let transport = MockTransport(responses: [

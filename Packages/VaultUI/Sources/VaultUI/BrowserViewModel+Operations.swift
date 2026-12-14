@@ -34,7 +34,15 @@ public extension BrowserViewModel {
         isLoadingItems = true
         defer { isLoadingItems = false }
         do {
-            guard let items = try await actions.loadItems() else {
+            let loadedItems: [VaultBrowserItem]?
+            if let loadProgressively = actions.loadItemsProgressively {
+                loadedItems = try await loadProgressively { [weak self] partialItems in
+                    await self?.applyPartialItems(partialItems)
+                }
+            } else {
+                loadedItems = try await actions.loadItems()
+            }
+            guard let items = loadedItems else {
                 return
             }
             allItems = items
@@ -50,6 +58,19 @@ public extension BrowserViewModel {
         } catch {
             presentError(error)
         }
+    }
+
+    /// 전체 순회 중 도착한 누적 부분 목록을 먼저 표시합니다.
+    ///
+    /// 루트 폴더부터 보이게 해 큰 보관함에서도 스피너만 보이지
+    /// 않게 합니다. 최종 목록이 도착하면 `refreshItems()`가
+    /// 선택·현재 폴더를 확정합니다.
+    func applyPartialItems(_ partialItems: [VaultBrowserItem]) {
+        guard isLoadingItems else {
+            return
+        }
+        allItems = partialItems
+        hasLoadedLiveItems = actions.isLiveDataSource
     }
 
     /// 로그아웃 시 목록과 선택을 비웁니다. 이전 계정의 항목이

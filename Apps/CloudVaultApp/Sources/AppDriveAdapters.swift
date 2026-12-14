@@ -137,10 +137,23 @@ struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
     /// 이름이 복호화되지 않는 항목은 제외합니다. 파일 크기는 암호문
     /// 크기에서 평문 크기로 환산합니다. `parentID`는 부모 폴더의
     /// Drive ID이며, 루트 직속 항목은 보관함 루트 폴더 ID입니다.
-    func browserItems() async throws -> (rootFolderID: String, items: [VaultBrowserItem]) {
+    /// - Parameter onPartial: 폴더 깊이 단계를 마칠 때마다 지금까지의
+    ///   누적 목록을 전달합니다. 첫 호출은 루트 직속 항목만 담아,
+    ///   전체 순회가 끝나기 전에 루트부터 표시할 수 있습니다.
+    func browserItems(
+        onPartial: (@Sendable ([VaultBrowserItem]) async -> Void)? = nil
+    ) async throws -> (rootFolderID: String, items: [VaultBrowserItem]) {
         let rootID = try await rootFolderID()
         var items: [VaultBrowserItem] = []
-        try await walk(folderID: rootID, pathPrefix: "") { file, path, parentID in
+        try await walk(
+            folderID: rootID,
+            pathPrefix: "",
+            onLevelComplete: {
+                if let onPartial {
+                    await onPartial(items)
+                }
+            }
+        ) { file, path, parentID in
             let plainBytes = file.isFolder
                 ? 0
                 : (file.size.flatMap { try? VaultCrypt.plainSize(cipherSize: Int($0)) } ?? 0)
@@ -190,26 +203,68 @@ struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
     }
 
     /// 폴더를 재귀 순회하며 모든 항목을 방문합니다(너비 우선).
+    ///
+    /// 같은 깊이의 폴더 목록은 최대 8개까지 동시에 조회합니다.
+    /// 폴더가 많은 보관함에서 순차 조회만으로는 첫 표시까지
+    /// 몇 분이 걸릴 수 있기 때문입니다. 방문 순서는 조회 완료
+    /// 순서와 무관하게 큐 순서를 유지합니다.
     private func walk(
         folderID: String,
         pathPrefix: String,
+        onLevelComplete: (() async -> Void)? = nil,
         visit: (DriveFile, String, String) -> Void
     ) async throws {
-        var queue: [(folderID: String, pathPrefix: String)] = [(folderID, pathPrefix)]
-        while !queue.isEmpty {
-            let current = queue.removeFirst()
-            let files = try await client.listAllFiles(
-                options: DriveListOptions(parentID: current.folderID, trashed: false)
-            )
-            for file in files {
-                guard let name = try? crypt.decryptName(file.name) else {
-                    continue
+        var level: [(folderID: String, pathPrefix: String)] = [(folderID, pathPrefix)]
+        while !level.isEmpty {
+            var nextLevel: [(folderID: String, pathPrefix: String)] = []
+            var start = 0
+            while start < level.count {
+                let batch = Array(level[start ..< min(start + 8, level.count)])
+                let listings = try await listBatch(batch)
+                for (current, files) in listings {
+                    for file in files {
+                        guard let name = try? crypt.decryptName(file.name) else {
+                            continue
+                        }
+                        let path = current.pathPrefix + "/" + name
+                        visit(file, path, current.folderID)
+                        if file.isFolder {
+                            nextLevel.append((file.id, path))
+                        }
+                    }
                 }
-                let path = current.pathPrefix + "/" + name
-                visit(file, path, current.folderID)
-                if file.isFolder {
-                    queue.append((file.id, path))
+                start += batch.count
+            }
+            level = nextLevel
+            await onLevelComplete?()
+        }
+    }
+
+    /// 폴더 묶음의 자식 목록을 동시에 조회해 입력 순서로 돌려줍니다.
+    private func listBatch(
+        _ batch: [(folderID: String, pathPrefix: String)]
+    ) async throws -> [((folderID: String, pathPrefix: String), [DriveFile])] {
+        let client = client
+        return try await withThrowingTaskGroup(
+            of: (Int, [DriveFile]).self
+        ) { group in
+            for (index, current) in batch.enumerated() {
+                group.addTask {
+                    let files = try await client.listAllFiles(
+                        options: DriveListOptions(
+                            parentID: current.folderID,
+                            trashed: false
+                        )
+                    )
+                    return (index, files)
                 }
+            }
+            var byIndex: [Int: [DriveFile]] = [:]
+            for try await (index, files) in group {
+                byIndex[index] = files
+            }
+            return batch.enumerated().map { index, current in
+                (current, byIndex[index] ?? [])
             }
         }
     }

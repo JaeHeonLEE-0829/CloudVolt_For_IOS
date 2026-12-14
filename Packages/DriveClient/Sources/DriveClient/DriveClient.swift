@@ -334,24 +334,21 @@ public extension DriveClient {
         try await setTrashed(fileID: fileID, trashed: false)
     }
 
-    /// 휴지통 항목 전체를 페이지네이션으로 모읍니다. 삭제 시각 최신순입니다.
+    /// 휴지통 항목 전체를 페이지네이션으로 모읍니다.
+    ///
+    /// Drive `files.list`의 `orderBy` 유효 키에 `trashedTime`이 없어
+    /// (보내면 400) 정렬 키를 보내지 않습니다. 삭제 시각 정렬은
+    /// 호출자(`VaultTrashEngine`)가 합니다. 이 목록은 계정 전체
+    /// 휴지통이므로, 보관함 범위로 좁히는 일도 호출자 책임입니다.
+    /// 계정 전체 휴지통을 비우는 API는 의도적으로 제공하지 않습니다.
     func listTrashedFiles(pageSize: Int = 1_000) async throws -> [DriveFile] {
         try await listAllFiles(
             options: DriveListOptions(
                 trashed: true,
                 pageSize: pageSize,
-                orderBy: "trashedTime desc"
+                orderBy: nil
             )
         )
-    }
-
-    /// 휴지통을 비웁니다. 되돌릴 수 없으므로 호출 전에 사용자 확인이 필요합니다.
-    func emptyTrash() async throws {
-        let url = makeURL(
-            path: "files/emptyTrash",
-            queryItems: [URLQueryItem(name: "supportsAllDrives", value: "true")]
-        )
-        _ = try await perform(method: "POST", url: url, allowedStatusCodes: [200, 204])
     }
 
     func deletePermanently(fileID: String) async throws {

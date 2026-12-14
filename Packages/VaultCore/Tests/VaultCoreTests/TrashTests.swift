@@ -12,7 +12,6 @@ private final class MockTrashService: TrashDriveServicing, @unchecked Sendable {
     private(set) var restoredIDs: [String] = []
     private(set) var renamedNames: [String: String] = [:]
     private(set) var deletedIDs: [String] = []
-    private(set) var emptyTrashCallCount = 0
 
     func listTrashedFiles() async throws -> [DriveFile] {
         lock.withLock { trashedFiles }
@@ -43,10 +42,6 @@ private final class MockTrashService: TrashDriveServicing, @unchecked Sendable {
 
     func deletePermanently(fileID: String) async throws {
         lock.withLock { deletedIDs.append(fileID) }
-    }
-
-    func emptyTrash() async throws {
-        lock.withLock { emptyTrashCallCount += 1 }
     }
 }
 
@@ -193,8 +188,9 @@ final class TrashEngineTests: XCTestCase {
         let deleted = await engine.deletePermanently(items: [listing.items[1]])
         XCTAssertTrue(deleted.isFullySuccessful)
         XCTAssertEqual(service.deletedIDs.count, 1)
+        // 비우기는 계정 전체 API가 아니라 보관함 항목별 영구 삭제입니다.
         try await engine.emptyTrash()
-        XCTAssertEqual(service.emptyTrashCallCount, 1)
+        XCTAssertEqual(Set(service.deletedIDs), ["file-1", "file-2"])
     }
 
     func testUndecryptableRestoreUsesEncryptedNameConflictCheck() async throws {
@@ -241,6 +237,63 @@ final class TrashEngineTests: XCTestCase {
         let result = await engine.restore(items: [deepest])
         XCTAssertEqual(result.failures.count, 1)
         XCTAssertTrue(service.restoredIDs.isEmpty)
+    }
+
+
+    func testListingExcludesItemsOutsideVault() async throws {
+        let service = MockTrashService()
+        let vaultFile = try encryptedFile(
+            id: "file-1",
+            name: "메모.txt",
+            parentID: vaultRootID
+        )
+        // 살아 있는 보관함 하위 폴더 안의 삭제 항목도 포함됩니다.
+        let liveFolder = try encryptedFile(
+            id: "live-folder",
+            name: "사진",
+            folder: true,
+            parentID: vaultRootID,
+            trashed: false
+        )
+        let nestedFile = try encryptedFile(
+            id: "file-2",
+            name: "여행.jpg",
+            parentID: "live-folder"
+        )
+        // 보관함 밖(부모 체인이 루트로 이어지지 않음) 항목은 제외됩니다.
+        var outsideFile = try encryptedFile(
+            id: "file-3",
+            name: "개인.txt",
+            parentID: "outside-folder"
+        )
+        outsideFile.name = "plain-outside-name.txt"
+        service.trashedFiles = [vaultFile, nestedFile, outsideFile]
+        service.childrenByParent[vaultRootID] = [liveFolder]
+        let engine = VaultTrashEngine(service: service, crypt: crypt, vaultRootID: vaultRootID)
+
+        let listing = try await engine.loadListing()
+        XCTAssertEqual(Set(listing.items.map(\.id)), ["file-1", "file-2"])
+        XCTAssertEqual(listing.totalCount, 2)
+
+        // 비우기도 보관함 항목만 지웁니다.
+        try await engine.emptyTrash()
+        XCTAssertEqual(Set(service.deletedIDs), ["file-1", "file-2"])
+    }
+
+    func testDeletePermanentlyBlocksOutsideVaultItem() async throws {
+        let service = MockTrashService()
+        let engine = VaultTrashEngine(service: service, crypt: crypt, vaultRootID: vaultRootID)
+        let outsideItem = VaultTrashItem(
+            id: "file-9",
+            decryptedName: "개인.txt",
+            originalPath: nil,
+            isDirectory: false,
+            parentID: "outside-folder",
+            encryptedName: "plain-outside-name.txt"
+        )
+        let result = await engine.deletePermanently(items: [outsideItem])
+        XCTAssertEqual(result.failures.count, 1)
+        XCTAssertTrue(service.deletedIDs.isEmpty)
     }
 
     func testRecentMarkers() throws {

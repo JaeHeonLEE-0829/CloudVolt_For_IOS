@@ -74,6 +74,13 @@ extension AppServiceIntegration {
                 }
                 return items
             },
+            loadItemsProgressively: { onPartial in
+                let items = try await service.loadItems(onPartial: onPartial)
+                if let index {
+                    try? await index.rebuild(items: items)
+                }
+                return items
+            },
             isLiveDataSource: true,
             createFolder: { name, parentPath in
                 try await service.createFolder(name: name, parentPath: parentPath)

@@ -37,6 +37,16 @@ public struct BrowserActions: Sendable {
     /// 실제 보관함 항목 전체 목록입니다. `nil`을 돌려주면 현재 목록을
     /// 유지합니다(실목록 원본이 없는 미리보기·테스트용).
     public var loadItems: @Sendable () async throws -> [VaultBrowserItem]?
+    /// 단계별 부분 목록을 먼저 전달하는 불러오기(선택)입니다.
+    ///
+    /// 전체 순회가 끝나기 전에 루트 폴더부터 화면에 보여 주기 위한
+    /// 경로로, 부분 목록은 누적 스냅샷입니다. 있으면
+    /// `refreshItems()`가 `loadItems`보다 이쪽을 씁니다.
+    public var loadItemsProgressively: (
+        @Sendable (
+            _ onPartial: @escaping @Sendable ([VaultBrowserItem]) async -> Void
+        ) async throws -> [VaultBrowserItem]?
+    )?
     /// 실제 보관함에 연결된 액션인지 여부입니다.
     public var isLiveDataSource: Bool
     public var createFolder: @Sendable (_ name: String, _ parentPath: String) async throws -> VaultBrowserItem
@@ -56,6 +66,11 @@ public struct BrowserActions: Sendable {
 
     public init(
         loadItems: @escaping @Sendable () async throws -> [VaultBrowserItem]? = { nil },
+        loadItemsProgressively: (
+            @Sendable (
+                @escaping @Sendable ([VaultBrowserItem]) async -> Void
+            ) async throws -> [VaultBrowserItem]?
+        )? = nil,
         isLiveDataSource: Bool = false,
         createFolder: @escaping @Sendable (String, String) async throws -> VaultBrowserItem,
         rename: @escaping @Sendable (VaultBrowserItem, String) async throws -> VaultBrowserItem,
@@ -66,6 +81,7 @@ public struct BrowserActions: Sendable {
         openDownloadLocation: @escaping @Sendable (RecentDownloadRecord) async -> Bool = { _ in false }
     ) {
         self.loadItems = loadItems
+        self.loadItemsProgressively = loadItemsProgressively
         self.isLiveDataSource = isLiveDataSource
         self.createFolder = createFolder
         self.rename = rename

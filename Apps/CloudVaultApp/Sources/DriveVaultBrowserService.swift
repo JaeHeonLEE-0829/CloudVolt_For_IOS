@@ -29,13 +29,18 @@ actor DriveVaultBrowserService {
     // MARK: - 목록
 
     /// 보관함 항목 전체 목록을 불러와 캐시합니다.
-    func loadItems() async throws -> [VaultBrowserItem] {
+    ///
+    /// `onPartial`이 있으면 깊이 단계마다 누적 부분 목록(첫 단계는
+    /// 루트 직속 항목)을 먼저 전달합니다.
+    func loadItems(
+        onPartial: (@Sendable ([VaultBrowserItem]) async -> Void)? = nil
+    ) async throws -> [VaultBrowserItem] {
         do {
             let listing = try await DriveVaultListing(
                 client: makeClient(),
                 crypt: makeCrypt()
             )
-            let result = try await listing.browserItems()
+            let result = try await listing.browserItems(onPartial: onPartial)
             cachedRootFolderID = result.rootFolderID
             cachedItems = result.items
             AppActivityLog.log(
