@@ -4,9 +4,11 @@ name: Release unsigned IPA (v* tag)
 # - 태그의 버전을 앱 버전(MARKETING_VERSION)으로, 실행 번호를 빌드 번호
 #   (CURRENT_PROJECT_VERSION)로 넣습니다. 앱의 "앱 업데이트" 확인이 이 버전을 봅니다.
 # - 서명·Apple 계정·저장소 비밀값을 쓰지 않습니다. 설치할 때 사용자가 자기
-#   Apple ID로 서명합니다(Sideloadly, AltStore).
-# - AltStore 소스 JSON(altstore-source.json)을 함께 만들어 릴리즈에 붙입니다.
-#   AltStore에서 실제로 읽히는지는 아직 확인하지 못했습니다(시험용).
+#   Apple ID로 서명합니다(SideStore 권장, Sideloadly).
+# - SideStore 소스 JSON(sidestore-source.json)을 함께 만들어 릴리즈에 붙입니다.
+#   고정 주소: https://github.com/<저장소>/releases/latest/download/sidestore-source.json
+#   AltStore 소스 형식(v2)에 SideStore 구버전이 요구하는 앱 최상위 version·downloadURL
+#   필드를 함께 넣습니다(SideStore 이슈 #735).
 # - 이 파일을 고치는 PR에서는 릴리즈 없이 빌드와 JSON 생성만 해 봅니다(dry run).
 # - 기존 ci.yml과 ipa-unsigned.yml은 건드리지 않습니다.
 
@@ -101,7 +103,7 @@ jobs:
             exit "$STATUS"
           fi
 
-      - name: Package .ipa and AltStore source
+      - name: Package .ipa and SideStore source
         id: package
         env:
           APP_VERSION: ${{ steps.version.outputs.version }}
@@ -135,11 +137,11 @@ jobs:
           if [[ -f "$ICON_PATH" ]]; then
             ICON_URL="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/${ICON_PATH}"
           else
-            echo "::warning::$ICON_PATH 가 없어 AltStore 소스의 iconURL이 비어 있습니다."
+            echo "::warning::$ICON_PATH 가 없어 SideStore 소스의 iconURL이 비어 있습니다."
           fi
           export ICON_URL
 
-          python3 - "$APP" "$OUT/$IPA_NAME" "$OUT/altstore-source.json" <<'PY'
+          python3 - "$APP" "$OUT/$IPA_NAME" "$OUT/sidestore-source.json" <<'PY'
           import datetime
           import json
           import os
@@ -191,29 +193,43 @@ jobs:
           repo = os.environ["GITHUB_REPOSITORY"]
           tag = os.environ["RELEASE_TAG"]
           now = datetime.datetime.now(datetime.timezone.utc)
+          date = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+          download_url = (
+              f"https://github.com/{repo}/releases/download/{tag}/{os.path.basename(ipa)}"
+          )
+          size = os.path.getsize(ipa)
+          version = info["CFBundleShortVersionString"]
+          icon_url = os.environ.get("ICON_URL", "")
           source = {
-              "name": "CloudVault (서명 없는 빌드)",
+              "name": "CloudVault",
+              # 소스 식별자는 한 번 정하면 바꾸지 않습니다(바꾸면 기기에서 다른 소스로 봅니다).
+              "identifier": f"io.github.{repo.split('/')[0].lower()}.cloudvault",
+              "subtitle": "Google Drive 암호화 보관함",
               "website": f"https://github.com/{repo}",
+              "iconURL": icon_url,
               "apps": [
                   {
                       "name": info.get("CFBundleDisplayName", "CloudVault"),
                       "bundleIdentifier": info["CFBundleIdentifier"],
                       "developerName": repo.split("/")[0],
+                      "subtitle": "Google Drive 암호화 보관함",
                       "localizedDescription": (
                           "CloudVault iOS 앱의 서명 없는 빌드입니다. "
-                          "설치할 때 본인 Apple ID로 서명됩니다."
+                          "SideStore가 본인 Apple ID로 서명하고 7일마다 갱신합니다."
                       ),
-                      "iconURL": os.environ.get("ICON_URL", ""),
+                      "iconURL": icon_url,
+                      # SideStore 구버전은 versions와 별개로 앱 최상위 필드를 요구합니다.
+                      "version": version,
+                      "versionDate": date,
+                      "downloadURL": download_url,
+                      "size": size,
                       "versions": [
                           {
-                              "version": info["CFBundleShortVersionString"],
+                              "version": version,
                               "buildVersion": info["CFBundleVersion"],
-                              "date": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                              "downloadURL": (
-                                  f"https://github.com/{repo}/releases/download/"
-                                  f"{tag}/{os.path.basename(ipa)}"
-                              ),
-                              "size": os.path.getsize(ipa),
+                              "date": date,
+                              "downloadURL": download_url,
+                              "size": size,
                               "minOSVersion": info.get("MinimumOSVersion", "18.0"),
                           }
                       ],
@@ -224,6 +240,14 @@ jobs:
                   }
               ],
           }
+          app_entry = source["apps"][0]
+          for key in ("identifier", "name", "apps"):
+              assert source[key], f"소스에 {key} 가 없습니다."
+          for key in ("bundleIdentifier", "version", "downloadURL", "versions"):
+              assert app_entry[key], f"앱 항목에 {key} 가 없습니다."
+          assert app_entry["versions"][0]["version"] == app_entry["version"]
+          assert app_entry["versions"][0]["downloadURL"] == app_entry["downloadURL"]
+
           with open(out, "w", encoding="utf-8") as handle:
               json.dump(source, handle, ensure_ascii=False, indent=2)
               handle.write("\n")
@@ -236,8 +260,8 @@ jobs:
             echo "- 파일: \`${IPA_NAME}\`"
             echo "- SHA-256: \`${SHA256}\`"
             echo "- 커밋: \`${GITHUB_SHA}\`"
-            echo "- 서명: 없음. 설치할 때 본인 Apple ID로 서명해야 합니다(Sideloadly, AltStore)."
-            echo "- \`altstore-source.json\`: AltStore 소스용 파일입니다(시험용, 실제 동작 미확인)."
+            echo "- 서명: 없음. 설치할 때 본인 Apple ID로 서명해야 합니다(SideStore 권장)."
+            echo "- SideStore 소스 주소(항상 최신): https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/sidestore-source.json"
           } > "$OUT/release-notes.md"
 
           {
@@ -258,7 +282,7 @@ jobs:
           name: CloudVault-release-files
           path: |
             ${{ env.OUT_DIR }}/*.ipa
-            ${{ env.OUT_DIR }}/altstore-source.json
+            ${{ env.OUT_DIR }}/sidestore-source.json
             ${{ env.OUT_DIR }}/release-notes.md
           if-no-files-found: error
           retention-days: 14
@@ -288,11 +312,11 @@ jobs:
         run: |
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" \
-              "release/$IPA_NAME" release/altstore-source.json \
+              "release/$IPA_NAME" release/sidestore-source.json \
               --repo "$GITHUB_REPOSITORY" --clobber
           else
             gh release create "$RELEASE_TAG" \
-              "release/$IPA_NAME" release/altstore-source.json \
+              "release/$IPA_NAME" release/sidestore-source.json \
               --repo "$GITHUB_REPOSITORY" \
               --verify-tag \
               --title "CloudVault $APP_VERSION" \

@@ -3,7 +3,7 @@ name: Unsigned IPA (real-device sideload test)
 # 실기기 검증용 설치 파일(.ipa)을 서명 없이 만듭니다.
 # - 서명·Apple 계정·비밀값을 전혀 쓰지 않습니다(secrets 미사용).
 # - 결과물은 Actions 실행 페이지의 Artifacts에서 내려받습니다(zip 안에 .ipa).
-# - 설치할 때 사용자가 자기 Apple ID로 직접 서명합니다(예: Sideloadly, AltStore).
+# - 설치할 때 사용자가 자기 Apple ID로 직접 서명합니다(예: SideStore, Sideloadly).
 # - 기존 CI(ci.yml)는 건드리지 않습니다. 수동 실행(workflow_dispatch) 전용이며,
 #   이 파일 자체를 고치는 PR에서만 한 번 더 돕니다.
 
