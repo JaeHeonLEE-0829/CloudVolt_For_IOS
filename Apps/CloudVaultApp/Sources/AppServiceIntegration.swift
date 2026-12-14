@@ -55,7 +55,7 @@ final class AppServiceIntegration {
     func isConnected() async -> Bool {
         let clientID = try? await secretStore.secret(forKey: KeychainKey.googleOAuthClientID)
         let tokenSet = try? await secretStore.secret(forKey: KeychainKey.googleOAuthTokenSet)
-        return clientID??.isEmpty == false && tokenSet??.isEmpty == false
+        return clientID?.isEmpty == false && tokenSet?.isEmpty == false
     }
 
     /// 저장된 Client ID로 Drive 클라이언트를 만듭니다.
