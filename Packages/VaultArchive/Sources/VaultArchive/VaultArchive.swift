@@ -122,6 +122,16 @@ public enum ArchiveError: Error, Equatable, Sendable, LocalizedError {
     case invalidNameEncoding
     /// 요청한 항목이 아카이브에 없다.
     case entryNotFound(path: String)
+    /// 분할 세트에 빠진 파트가 있어 결합할 수 없다.
+    case incompleteSplitSet(missingFileNames: [String])
+    /// 같은 번호의 분할 파트가 여러 개라 어느 것을 쓸지 알 수 없다.
+    case duplicateSplitParts(fileNames: [String])
+    /// 분할 파트의 데이터가 호출자로부터 전달되지 않았다.
+    case splitPartDataMissing(fileName: String)
+    /// 파트 번호가 0인 파일이 섞여 있어 분할 파트로 볼 수 없다.
+    case invalidSplitParts(fileNames: [String])
+    /// 결합한 분할 세트 크기가 허용 상한을 초과했다.
+    case splitSetTooLarge(limitBytes: Int)
 
     public var errorDescription: String? {
         switch self {
@@ -151,6 +161,16 @@ public enum ArchiveError: Error, Equatable, Sendable, LocalizedError {
             "선택한 인코딩으로 파일명을 읽을 수 없습니다."
         case let .entryNotFound(path):
             "'\(path)' 항목을 압축 파일에서 찾을 수 없습니다."
+        case let .incompleteSplitSet(missingFileNames):
+            "분할 압축 세트에서 \(missingFileNames.joined(separator: ", ")) 파트가 없습니다. 빠진 파트를 같은 폴더에 넣은 뒤 다시 시도해 주세요."
+        case let .duplicateSplitParts(fileNames):
+            "같은 번호의 분할 파트가 여러 개 있습니다: \(fileNames.joined(separator: ", ")). 하나만 남기고 다시 시도해 주세요."
+        case let .splitPartDataMissing(fileName):
+            "'\(fileName)' 파트의 데이터를 읽지 못했습니다. 파트가 모두 같은 폴더에 있는지 확인해 주세요."
+        case let .invalidSplitParts(fileNames):
+            "\(fileNames.joined(separator: ", ")) 파일은 파트 번호가 0이라 분할 파트로 볼 수 없습니다. 파일명을 확인해 주세요."
+        case let .splitSetTooLarge(limitBytes):
+            "분할 파트를 결합한 크기가 허용 상한(\(limitBytes)바이트)을 초과했습니다."
         }
     }
 }
@@ -196,7 +216,12 @@ public enum ArchiveFormatDetector {
 
     public static func detectByExtension(fileName: String) -> ArchiveFormat {
         var name = (fileName as NSString).lastPathComponent.lowercased()
-        if let groups = captures(in: name, pattern: #"^(.+)\.(zip|7z|rar|tar)\.\d{3}$"#) {
+        // 분할 파트 접미사(.001 등)를 떼고 본체 확장자로 판정한다.
+        // 파트가 1000개를 넘으면 네 자리 이상이 될 수 있다.
+        if let groups = captures(
+            in: name,
+            pattern: #"^(.+?)\.(tar\.gz|tar\.bz2|tar\.xz|zip|7z|rar|tar|gz|bz2|xz)\.\d{3,}$"#
+        ) {
             name = "\(groups[0]).\(groups[1])"
         } else if captures(in: name, pattern: #"^(.+)\.part\d+\.rar$"#) != nil {
             return .rar
@@ -260,7 +285,35 @@ public enum ArchiveFormatDetector {
 }
 
 /// 분할 아카이브 세트 하나.
+///
+/// 파일명 패턴만으로 인식하며, 파트 내용은 보지 않는다. 따라서
+/// 마지막 파트가 더 있는지는 `.z01` 계열(마지막 `.zip` 존재 여부로
+/// 확정 가능)을 제외하면 파일명만으로 알 수 없고, `isComplete`는
+/// "보유 범위 안에서 누락·중복이 없다"는 뜻이다. 이 한계는
+/// `guidanceMessage`에 한국어로 함께 안내한다.
 public struct ArchiveSplitSet: Equatable, Sendable {
+    /// 분할 방식. 결합 가능 여부와 안내 문구가 방식마다 다르다.
+    public enum Style: String, Equatable, Sendable {
+        /// `name.zip.001`처럼 원본 바이트를 그대로 자른 번호 접미사 방식.
+        case numberedSuffix
+        /// `name.part1.rar` 방식.
+        case partRar
+        /// `name.rar` + `name.r00` 구형 RAR 방식.
+        case oldRar
+        /// `name.z01` + 마지막 `name.zip` 스팬(다중 디스크) ZIP 방식.
+        case spannedZip
+
+        /// 사용자에게 보여줄 한국어 방식 이름.
+        public var displayName: String {
+            switch self {
+            case .numberedSuffix: "번호 접미사 분할"
+            case .partRar: "part 번호 분할"
+            case .oldRar: "구형 RAR 분할"
+            case .spannedZip: "스팬 ZIP 분할"
+            }
+        }
+    }
+
     public struct Part: Equatable, Sendable {
         public var fileName: String
         /// 1부터 시작하는 파트 번호. `.z01` 계열의 마지막 `.zip` 파트는
@@ -276,6 +329,7 @@ public struct ArchiveSplitSet: Equatable, Sendable {
     /// 확장자를 뗀 본체 이름(예: `backup`).
     public var baseName: String
     public var format: ArchiveFormat
+    public var style: Style
     /// 파트 번호 순으로 정렬된 보유 파트.
     public var parts: [Part]
     /// 빠진 파트 번호. `.z01` 계열에서 마지막 `.zip`이 없으면
@@ -283,63 +337,109 @@ public struct ArchiveSplitSet: Equatable, Sendable {
     public var missingIndices: [Int]
     /// 빠진 것으로 추정되는 파일명.
     public var missingFileNames: [String]
+    /// 같은 번호로 두 개 이상 있는 파트 번호.
+    public var duplicateIndices: [Int]
+    /// 중복된 번호에 해당하는 파일명 전체.
+    public var duplicateFileNames: [String]
+    /// 파트 번호가 0이라 분할 파트로 볼 수 없는 파일명.
+    public var invalidFileNames: [String]
 
-    public var isComplete: Bool { missingIndices.isEmpty && missingFileNames.isEmpty }
+    /// 보유 범위 안에서 누락·중복·무효 파트가 없는지 여부.
+    /// 뒤쪽 파트가 더 있는지는 파일명만으로 확정할 수 없다.
+    public var isComplete: Bool {
+        missingIndices.isEmpty && missingFileNames.isEmpty
+            && duplicateIndices.isEmpty && invalidFileNames.isEmpty
+    }
+
+    /// 결합 후 원본으로 볼 파일명(예: `backup.zip`).
+    /// 형식을 모르는 `.001` 세트는 본체 이름만 반환한다.
+    public var archiveFileName: String {
+        format == .unknown ? baseName : "\(baseName).\(format.rawValue)"
+    }
 
     public init(
         baseName: String,
         format: ArchiveFormat,
+        style: Style = .numberedSuffix,
         parts: [Part],
         missingIndices: [Int],
-        missingFileNames: [String]
+        missingFileNames: [String],
+        duplicateIndices: [Int] = [],
+        duplicateFileNames: [String] = [],
+        invalidFileNames: [String] = []
     ) {
         self.baseName = baseName
         self.format = format
+        self.style = style
         self.parts = parts
         self.missingIndices = missingIndices
         self.missingFileNames = missingFileNames
+        self.duplicateIndices = duplicateIndices
+        self.duplicateFileNames = duplicateFileNames
+        self.invalidFileNames = invalidFileNames
     }
 
-    /// 파일명 목록에서 분할 세트를 묶고 누락 파트를 찾는다.
-    /// 인식 패턴: `name.zip.001`, `name.7z.001`, `name.part1.rar`,
-    /// `name.rar`+`name.r00`, `name.z01`+`name.zip`, `name.001`(형식 미상).
-    /// 분할이 아닌 파일은 결과에 포함하지 않는다.
+    /// 파일명 목록에서 분할 세트를 묶고 누락·중복·무효 파트를 찾는다.
+    /// 인식 패턴: `name.zip.001`, `name.7z.001`, `name.tar.gz.001`,
+    /// `name.part1.rar`(자리수 패딩 유지), `name.rar`+`name.r00`,
+    /// `name.z01`+`name.zip`, `name.001`(형식 미상).
+    /// 분할이 아닌 파일은 결과에 포함하지 않는다. 파일명은 비교 전에
+    /// NFC로 정규화하므로 반환되는 파트 파일명도 NFC이다.
     public static func group(fileNames: [String]) -> [ArchiveSplitSet] {
-        enum Style: String {
-            case numberedSuffix
-            case partRar
-            case oldRar
-            case spannedZip
-        }
-
         struct Bucket {
             var baseName: String
             var format: ArchiveFormat
             var style: Style
             var parts: [Part] = []
+            var invalidFileNames: [String] = []
+            /// 번호 자리수 패딩 폭(part01.rar의 2, zip.001의 3).
+            var numberWidth: Int = 0
             var hasFinalZip = false
         }
 
         var buckets: [String: Bucket] = [:]
         var order: [String] = []
 
-        func add(base: String, format: ArchiveFormat, style: Style, part: Part) {
-            let key = "\(style.rawValue)|\(format.rawValue)|\(base.lowercased())"
+        func bucketKey(base: String, format: ArchiveFormat, style: Style) -> String {
+            "\(style.rawValue)|\(format.rawValue)|\(base.lowercased())"
+        }
+
+        func add(
+            base: String,
+            format: ArchiveFormat,
+            style: Style,
+            part: Part,
+            numberWidth: Int = 0
+        ) {
+            let key = bucketKey(base: base, format: format, style: style)
             if buckets[key] == nil {
                 buckets[key] = Bucket(baseName: base, format: format, style: style)
                 order.append(key)
             }
-            buckets[key]?.parts.append(part)
+            if part.index < 1 {
+                // 0번 파트는 존재하지 않는다. 세트에는 남기되 무효로 표시한다.
+                buckets[key]?.invalidFileNames.append(part.fileName)
+            } else {
+                buckets[key]?.parts.append(part)
+            }
+            if numberWidth > 0, buckets[key]?.numberWidth == 0 {
+                buckets[key]?.numberWidth = numberWidth
+            }
         }
 
         // .rar/.zip 단독 파일은 같은 이름의 .rNN/.zNN이 있을 때만 세트에 합류한다.
         var plainRar: [String: String] = [:]
         var plainZip: [String: String] = [:]
+        var seenNames: Set<String> = []
 
         for fileName in fileNames {
             let name = (fileName as NSString).lastPathComponent
+                .precomposedStringWithCanonicalMapping
+            // 같은 파일명이 목록에 두 번 들어온 것은 중복 파트가 아니다.
+            guard seenNames.insert(name).inserted else { continue }
             if let groups = ArchiveFormatDetector.captures(
-                   in: name, pattern: #"^(.+)\.(zip|7z|rar|tar)\.(\d{3})$"#
+                   in: name,
+                   pattern: #"^(.+?)\.(tar\.gz|tar\.bz2|tar\.xz|zip|7z|rar|tar|gz|bz2|xz)\.(\d{3,})$"#
                ),
                let index = Int(groups[2])
             {
@@ -350,7 +450,8 @@ public struct ArchiveSplitSet: Equatable, Sendable {
                     base: groups[0],
                     format: format,
                     style: .numberedSuffix,
-                    part: Part(fileName: name, index: index)
+                    part: Part(fileName: name, index: index),
+                    numberWidth: groups[2].count
                 )
             } else if let groups = ArchiveFormatDetector.captures(
                           in: name, pattern: #"^(.+)\.part(\d+)\.rar$"#
@@ -361,7 +462,8 @@ public struct ArchiveSplitSet: Equatable, Sendable {
                     base: groups[0],
                     format: .rar,
                     style: .partRar,
-                    part: Part(fileName: name, index: index)
+                    part: Part(fileName: name, index: index),
+                    numberWidth: groups[1].count
                 )
             } else if let groups = ArchiveFormatDetector.captures(
                           in: name, pattern: #"^(.+)\.r(\d{2})$"#
@@ -395,7 +497,8 @@ public struct ArchiveSplitSet: Equatable, Sendable {
                     base: groups[0],
                     format: .unknown,
                     style: .numberedSuffix,
-                    part: Part(fileName: name, index: index)
+                    part: Part(fileName: name, index: index),
+                    numberWidth: groups[1].count
                 )
             } else if name.lowercased().hasSuffix(".rar") {
                 plainRar[String(name.dropLast(4)).lowercased()] = name
@@ -423,24 +526,35 @@ public struct ArchiveSplitSet: Equatable, Sendable {
         }
 
         return order.compactMap { key in
-            guard let bucket = buckets[key], !bucket.parts.isEmpty else { return nil }
+            guard let bucket = buckets[key],
+                  !bucket.parts.isEmpty || !bucket.invalidFileNames.isEmpty
+            else { return nil }
             let sorted = bucket.parts.sorted { lhs, rhs in
                 let leftIndex = lhs.index < 0 ? Int.max : lhs.index
                 let rightIndex = rhs.index < 0 ? Int.max : rhs.index
-                return leftIndex < rightIndex
+                if leftIndex != rightIndex { return leftIndex < rightIndex }
+                return lhs.fileName < rhs.fileName
             }
             let present = Set(sorted.map(\.index).filter { $0 > 0 })
             let maxIndex = present.max() ?? 0
             var missingIndices: [Int] = []
             var missingNames: [String] = []
 
+            func padded(_ index: Int, minimumWidth: Int) -> String {
+                let width = max(minimumWidth, bucket.numberWidth)
+                let digits = String(index)
+                return digits.count >= width
+                    ? digits
+                    : String(repeating: "0", count: width - digits.count) + digits
+            }
+
             func expectedName(index: Int) -> String {
                 switch bucket.style {
                 case .numberedSuffix:
                     let ext = bucket.format == .unknown ? "" : ".\(bucket.format.rawValue)"
-                    return "\(bucket.baseName)\(ext).\(String(format: "%03d", index))"
+                    return "\(bucket.baseName)\(ext).\(padded(index, minimumWidth: 3))"
                 case .partRar:
-                    return "\(bucket.baseName).part\(index).rar"
+                    return "\(bucket.baseName).part\(padded(index, minimumWidth: 1)).rar"
                 case .oldRar:
                     return index == 1
                         ? "\(bucket.baseName).rar"
@@ -459,12 +573,27 @@ public struct ArchiveSplitSet: Equatable, Sendable {
             if bucket.style == .spannedZip, !bucket.hasFinalZip {
                 missingNames.append("\(bucket.baseName).zip")
             }
+
+            var duplicateIndices: [Int] = []
+            var duplicateFileNames: [String] = []
+            for index in present.sorted() {
+                let names = sorted.filter { $0.index == index }.map(\.fileName)
+                if names.count > 1 {
+                    duplicateIndices.append(index)
+                    duplicateFileNames.append(contentsOf: names)
+                }
+            }
+
             return ArchiveSplitSet(
                 baseName: bucket.baseName,
                 format: bucket.format,
+                style: bucket.style,
                 parts: sorted,
                 missingIndices: missingIndices,
-                missingFileNames: missingNames
+                missingFileNames: missingNames,
+                duplicateIndices: duplicateIndices,
+                duplicateFileNames: duplicateFileNames,
+                invalidFileNames: bucket.invalidFileNames
             )
         }
     }

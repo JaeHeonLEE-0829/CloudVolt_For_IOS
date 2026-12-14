@@ -20,17 +20,20 @@
 
 M0~M8 마일스톤 구현이 완료돼 원격 main에 반영됐고,
 2026-12-13 실행 #41에서 macOS CI가 처음으로 전체
-통과했습니다(Linux 코어 테스트, iOS 컴파일·시뮬레이터
-테스트, SwiftFormat·SwiftLint). 이후 탐색기·미디어·
-구독 알림·전체 복호화 백업·Extension 연동, 복구 키트
-원본 형식(BOM+CRLF) 정합, BZIP2 자체 해제, iOS OAuth
-Client ID 적용까지 진행됐습니다. 기능 체크리스트는
-59개 완료 상태입니다.
+통과한 뒤 실행 #51까지 성공했습니다(Linux 코어 테스트,
+iOS 컴파일·시뮬레이터 테스트, SwiftFormat·SwiftLint).
+이후 탐색기·미디어·구독 알림·전체 복호화 백업·Extension
+연동, 복구 키트 원본 형식(BOM+CRLF) 정합, BZIP2 자체
+해제, iOS OAuth Client ID 적용까지 완료됐습니다. 기능
+체크리스트는 61개 완료, 13개 미완 상태입니다. 저장소는
+협업 에이전트와 공유를 시작해, 세션 시작 시 열린 이슈·
+PR·최근 CI를 먼저 확인합니다.
 
 남은 것은 실계정·실기기 검증(Google 실로그인, File
 Provider 온디맨드, Live Activity, Face ID 등), MEGA
-실API, XZ/7z/RAR·VLCKit 보류 결정, 번들 ID·서명·
-App Group 실계정 설정입니다. 기능별 완료/미완 상태는
+실API, 번들 ID·서명·App Group 실계정 설정입니다.
+XZ/7z/RAR·VLCKit은 도입 보류로 결정이 끝난 후속
+과제입니다. 기능별 완료/미완 상태는
 [docs/FEATURE_PARITY_CHECKLIST.md](docs/FEATURE_PARITY_CHECKLIST.md),
 개발 노하우와 결정 근거는
 [docs/DEVELOPMENT_NOTES.md](docs/DEVELOPMENT_NOTES.md)를
