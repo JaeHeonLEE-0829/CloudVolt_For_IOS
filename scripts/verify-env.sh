@@ -59,7 +59,24 @@ run_core_swift_tests() {
     if [[ -f "Packages/$pkg/Package.swift" ]]; then
       echo "--- swift test: Packages/$pkg ---"
       echo "::notice::swift test 시작: Packages/$pkg"
-      run_with_timeout 600 swift test --package-path "Packages/$pkg"
+      # 실패 시 로그를 못 보는 환경에서도 원인을 확인할 수 있도록
+      # error:/실패 줄을 GitHub 어노테이션(::error::)으로 다시 냅니다.
+      local test_log
+      test_log="$(mktemp)"
+      set +e
+      run_with_timeout 600 swift test --package-path "Packages/$pkg" 2>&1 | tee "$test_log"
+      local test_status="${PIPESTATUS[0]}"
+      set -e
+      if [[ "$test_status" -ne 0 ]]; then
+        grep -E 'error:|XCTAssert|failed|Fatal error' "$test_log" | head -n 50 | while IFS= read -r line; do
+          echo "::error::swift test $pkg: ${line//%/%25}"
+        done
+        tail -n 20 "$test_log" | while IFS= read -r line; do
+          echo "::error::tail: ${line//%/%25}"
+        done
+        echo "::error::swift test 실패: Packages/$pkg (exit $test_status)"
+        exit "$test_status"
+      fi
       tested=$((tested + 1))
     fi
   done
@@ -97,7 +114,18 @@ elif [[ "$OS" == "Darwin" ]]; then
 
   if [[ -f "project.yml" ]]; then
     command -v xcodegen >/dev/null 2>&1 || { echo "오류: xcodegen 이 필요합니다 (brew install xcodegen)."; exit 1; }
-    xcodegen generate
+    echo "::notice::xcodegen generate 시작"
+    XCODEGEN_LOG="$(mktemp)"
+    set +e
+    xcodegen generate 2>&1 | tee "$XCODEGEN_LOG"
+    XCODEGEN_STATUS="${PIPESTATUS[0]}"
+    set -e
+    if [[ "$XCODEGEN_STATUS" -ne 0 ]]; then
+      tail -n 30 "$XCODEGEN_LOG" | while IFS= read -r line; do
+        echo "::error::xcodegen: ${line//%/%25}"
+      done
+      exit "$XCODEGEN_STATUS"
+    fi
 
     mkdir -p ./.derived-data
     SCHEME="${XCODE_SCHEME:-CloudVaultApp}"

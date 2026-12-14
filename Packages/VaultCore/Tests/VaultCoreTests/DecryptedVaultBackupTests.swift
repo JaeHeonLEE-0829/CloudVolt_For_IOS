@@ -124,11 +124,13 @@ final class DecryptedVaultBackupTests: XCTestCase {
                 atPath: destination.appendingPathComponent("빈 파일.bin").path
             )
         )
-        // 파일명은 NFD 입력이어도 NFC 바이트로 기록됩니다.
+        // 파일명은 NFD 입력이어도 NFC로 정규화해 기록합니다. 다만 macOS
+        // FileManager는 디렉터리 항목을 NFD로 돌려줄 수 있어, 바이트를
+        // 직접 비교하지 않고 NFC로 되돌린 뒤 비교합니다.
         let names = try FileManager.default.contentsOfDirectory(atPath: destination.path)
         let memoName = names.first { $0.contains("메모") }
         XCTAssertEqual(
-            memoName.map { Array($0.utf8) },
+            memoName.map { Array($0.precomposedStringWithCanonicalMapping.utf8) },
             Array("한글 메모.txt".precomposedStringWithCanonicalMapping.utf8)
         )
         // 매니페스트에는 Drive ID가 남지 않습니다.
