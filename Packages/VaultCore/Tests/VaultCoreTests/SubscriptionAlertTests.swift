@@ -383,15 +383,16 @@ final class SubscriptionAlertTests: XCTestCase {
             now: now,
             calendar: calendar
         )
-        XCTAssertEqual(decision?.alert, .none)
+        XCTAssertEqual(decision?.alert, SubscriptionAlert.none)
         var scheduled = await scheduler.scheduledRequests
-        XCTAssertEqual(scheduled.map(\.kind), [.endingSoon, .ended])
+        XCTAssertEqual(Set(scheduled.map(\.kind)), [.endingSoon, .ended])
+        XCTAssertEqual(scheduled.count, 2)
         let record = try await store.loadRecord()
         XCTAssertNotNil(record?.expiryDate)
 
         // 종료일을 지우면 관련 예약이 모두 해제됩니다.
         let cleared = try await coordinator.setExpiryDate(nil, now: now, calendar: calendar)
-        XCTAssertEqual(cleared?.alert, .none)
+        XCTAssertEqual(cleared?.alert, SubscriptionAlert.none)
         scheduled = await scheduler.scheduledRequests
         XCTAssertTrue(scheduled.isEmpty)
         let clearedRecord = try await store.loadRecord()
