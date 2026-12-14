@@ -319,6 +319,48 @@ final class AppServiceIntegration {
     }
 }
 
+// MARK: - 저장된 연결 정보 점검
+
+/// 공유 Keychain에 연결 정보가 실제로 남아 있는지 확인한 결과입니다.
+enum StoredCredentialState: Equatable {
+    /// Client ID·토큰·보관함 비밀번호가 모두 있습니다.
+    case present
+    /// 하나 이상이 Keychain에 없습니다(조회 자체는 성공했습니다).
+    case missing
+    /// Keychain 조회가 실패했습니다(OSStatus, 알 수 없으면 `nil`).
+    case unreadable(status: Int32?)
+}
+
+extension AppServiceIntegration {
+    /// 인증 상태 파일과 별개로 Keychain에 연결 정보가 남아 있는지 확인합니다.
+    ///
+    /// 다른 도구로 다시 서명해 덮어 설치하면(예: Sideloadly 뒤 AltStore)
+    /// 인증 상태 파일은 "연결됨"으로 남아 있는데 Keychain 항목은 읽히지
+    /// 않을 수 있습니다. 조회 오류는 기기 잠금처럼 일시적일 수 있어
+    /// "없음"과 구분해 돌려줍니다. 값 자체는 어디에도 남기지 않습니다.
+    func storedCredentialState() async -> StoredCredentialState {
+        let requiredKeys = [
+            KeychainKey.googleOAuthClientID,
+            KeychainKey.googleOAuthTokenSet,
+            KeychainKey.vaultPassword,
+        ]
+        do {
+            for key in requiredKeys {
+                guard let value = try await secretStore.secret(forKey: key),
+                      !value.isEmpty
+                else {
+                    return .missing
+                }
+            }
+            return .present
+        } catch let KeychainError.unexpectedStatus(status, _) {
+            return .unreadable(status: status)
+        } catch {
+            return .unreadable(status: nil)
+        }
+    }
+}
+
 // MARK: - 구독 알림
 
 extension AppServiceIntegration {
