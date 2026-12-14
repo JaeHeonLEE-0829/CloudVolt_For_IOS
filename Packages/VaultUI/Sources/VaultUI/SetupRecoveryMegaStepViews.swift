@@ -1,5 +1,8 @@
 import SwiftUI
 import VaultCore
+#if canImport(CoreImage)
+    import CoreImage
+#endif
 
 /// 3단계: 복구키트 저장 확인입니다.
 struct SetupRecoveryKitSaveStepView: View {
@@ -24,6 +27,7 @@ struct SetupRecoveryKitSaveStepView: View {
             .font(.body)
             .fixedSize(horizontal: false, vertical: true)
             saveButtons
+            RecoveryKitQRCodeView(payload: viewModel.recoveryKitExportText)
             savedToggle
         }
     }
@@ -174,5 +178,100 @@ struct SetupCompletedView: View {
             .controlSize(.large)
             .accessibilityLabel("초기 설정을 처음부터 다시 보기")
         }
+    }
+}
+
+/// 복구키트 QR 코드 표시입니다.
+///
+/// QR 페이로드는 복구키트 텍스트 그대로라 비밀번호가 평문으로
+/// 들어갑니다. 사용자가 명시적으로 열 때만 생성해 보여주고,
+/// 다른 기기로 오프라인 스캔해 보관할 수 있게 합니다.
+struct RecoveryKitQRCodeView: View {
+    let payload: String
+
+    @State private var qrImage: CGImage?
+    @State private var showsQRCode = false
+    @State private var generationFailed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if showsQRCode, let qrImage {
+                Image(decorative: qrImage, scale: 1)
+                    .interpolation(.none)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: 260, maxHeight: 260)
+                    .padding(12)
+                    .background(Color.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .accessibilityLabel("복구키트 QR 코드")
+                    .accessibilityHint("비밀번호가 들어 있으니 다른 사람이 스캔하지 못하게 하세요")
+                Text("이 QR 코드에는 비밀번호가 그대로 들어 있어요. 안전한 곳에서만 스캔해 보관하세요.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button {
+                    showsQRCode = false
+                    self.qrImage = nil
+                } label: {
+                    Label("QR 코드 숨기기", systemImage: "eye.slash")
+                }
+            } else {
+                Button {
+                    generateQRCode()
+                } label: {
+                    Label("QR 코드로 보기", systemImage: "qrcode")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .accessibilityLabel("복구키트 QR 코드 보기")
+                .accessibilityHint("비밀번호가 들어 있는 QR 코드를 화면에 표시합니다")
+                if generationFailed {
+                    Text("QR 코드를 만들 수 없어요. 파일로 저장해 주세요.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .onChange(of: payload) {
+            // 비밀번호가 바뀌면 이전 QR을 화면에서 지웁니다.
+            showsQRCode = false
+            qrImage = nil
+            generationFailed = false
+        }
+    }
+
+    private func generateQRCode() {
+        #if canImport(CoreImage)
+            let data = Data(payload.utf8)
+            // 오류 정정 수준 M 기준 실제 용량보다 보수적인 상한입니다.
+            guard data.count <= 2_000,
+                  let filter = CIFilter(name: "CIQRCodeGenerator")
+            else {
+                generationFailed = true
+                return
+            }
+            filter.setValue(data, forKey: "inputMessage")
+            filter.setValue("M", forKey: "inputCorrectionLevel")
+            guard let output = filter.outputImage else {
+                generationFailed = true
+                return
+            }
+            let scaled = output.transformed(
+                by: CGAffineTransform(scaleX: 8, y: 8)
+            )
+            guard let image = CIContext().createCGImage(
+                scaled,
+                from: scaled.extent
+            ) else {
+                generationFailed = true
+                return
+            }
+            qrImage = image
+            generationFailed = false
+            showsQRCode = true
+        #else
+            generationFailed = true
+        #endif
     }
 }

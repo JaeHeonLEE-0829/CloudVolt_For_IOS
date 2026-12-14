@@ -61,6 +61,14 @@ public struct SafetyActions: Sendable {
     /// 로그아웃합니다. 토큰·보관함 비밀번호 삭제와 인증 상태·도메인
     /// 해제는 앱 계층이 수행합니다. `nil`이면 로그아웃 버튼을 숨깁니다.
     public var logout: (@Sendable () async throws -> Void)?
+    /// 사용자가 입력한 Google One 종료일을 저장하고 갱신된 구독
+    /// 상태를 돌려줍니다. `nil`이면 종료일을 지웁니다.
+    ///
+    /// Google One 종료일은 Drive API가 알려 주지 않아 사용자가 직접
+    /// 입력합니다. 코디네이터는 기록에 저장한 뒤 구독 알림 평가를
+    /// 다시 실행해 종료 7일 전·종료일 예약을 갱신하세요.
+    public var saveSubscriptionExpiryDate: @Sendable (_ expiryDate: Date?) async throws
+        -> SafetySubscriptionStatus
 
     public init(
         loadSnapshots: @escaping @Sendable () async throws -> [SafetySnapshot] = { [] },
@@ -83,7 +91,11 @@ public struct SafetyActions: Sendable {
             ) async throws -> SafetyDecryptedBackupResult
         )? = nil,
         cancelDecryptedBackup: @escaping @Sendable () async -> Void = {},
-        logout: (@Sendable () async throws -> Void)? = nil
+        logout: (@Sendable () async throws -> Void)? = nil,
+        saveSubscriptionExpiryDate: @escaping @Sendable (Date?) async throws
+            -> SafetySubscriptionStatus = { expiryDate in
+                SafetySubscriptionStatus(endsAt: expiryDate)
+            }
     ) {
         self.loadSnapshots = loadSnapshots
         self.createSnapshot = createSnapshot
@@ -97,6 +109,7 @@ public struct SafetyActions: Sendable {
         self.runDecryptedBackup = runDecryptedBackup
         self.cancelDecryptedBackup = cancelDecryptedBackup
         self.logout = logout
+        self.saveSubscriptionExpiryDate = saveSubscriptionExpiryDate
     }
 
     /// 목 액션입니다. 실제 파일·계정에 닿지 않고 예시 데이터만 돌려줍니다.
@@ -145,7 +158,21 @@ public struct SafetyActions: Sendable {
                     wasCancelled: false
                 )
             },
-            cancelDecryptedBackup: {}
+            cancelDecryptedBackup: {},
+            saveSubscriptionExpiryDate: { expiryDate in
+                let mock = SafetyMockData.subscriptionStatus
+                let state = SubscriptionState(
+                    expiryDate: expiryDate,
+                    totalQuotaBytes: mock.totalBytes,
+                    usedQuotaBytes: mock.usedBytes
+                )
+                return SafetySubscriptionStatus(
+                    alert: SubscriptionMonitor().evaluate(state: state, now: Date()),
+                    endsAt: expiryDate,
+                    usedBytes: mock.usedBytes,
+                    totalBytes: mock.totalBytes
+                )
+            }
         )
     }
 }
@@ -347,6 +374,7 @@ public final class SafetyViewModel {
     public private(set) var isLoadingDiagnosticReport = false
     public private(set) var isStartingDecryptedBackup = false
     public private(set) var isSnoozingSubscriptionAlert = false
+    public private(set) var isSavingSubscriptionExpiryDate = false
     public private(set) var isLoggingOut = false
     /// 전체 복호화 백업 진행 상태입니다. 실행 전에는 `nil`입니다.
     public private(set) var decryptedBackupProgress: SafetyDecryptedBackupProgress?
@@ -445,6 +473,27 @@ public final class SafetyViewModel {
             errorMessage = Self.koreanMessage(
                 for: error,
                 fallback: "알림을 미루지 못했어요."
+            )
+        }
+    }
+
+    /// 사용자가 입력한 Google One 종료일을 저장합니다.
+    ///
+    /// `nil`이면 종료일을 지웁니다. 저장 뒤 구독 알림 평가가 다시
+    /// 실행되므로, 갱신된 상태로 화면을 교체합니다.
+    public func saveSubscriptionExpiryDate(_ expiryDate: Date?) async {
+        guard !isSavingSubscriptionExpiryDate else { return }
+        isSavingSubscriptionExpiryDate = true
+        defer { isSavingSubscriptionExpiryDate = false }
+        do {
+            subscriptionStatus = try await actions.saveSubscriptionExpiryDate(expiryDate)
+            statusMessage = expiryDate == nil
+                ? "구독 종료일을 지웠어요. 종료 알림도 해제했어요."
+                : "구독 종료일을 저장했어요. 종료 7일 전과 종료일에 알려드릴게요."
+        } catch {
+            errorMessage = Self.koreanMessage(
+                for: error,
+                fallback: "구독 종료일을 저장하지 못했어요."
             )
         }
     }

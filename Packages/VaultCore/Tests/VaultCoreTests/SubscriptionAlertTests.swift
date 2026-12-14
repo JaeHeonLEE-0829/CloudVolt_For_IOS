@@ -337,6 +337,88 @@ final class SubscriptionAlertTests: XCTestCase {
         XCTAssertNil(cleared)
     }
 
+    func testSaveExpiryDatePreservesRecordAndNormalizesDay() async throws {
+        let store = InMemorySubscriptionAlertRecordStore(
+            record: SubscriptionAlertRecord(
+                lastNotifiedFingerprint: "over-quota",
+                lastSeenTotalQuotaBytes: 100
+            )
+        )
+        let now = date(day: 13)
+
+        let saved = try await store.saveExpiryDate(
+            date(day: 20, hour: 15),
+            now: now,
+            calendar: calendar
+        )
+        // 날짜는 해당 날 0시로 정규화되고 나머지 기록은 보존됩니다.
+        XCTAssertEqual(saved.expiryDate, date(day: 20, hour: 0))
+        XCTAssertEqual(saved.lastNotifiedFingerprint, "over-quota")
+        XCTAssertEqual(saved.lastSeenTotalQuotaBytes, 100)
+        XCTAssertEqual(saved.updatedAt, now)
+
+        let cleared = try await store.saveExpiryDate(nil, now: now, calendar: calendar)
+        XCTAssertNil(cleared.expiryDate)
+        XCTAssertEqual(cleared.lastSeenTotalQuotaBytes, 100)
+    }
+
+    func testCoordinatorSetExpiryDateSchedulesAndClearsAlerts() async throws {
+        let store = InMemorySubscriptionAlertRecordStore()
+        let scheduler = RecordingSubscriptionScheduler()
+        // 제공자는 종료일을 넘기지 않습니다. 기록에 저장된 종료일로
+        // 평가돼야 합니다(Drive API가 종료일을 주지 않는 실제 경로).
+        let provider = FixedSubscriptionStateProvider(
+            state: SubscriptionState(expiryDate: nil, totalQuotaBytes: 100, usedQuotaBytes: 10)
+        )
+        let coordinator = SubscriptionAlertCoordinator(
+            provider: provider,
+            store: store,
+            scheduler: scheduler
+        )
+        let now = date(day: 13)
+
+        // 종료일이 30일 뒤면 7일 전·종료일 예약이 미리 걸립니다.
+        let decision = try await coordinator.setExpiryDate(
+            date(day: 13, hour: 15).addingTimeInterval(30 * 86_400),
+            now: now,
+            calendar: calendar
+        )
+        XCTAssertEqual(decision?.alert, .none)
+        var scheduled = await scheduler.scheduledRequests
+        XCTAssertEqual(scheduled.map(\.kind), [.endingSoon, .ended])
+        let record = try await store.loadRecord()
+        XCTAssertNotNil(record?.expiryDate)
+
+        // 종료일을 지우면 관련 예약이 모두 해제됩니다.
+        let cleared = try await coordinator.setExpiryDate(nil, now: now, calendar: calendar)
+        XCTAssertEqual(cleared?.alert, .none)
+        scheduled = await scheduler.scheduledRequests
+        XCTAssertTrue(scheduled.isEmpty)
+        let clearedRecord = try await store.loadRecord()
+        XCTAssertNil(clearedRecord?.expiryDate)
+    }
+
+    func testCoordinatorSetExpiryDateWithinWeekAlertsImmediately() async throws {
+        let store = InMemorySubscriptionAlertRecordStore()
+        let scheduler = RecordingSubscriptionScheduler()
+        let provider = FixedSubscriptionStateProvider(
+            state: SubscriptionState(expiryDate: nil, totalQuotaBytes: 100, usedQuotaBytes: 10)
+        )
+        let coordinator = SubscriptionAlertCoordinator(
+            provider: provider,
+            store: store,
+            scheduler: scheduler
+        )
+
+        let decision = try await coordinator.setExpiryDate(
+            date(day: 16, hour: 15),
+            now: date(day: 13),
+            calendar: calendar
+        )
+        XCTAssertEqual(decision?.alert, .endingSoon(daysLeft: 3))
+        XCTAssertEqual(decision?.shouldNotifyImmediately, true)
+    }
+
     func testDriveQuotaMappingGuardsUnlimited() {
         let unlimited = SubscriptionState(quota: nil, expiryDate: nil)
         XCTAssertEqual(unlimited.totalQuotaBytes, Int64.max)

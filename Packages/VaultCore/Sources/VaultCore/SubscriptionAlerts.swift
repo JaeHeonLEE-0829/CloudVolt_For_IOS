@@ -205,6 +205,27 @@ public protocol SubscriptionAlertRecordStoring: Sendable {
     func clearRecord() async throws
 }
 
+public extension SubscriptionAlertRecordStoring {
+    /// 사용자가 입력한 Google One 종료일을 기록에 저장합니다.
+    ///
+    /// Google One 종료일은 Drive API가 알려 주지 않아 사용자가 직접
+    /// 입력합니다. `nil`이면 종료일을 지웁니다. 알림 지문·스누즈·용량
+    /// 기준값 등 나머지 기록은 그대로 보존하고, 날짜는 해당 날 0시로
+    /// 정규화해 저장합니다. 저장된 기록을 돌려줍니다.
+    @discardableResult
+    func saveExpiryDate(
+        _ expiryDate: Date?,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) async throws -> SubscriptionAlertRecord {
+        var record = try await loadRecord() ?? SubscriptionAlertRecord()
+        record.expiryDate = expiryDate.map { calendar.startOfDay(for: $0) }
+        record.updatedAt = now
+        try await saveRecord(record)
+        return record
+    }
+}
+
 /// JSON 파일 기반 구독 알림 상태 저장소입니다.
 public struct FileSubscriptionAlertRecordStore: SubscriptionAlertRecordStoring {
     public let fileURL: URL
@@ -316,8 +337,10 @@ public struct SubscriptionNotificationPlanner: Sendable {
         now: Date,
         calendar: Calendar = .current
     ) -> SubscriptionAlertDecision {
+        // 종료일은 사용자가 입력해 기록에 저장한 값이 원본입니다.
+        // 상태 제공자가 종료일을 넘기지 않아도 기록 값으로 평가합니다.
         let effectiveState = SubscriptionState(
-            expiryDate: state.expiryDate,
+            expiryDate: state.expiryDate ?? previous?.expiryDate,
             totalQuotaBytes: state.totalQuotaBytes,
             usedQuotaBytes: state.usedQuotaBytes,
             previousTotalQuotaBytes: state.previousTotalQuotaBytes
@@ -326,12 +349,12 @@ public struct SubscriptionNotificationPlanner: Sendable {
         let alert = monitor.evaluate(state: effectiveState, now: now)
         var record = previous ?? SubscriptionAlertRecord()
         record.lastSeenTotalQuotaBytes = state.totalQuotaBytes
-        record.expiryDate = state.expiryDate
+        record.expiryDate = effectiveState.expiryDate
         record.updatedAt = now
 
         if alert == .none {
             return decideWhenResolved(
-                state: state,
+                state: effectiveState,
                 record: record,
                 now: now,
                 calendar: calendar
@@ -339,7 +362,7 @@ public struct SubscriptionNotificationPlanner: Sendable {
         }
         return decideWhenAlerting(
             alert: alert,
-            state: state,
+            state: effectiveState,
             record: record,
             now: now,
             calendar: calendar

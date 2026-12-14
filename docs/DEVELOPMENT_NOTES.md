@@ -930,3 +930,23 @@
 - [ ] 실행 #41(커밋 `58011f8`)에서 Linux·macOS 잡이 처음으로 전체
   성공했습니다. 이후 CI 실패는 이 커밋을 기준으로 "언제부터 깨졌는지"를
   이분 탐색하면 됩니다.
+
+### Google One 종료일 입력 UI 연동 (2026-12-14)
+
+- Drive API(`about.get`)는 Google One 종료일을 주지 않으므로, 종료일은
+  사용자가 안전장치 화면에서 직접 입력·변경·삭제합니다. 값은
+  `SubscriptionAlertRecord.expiryDate`에 해당 날 0시로 정규화해
+  저장하고, 나머지 기록(알림 지문·스누즈·용량 기준값)은 보존합니다
+  (`SubscriptionAlertRecordStoring.saveExpiryDate`).
+- 판정기(`SubscriptionNotificationPlanner.decide`)는 상태 제공자가
+  종료일을 넘기지 않아도 기록에 저장된 종료일로 평가합니다. 기록이
+  종료일의 원본이라, 저장 직후 `refresh()`만으로 종료 7일 전·종료일
+  예약이 다시 잡히고 삭제 시 해제됩니다
+  (`SubscriptionAlertCoordinator.setExpiryDate`).
+- 미연결 상태에서도 종료일 기록 자체는 저장해 다음 연결 때
+  반영합니다. Drive 조회 실패 시에도 저장된 종료일 기준으로 화면을
+  갱신합니다.
+- 복구키트 QR은 생성 코드(`RecoveryKitQRCode`)가 있었으나 표시 UI가
+  없어, 설정 복구키트 단계에 명시적 탭으로만 여는 QR 표시를
+  추가했습니다. 페이로드에 비밀번호가 평문으로 들어가므로 비밀번호가
+  바뀌면 표시 중인 QR을 즉시 지웁니다.

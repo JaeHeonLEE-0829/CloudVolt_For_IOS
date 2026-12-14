@@ -18,6 +18,48 @@ final class SafetySubscriptionBackupTests: XCTestCase {
         XCTAssertNil(viewModel.errorMessage)
     }
 
+    func testSaveSubscriptionExpiryDateUpdatesStatus() async {
+        let viewModel = SafetyViewModel()
+        await viewModel.load()
+
+        let expiry = Date().addingTimeInterval(3 * 86_400)
+        await viewModel.saveSubscriptionExpiryDate(expiry)
+
+        XCTAssertEqual(viewModel.subscriptionStatus.endsAt, expiry)
+        XCTAssertEqual(
+            viewModel.subscriptionStatus.alert,
+            .endingSoon(daysLeft: 3)
+        )
+        XCTAssertEqual(
+            viewModel.statusMessage,
+            "구독 종료일을 저장했어요. 종료 7일 전과 종료일에 알려드릴게요."
+        )
+        XCTAssertFalse(viewModel.isSavingSubscriptionExpiryDate)
+        XCTAssertNil(viewModel.errorMessage)
+
+        await viewModel.saveSubscriptionExpiryDate(nil)
+
+        XCTAssertNil(viewModel.subscriptionStatus.endsAt)
+        XCTAssertEqual(viewModel.subscriptionStatus.alert, .none)
+        XCTAssertEqual(
+            viewModel.statusMessage,
+            "구독 종료일을 지웠어요. 종료 알림도 해제했어요."
+        )
+    }
+
+    func testSaveSubscriptionExpiryDateFailureShowsError() async {
+        var actions = SafetyActions.mock
+        actions.saveSubscriptionExpiryDate = { _ in
+            throw SafetyExpiryTestError.failed
+        }
+        let viewModel = SafetyViewModel(actions: actions)
+
+        await viewModel.saveSubscriptionExpiryDate(Date())
+
+        XCTAssertEqual(viewModel.errorMessage, "구독 종료일을 저장하지 못했어요.")
+        XCTAssertFalse(viewModel.isSavingSubscriptionExpiryDate)
+    }
+
     func testSnoozeWithoutAlertShowsError() async {
         var actions = SafetyActions.mock
         actions.snoozeSubscriptionAlert = { nil }
@@ -114,6 +156,11 @@ final class SafetySubscriptionBackupTests: XCTestCase {
         XCTAssertEqual(result.failureCount, 1)
         XCTAssertTrue(result.koreanSummary.contains("실패"))
     }
+}
+
+/// 종료일 저장 실패를 흉내 내는 오류입니다.
+private enum SafetyExpiryTestError: Error {
+    case failed
 }
 
 /// 백업 실행을 붙잡아 두는 게이트입니다.

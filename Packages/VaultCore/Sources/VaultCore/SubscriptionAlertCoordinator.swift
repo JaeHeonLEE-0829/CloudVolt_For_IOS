@@ -166,6 +166,23 @@ public actor SubscriptionAlertCoordinator {
         return decision
     }
 
+    /// 사용자가 입력한 Google One 종료일을 저장하고 알림을 다시 평가합니다.
+    ///
+    /// 종료일을 먼저 영속화한 뒤 `refresh()`로 종료 7일 전·종료일
+    /// 예약까지 다시 잡습니다. 상태 조회(Drive 호출)에 실패해도
+    /// 종료일 자체는 저장된 상태로 남고, 다음 `refresh()` 때
+    /// 반영됩니다. 그 경우 판정 결과 대신 `nil`을 돌려줍니다.
+    /// `nil`을 넘기면 종료일을 지우고 관련 예약을 해제합니다.
+    @discardableResult
+    public func setExpiryDate(
+        _ expiryDate: Date?,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) async throws -> SubscriptionAlertDecision? {
+        try await store.saveExpiryDate(expiryDate, now: now, calendar: calendar)
+        return try? await refresh(now: now, calendar: calendar)
+    }
+
     /// 예약된 구독 알림과 영속 상태를 모두 지웁니다(로그아웃 등).
     public func clear() async throws {
         try await scheduler.cancelSubscriptionNotifications()

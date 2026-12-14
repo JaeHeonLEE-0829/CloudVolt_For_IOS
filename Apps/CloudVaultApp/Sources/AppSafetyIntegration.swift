@@ -115,6 +115,9 @@ final class AppSafetyIntegration {
                 try await services.performLogout(
                     extensionIntegration: extensionIntegration
                 )
+            },
+            saveSubscriptionExpiryDate: { expiryDate in
+                try await services.saveSubscriptionExpiryDate(expiryDate)
             }
         )
     }

@@ -308,8 +308,8 @@ extension AppServiceIntegration {
     /// 구독 알림 코디네이터입니다(캐시됨).
     ///
     /// 상태는 Drive `about.get` 용량으로 판정합니다. Google One
-    /// 종료일은 Drive API가 알려 주지 않아, 저장된 기록의 종료일
-    /// (사용자 입력 연동 전까지 `nil`)을 주입합니다.
+    /// 종료일은 Drive API가 알려 주지 않아, 설정 화면에서 입력받아
+    /// 기록에 저장한 종료일을 주입합니다.
     func subscriptionCoordinator() async throws -> SubscriptionAlertCoordinator {
         if let cachedSubscriptionCoordinator {
             return cachedSubscriptionCoordinator
@@ -391,6 +391,44 @@ extension AppServiceIntegration {
     /// 구독 알림을 내일 아침 9시로 미루고 재알림 시각을 돌려줍니다.
     func snoozeSubscriptionAlert() async throws -> Date? {
         try await subscriptionCoordinator().snoozeTomorrow()?.nextReminderDate
+    }
+
+    /// 사용자가 입력한 Google One 종료일을 저장하고 갱신된 구독
+    /// 상태를 돌려줍니다. `nil`이면 종료일을 지웁니다.
+    ///
+    /// 종료일은 Drive API가 알려 주지 않아 설정 화면에서 직접
+    /// 입력받습니다. 연결된 상태에서는 코디네이터가 저장 후 구독
+    /// 알림 평가를 다시 실행해 종료 7일 전·종료일 예약을 갱신하고,
+    /// 미연결 상태에서도 기록 자체는 저장해 다음 연결 때 반영합니다.
+    func saveSubscriptionExpiryDate(
+        _ expiryDate: Date?
+    ) async throws -> SafetySubscriptionStatus {
+        let recordStore = FileSubscriptionAlertRecordStore(
+            directory: sharedStateDirectory()
+        )
+        if await isConnected(), let coordinator = try? await subscriptionCoordinator() {
+            if expiryDate != nil {
+                await requestNotificationAuthorization()
+            }
+            _ = try await coordinator.setExpiryDate(expiryDate)
+        } else {
+            _ = try await recordStore.saveExpiryDate(expiryDate)
+        }
+        if let status = try? await loadSubscriptionStatus() {
+            return status
+        }
+        // Drive 조회에 실패해도 저장된 종료일 기준으로 화면을 갱신합니다.
+        let record = try await recordStore.loadRecord()
+        let state = SubscriptionState(
+            expiryDate: record?.expiryDate,
+            totalQuotaBytes: record?.lastSeenTotalQuotaBytes ?? Int64.max,
+            usedQuotaBytes: 0
+        )
+        return SafetySubscriptionStatus(
+            alert: SubscriptionMonitor().evaluate(state: state, now: Date()),
+            endsAt: record?.expiryDate,
+            snoozedUntil: record?.snoozedUntil
+        )
     }
 }
 
