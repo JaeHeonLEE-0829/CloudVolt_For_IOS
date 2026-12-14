@@ -341,8 +341,8 @@ struct MediaPlaybackControls: View {
             }
         }
         .task(id: viewModel.isPlaying) {
-            // 목 재생 타이머입니다. 실제 AVPlayer 연동 시에는 뷰 경계에서
-            // 플레이어 시간으로 위치를 동기화하고 이 틱을 멈춥니다.
+            // 목 재생 타이머입니다. 스트리밍 URL이 있으면 `tick`은 아무것도 하지
+            // 않고, 실제 플레이어(`MediaStreamPlayer`)가 위치를 알려줍니다.
             while viewModel.isPlaying, !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
                 guard !Task.isCancelled else {

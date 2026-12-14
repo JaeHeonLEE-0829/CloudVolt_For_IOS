@@ -1,0 +1,77 @@
+import Foundation
+import VaultCore
+import VaultUI
+import XCTest
+
+/// 실제 플레이어·어댑터와 맞닿는 `MediaViewModel` 경계 테스트입니다.
+@MainActor
+final class MediaViewModelPlaybackTests: XCTestCase {
+    private func item(id: String, name: String) -> VaultBrowserItem {
+        VaultBrowserItem(
+            id: id,
+            name: name,
+            isDirectory: false,
+            size: 1_000,
+            path: "/\(name)"
+        )
+    }
+
+    private var siblings: [VaultBrowserItem] {
+        [
+            item(id: "video", name: "기록 영상.mp4"),
+            item(id: "text", name: "메모.txt"),
+        ]
+    }
+
+    func testAdapterUserErrorMessageIsShownAsIs() async {
+        let actions = MediaActions(
+            loadText: { _ in throw MediaActionUserError(message: "안내 문구") }
+        )
+        let viewModel = MediaViewModel(actions: actions)
+        let items = siblings
+        viewModel.open(item: items[1], in: items)
+        await viewModel.loadCurrentContent()
+
+        XCTAssertEqual(viewModel.errorMessage, "안내 문구")
+    }
+
+    func testStreamPlaybackFollowsPlayerPosition() async {
+        let actions = MediaActions(
+            streamURL: { _ in URL(string: "http://127.0.0.1:1/video.mp4") }
+        )
+        let viewModel = MediaViewModel(actions: actions)
+        let items = siblings
+        viewModel.open(item: items[0], in: items)
+        await viewModel.loadCurrentContent()
+        XCTAssertNotNil(viewModel.currentStreamURL)
+        viewModel.duration = 100
+        viewModel.togglePlay()
+
+        // 스트리밍 URL이 있으면 목 타이머는 위치를 움직이지 않습니다.
+        viewModel.tick(elapsed: 10)
+        XCTAssertEqual(viewModel.position, 0, accuracy: 0.001)
+
+        // 플레이어가 알려 준 위치는 사용자의 시크로 세지 않습니다.
+        viewModel.syncPlaybackPosition(42)
+        XCTAssertEqual(viewModel.position, 42, accuracy: 0.001)
+        XCTAssertEqual(viewModel.seekCount, 0)
+        XCTAssertTrue(viewModel.isPlaying)
+
+        // 끝에 닿으면 위치를 끝으로 맞추고 재생을 멈춥니다.
+        viewModel.syncPlaybackPosition(99.9)
+        XCTAssertEqual(viewModel.position, 100, accuracy: 0.001)
+        XCTAssertFalse(viewModel.isPlaying)
+    }
+
+    func testPlaybackFailureStopsAndShowsError() {
+        let viewModel = MediaViewModel()
+        let items = siblings
+        viewModel.open(item: items[0], in: items)
+        viewModel.togglePlay()
+        XCTAssertTrue(viewModel.isPlaying)
+
+        viewModel.reportPlaybackFailure(errorDomain: "NSURLErrorDomain", errorCode: -1_004)
+        XCTAssertFalse(viewModel.isPlaying)
+        XCTAssertNotNil(viewModel.errorMessage)
+    }
+}

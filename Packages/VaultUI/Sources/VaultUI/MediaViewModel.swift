@@ -29,6 +29,13 @@ public struct MediaActions: Sendable {
     /// `[Any]` 공유 항목은 `Sendable`이 아니라 경계에서 제외하고,
     /// 공유는 이 URL 하나로 표현합니다.
     public var localFileURL: @Sendable (_ item: VaultBrowserItem) async throws -> URL?
+    /// 플레이어가 스트림을 열지 못했을 때 앱 계층에 알립니다(진단 로그용).
+    /// 오류는 영역과 코드만 넘기고, 파일 이름·식별자는 넘기지 않습니다.
+    public var playbackDidFail: @Sendable (
+        _ item: VaultBrowserItem,
+        _ errorDomain: String,
+        _ errorCode: Int
+    ) -> Void
 
     public init(
         loadText: @escaping @Sendable (VaultBrowserItem) async throws -> String = { _ in "" },
@@ -36,7 +43,8 @@ public struct MediaActions: Sendable {
         streamURL: @escaping @Sendable (VaultBrowserItem) async throws -> URL? = { _ in nil },
         thumbnailData: @escaping @Sendable (VaultBrowserItem, Int) async throws -> Data? = { _, _ in nil },
         saveToPhotos: @escaping @Sendable (VaultBrowserItem) async throws -> Void = { _ in },
-        localFileURL: @escaping @Sendable (VaultBrowserItem) async throws -> URL? = { _ in nil }
+        localFileURL: @escaping @Sendable (VaultBrowserItem) async throws -> URL? = { _ in nil },
+        playbackDidFail: @escaping @Sendable (VaultBrowserItem, String, Int) -> Void = { _, _, _ in }
     ) {
         self.loadText = loadText
         self.loadPDFData = loadPDFData
@@ -44,6 +52,19 @@ public struct MediaActions: Sendable {
         self.thumbnailData = thumbnailData
         self.saveToPhotos = saveToPhotos
         self.localFileURL = localFileURL
+        self.playbackDidFail = playbackDidFail
+    }
+}
+
+/// 어댑터가 사용자에게 그대로 보여줄 한국어 문구를 담아 던지는 오류입니다.
+///
+/// 뷰 모델은 이 오류를 받으면 일반 문구 대신 `message`를 보여줍니다.
+/// 문구에 파일 이름·토큰·Drive 식별자를 넣지 마세요.
+public struct MediaActionUserError: Error, Equatable, Sendable {
+    public var message: String
+
+    public init(message: String) {
+        self.message = message
     }
 }
 
@@ -311,7 +332,10 @@ public final class MediaViewModel {
             return
         } catch {
             guard currentItem?.id == item.id else { return }
-            errorMessage = "내용을 불러오지 못했어요. 연결을 확인하고 다시 시도해 주세요."
+            errorMessage = Self.userMessage(
+                for: error,
+                fallback: "내용을 불러오지 못했어요. 연결을 확인하고 다시 시도해 주세요."
+            )
         }
     }
 
@@ -333,7 +357,10 @@ public final class MediaViewModel {
         } catch is CancellationError {
             return nil
         } catch {
-            errorMessage = "공유할 파일을 준비하지 못했어요. 잠시 후 다시 시도해 주세요."
+            errorMessage = Self.userMessage(
+                for: error,
+                fallback: "공유할 파일을 준비하지 못했어요. 잠시 후 다시 시도해 주세요."
+            )
             return nil
         }
     }
@@ -348,8 +375,16 @@ public final class MediaViewModel {
         } catch is CancellationError {
             return
         } catch {
-            errorMessage = "사진 앱에 저장하지 못했어요. 사진 접근 권한을 확인해 주세요."
+            errorMessage = Self.userMessage(
+                for: error,
+                fallback: "사진 앱에 저장하지 못했어요. 사진 접근 권한을 확인해 주세요."
+            )
         }
+    }
+
+    /// 어댑터가 문구를 지정한 오류면 그 문구를, 아니면 일반 문구를 씁니다.
+    private static func userMessage(for error: Error, fallback: String) -> String {
+        (error as? MediaActionUserError)?.message ?? fallback
     }
 
     /// 오류 배너를 닫습니다.
@@ -388,10 +423,10 @@ public final class MediaViewModel {
         seekCount += 1
     }
 
-    /// 목 재생 타이머 한 틱입니다. 실제 `AVPlayer`가 붙으면 뷰가 플레이어
-    /// 시간으로 `seek(to:)`를 동기화하고 이 틱은 쓰지 않습니다.
+    /// 목 재생 타이머 한 틱입니다. 스트리밍 URL이 있으면 실제 플레이어가
+    /// `syncPlaybackPosition(_:)`으로 위치를 알려주므로 이 틱은 쉬어 갑니다.
     public func tick(elapsed: TimeInterval) {
-        guard isPlaying, isPlayable, elapsed > 0 else {
+        guard isPlaying, isPlayable, elapsed > 0, currentStreamURL == nil else {
             return
         }
         position += elapsed * preferences.rate
@@ -401,6 +436,39 @@ public final class MediaViewModel {
             saveResume()
         }
     }
+
+    /// 실제 플레이어가 알려 준 재생 위치를 반영합니다.
+    ///
+    /// `seekCount`는 올리지 않아, 뷰가 이 동기화를 사용자의 시크로 보고
+    /// 플레이어를 다시 시크하지 않습니다. 끝에 닿으면 재생을 멈춥니다.
+    public func syncPlaybackPosition(_ seconds: TimeInterval) {
+        guard isPlayable, seconds.isFinite, seconds >= 0 else {
+            return
+        }
+        if duration > 0, seconds >= duration - Self.playbackEndTolerance {
+            position = duration
+            if isPlaying {
+                isPlaying = false
+                saveResume()
+            }
+        } else {
+            position = seconds
+        }
+    }
+
+    /// 플레이어가 스트림을 열지 못했을 때 뷰가 호출합니다. 재생을 멈추고
+    /// 오류 문구를 보여준 뒤, 앱 계층에 오류 영역과 코드를 알립니다.
+    public func reportPlaybackFailure(errorDomain: String, errorCode: Int) {
+        guard let item = currentItem else {
+            return
+        }
+        isPlaying = false
+        errorMessage = "이 파일을 재생하지 못했어요. 형식이 지원되지 않거나 연결이 끊겼을 수 있어요."
+        actions.playbackDidFail(item, errorDomain, errorCode)
+    }
+
+    /// 플레이어 시간이 길이에 이만큼(초) 가까워지면 끝까지 재생한 것으로 봅니다.
+    private static let playbackEndTolerance: TimeInterval = 0.25
 
     /// 재생 속도를 바꿉니다. 지원 범위 제한은 VaultCore가 맡습니다.
     public func setRate(_ rate: Double) {

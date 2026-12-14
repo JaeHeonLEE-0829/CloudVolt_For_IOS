@@ -18,7 +18,7 @@ struct VideoPlayerView: View {
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #if canImport(AVKit)
-        @State private var player: AVPlayer?
+        @State private var streamPlayer = MediaStreamPlayer()
     #endif
 
     var body: some View {
@@ -43,37 +43,14 @@ struct VideoPlayerView: View {
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         #if canImport(AVKit)
-            .task(id: viewModel.currentStreamURL) {
-                await preparePlayer()
-            }
-            .onChange(of: viewModel.isPlaying) { _, isPlaying in
-                if isPlaying {
-                    player?.play()
-                    player?.rate = Float(viewModel.preferences.rate)
-                } else {
-                    player?.pause()
-                }
-            }
-            .onChange(of: viewModel.preferences.rate) { _, rate in
-                if viewModel.isPlaying {
-                    player?.rate = Float(rate)
-                }
-            }
-            .onChange(of: viewModel.seekCount) { _, _ in
-                player?.seek(
-                    to: CMTime(seconds: viewModel.position, preferredTimescale: 600)
-                )
-            }
-            .onDisappear {
-                player?.pause()
-            }
+            .mediaStreamPlayback(viewModel: viewModel, streamPlayer: streamPlayer)
         #endif
     }
 
     @ViewBuilder
     private var videoSurface: some View {
         #if canImport(AVKit)
-            if let player {
+            if let player = streamPlayer.player {
                 VideoPlayer(player: player)
                     .accessibilityLabel("동영상 재생 화면")
             } else {
@@ -103,40 +80,19 @@ struct VideoPlayerView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityLabel("동영상 미리보기 자리")
     }
-
-    #if canImport(AVKit)
-        /// 스트리밍 URL로 플레이어를 만들고 길이와 이어보기 위치를 맞춥니다.
-        private func preparePlayer() async {
-            player?.pause()
-            player = nil
-            guard let url = viewModel.currentStreamURL else {
-                return
-            }
-            let newPlayer = AVPlayer(url: url)
-            player = newPlayer
-            if let duration = try? await newPlayer.currentItem?.asset.load(.duration), duration.isNumeric {
-                viewModel.duration = duration.seconds
-            }
-            if viewModel.position > 0 {
-                await newPlayer.seek(
-                    to: CMTime(seconds: viewModel.position, preferredTimescale: 600)
-                )
-            }
-            if viewModel.isPlaying {
-                newPlayer.play()
-                newPlayer.rate = Float(viewModel.preferences.rate)
-            }
-        }
-    #endif
 }
 
 /// 오디오 플레이어입니다. 아트워크 자리와 재생 컨트롤을 보여줍니다.
+/// 스트리밍 URL이 있으면 화면 없이 `AVPlayer`로 소리를 재생합니다.
 struct AudioPlayerView: View {
     @Bindable var viewModel: MediaViewModel
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
     @State private var artworkData: Data?
+    #if canImport(AVKit)
+        @State private var streamPlayer = MediaStreamPlayer()
+    #endif
 
     var body: some View {
         VStack(spacing: 20) {
@@ -173,6 +129,9 @@ struct AudioPlayerView: View {
                 artworkData = await viewModel.thumbnailData(for: item, renditionPixelSize: ThumbnailRenditionSize.primary.pixelSize)
             }
         }
+        #if canImport(AVKit)
+            .mediaStreamPlayback(viewModel: viewModel, streamPlayer: streamPlayer)
+        #endif
     }
 
     @ViewBuilder
