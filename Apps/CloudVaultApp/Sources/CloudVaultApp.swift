@@ -74,6 +74,9 @@ struct CloudVaultRootView: View {
     @State private var safetyIntegration: AppSafetyIntegration
     @State private var safetyViewModel: SafetyViewModel
     @State private var browserViewModel: BrowserViewModel
+    @State private var searchViewModel: SearchViewModel
+    @State private var trashViewModel: TrashViewModel
+    @State private var transferViewModel: TransferViewModel
     @State private var presentation = RootPresentationState()
 
     @Environment(\.scenePhase) private var scenePhase
@@ -97,9 +100,19 @@ struct CloudVaultRootView: View {
                 settings: safetyIntegration.settings
             )
         )
+        // 탐색기·검색·휴지통·전송 모두 실제 보관함에 연결합니다.
+        // 자격 증명은 호출 시점에 Keychain에서 읽으므로 초기 설정
+        // 전에는 빈 목록으로 보이고, 설정 완료 후 실제 목록이
+        // 불러와집니다. 샘플(목) 데이터는 표시하지 않습니다.
         _browserViewModel = State(
-            initialValue: BrowserViewModel(actions: services.makeBrowserActions())
+            initialValue: BrowserViewModel(
+                items: [],
+                actions: services.makeBrowserActions()
+            )
         )
+        _searchViewModel = State(initialValue: services.makeSearchViewModel())
+        _trashViewModel = State(initialValue: services.makeTrashViewModel())
+        _transferViewModel = State(initialValue: services.makeTransferViewModel())
     }
 
     private var showsSafetyBinding: Binding<Bool> {
@@ -152,7 +165,9 @@ struct CloudVaultRootView: View {
             if !isAuthenticated {
                 // 로그아웃하면 안전장치 시트를 닫고 초기 설정으로
                 // 돌아갑니다(mainContent가 인증 상태를 봅니다).
+                // 이전 계정의 탐색기 목록도 비웁니다.
                 presentation.showsSafety = false
+                browserViewModel.clearItems()
             }
         }
         .onChange(of: browserViewModel.publishableFolderPaths) { _, folderPaths in
@@ -185,11 +200,11 @@ struct CloudVaultRootView: View {
     @ViewBuilder
     private var mainContent: some View {
         if extensionIntegration.isAuthenticated {
-            // 실제 Drive 목록 연동 전까지는 목 데이터 탐색기를 보여줍니다.
-            // 썸네일·다운로드 위치·재생 캐시 설정은 실제 경계로 연결돼
-            // 있습니다.
             VaultBrowserRootView(
                 viewModel: browserViewModel,
+                searchViewModel: searchViewModel,
+                trashViewModel: trashViewModel,
+                transferViewModel: transferViewModel,
                 playbackCacheActions: services.makePlaybackCacheActions()
             )
             .overlay(alignment: .bottomTrailing) {
@@ -211,6 +226,7 @@ struct CloudVaultRootView: View {
                         await safetyIntegration.checkShareQueueHandoff()
                         await services.requestNotificationAuthorization()
                         await services.refreshSubscriptionAlerts()
+                        await browserViewModel.refreshItems()
                         await publishFolderSnapshotFromDrive()
                     }
                 }

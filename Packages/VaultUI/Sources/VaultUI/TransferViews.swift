@@ -14,6 +14,15 @@ public struct TransferListView: View {
     }
 
     public var body: some View {
+        VStack(spacing: 0) {
+            if viewModel.showsSampleDataBanner {
+                SampleDataBannerView()
+            }
+            transferContent
+        }
+    }
+
+    private var transferContent: some View {
         Group {
             if viewModel.snapshot.batches.isEmpty {
                 ContentUnavailableView {

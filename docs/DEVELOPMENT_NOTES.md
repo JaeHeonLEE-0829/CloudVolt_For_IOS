@@ -1033,3 +1033,39 @@
   file_length를 명시합니다. 로컬에 Swift 툴체인이 없어도
   SwiftFormat·SwiftLint Linux 정적 바이너리로 린트만은
   검증할 수 있습니다.
+
+### 탐색기·전송·검색·휴지통 실연동 (2026-12-14, 이슈 #5)
+
+- **원인**: 실기기에서 메인 화면이 목 데이터(`문서`·`사진`·`메모.txt`·
+  `백업.zip`, 전송 76%)를 보여줬습니다. `BrowserViewModel` 기본값이
+  `mockItems`, `makeBrowserActions()`가 `BrowserActions.mock`에서
+  시작, `VaultBrowserRootView`가 검색/휴지통/전송 뷰 모델 기본값
+  (목 액션)을 썼기 때문입니다.
+- **탐색기**: `BrowserActions`에 `loadItems`·`isLiveDataSource`를
+  추가하고, 앱은 빈 목록으로 시작해 `DriveVaultListing.browserItems()`
+  재귀 조회(복호화 이름·평문 크기·부모 Drive ID)로 실목록을
+  불러옵니다. 폴더 생성·이름 변경·이동·복사·휴지통 이동은
+  `DriveVaultBrowserService`가 Drive 메타데이터 API로 수행합니다.
+  파일 복사는 `files.copy`(DriveClient `copyFile`)로 암호문 그대로
+  복제하고, 폴더 복사는 재귀 생성+복사, 폴더 병합은 하위 항목
+  이동 후 빈 원본 폴더를 휴지통으로 보냅니다. 충돌은 자동
+  덮어쓰기 없이 `이름 (1)` 둘 다 유지가 기본입니다. 이동/복사
+  작업이 끝나면 실목록을 다시 불러와 임시 복사 ID를 확정합니다.
+- **검색**: 로컬 이름 색인(FTS5, App Group `SharedState`)에 연결하고
+  탐색기 목록을 불러올 때마다 색인을 갱신합니다. 최근 검색어도
+  같은 디렉터리에 저장합니다.
+- **휴지통**: 코어 `VaultTrashEngine`(DriveClientTrashService +
+  보관함 루트 ID)에 연결했습니다.
+- **전송**: 코어 `TransferEngine` + `VaultTransferExecutor`에
+  연결하고 큐를 `SharedState/transfer-queue.json`에 저장해 재실행
+  시 복원·재개합니다. 엔진은 자격 증명이 필요해 첫 사용 때
+  만들며, 연결 전에는 빈 큐로 표시합니다(샘플 배치 없음).
+- **샘플 배너**: 네 액션 경계 모두 `isLiveDataSource`를 가지며,
+  목 액션 화면(미리보기·테스트·색인 생성 실패 폴백)은 상단에
+  "샘플 데이터예요. 실제 보관함 내용이 아니에요." 배너를 표시합니다.
+- **남은 간극(정직 기록)**: 업로드/다운로드 시작 UI(문서 피커 등)와
+  Share 큐 항목의 전송 엔진 등록, `BGProcessingTask` 핸들러의
+  엔진 재개, 전송 속도 제한 게이트의 실행기 연결은 아직 없습니다.
+  전송 화면은 실제 엔진 상태를 보여주지만, 새 전송을 거는 진입점은
+  후속 작업입니다. 실기기 검증(실계정 목록·이동·복사·휴지통·검색)
+  도 아직 필요합니다.

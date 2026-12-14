@@ -245,6 +245,11 @@ public extension BrowserViewModel {
                 }
             }
         }
+        // 실제 보관함에서는 복사본의 임시 ID 등을 서버 목록으로
+        // 확정합니다. 멈춘 작업은 재개 후 끝날 때 다시 맞춥니다.
+        if actions.isLiveDataSource, moveJob?.state.isActive != true {
+            await refreshItems()
+        }
     }
 
     private func mutateMoveJob(_ mutate: (inout VaultJob) -> Void) {

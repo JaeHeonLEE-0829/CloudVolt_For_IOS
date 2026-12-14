@@ -4,15 +4,20 @@ import VaultCore
 
 /// 검색 작업 경계입니다. 기본값은 목 데이터, 실연동은 이름 색인을 씁니다.
 public struct SearchActions: Sendable {
+    /// 실제 보관함 이름 색인에 연결된 액션인지 여부입니다.
+    /// `false`이면 화면은 샘플 데이터 배너를 표시합니다.
+    public var isLiveDataSource: Bool
     public var search: @Sendable (_ query: String, _ scope: VaultSearchScope) async throws -> [VaultSearchResult]
     public var indexStatus: @Sendable () async -> NameIndexStatus
     public var rebuildIndex: @Sendable () async throws -> Void
 
     public init(
+        isLiveDataSource: Bool = false,
         search: @escaping @Sendable (String, VaultSearchScope) async throws -> [VaultSearchResult],
         indexStatus: @escaping @Sendable () async -> NameIndexStatus,
         rebuildIndex: @escaping @Sendable () async throws -> Void
     ) {
+        self.isLiveDataSource = isLiveDataSource
         self.search = search
         self.indexStatus = indexStatus
         self.rebuildIndex = rebuildIndex
@@ -43,6 +48,7 @@ public struct SearchActions: Sendable {
         rebuildItems: @escaping @Sendable () async throws -> [VaultBrowserItem]
     ) -> SearchActions {
         SearchActions(
+            isLiveDataSource: true,
             search: { query, scope in
                 try await index.search(query: query, scope: scope)
             },
@@ -72,6 +78,11 @@ public final class SearchViewModel {
     public private(set) var errorMessage: String?
     /// 사용자가 고른 점프 대상입니다. 루트 뷰가 탐색기에 반영합니다.
     public private(set) var pendingJump: SearchJumpTarget?
+
+    /// 샘플(목) 데이터 화면인지 여부입니다.
+    public var showsSampleDataBanner: Bool {
+        !actions.isLiveDataSource
+    }
 
     @ObservationIgnored
     private let actions: SearchActions

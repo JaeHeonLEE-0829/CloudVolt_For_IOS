@@ -216,6 +216,20 @@ final class DriveClientTests: XCTestCase {
         XCTAssertEqual(transport.requests[5].method, "DELETE")
     }
 
+    func testCopyFileRequest() async throws {
+        let transport = MockTransport(responses: [
+            jsonResponse(200, #"{"id":"f2","name":"복사본","mimeType":"text/plain","parents":["dir1"]}"#),
+        ])
+        let client = makeClient(transport)
+
+        let copied = try await client.copyFile(fileID: "f1", name: "복사본", parentID: "dir1")
+        XCTAssertEqual(copied.id, "f2")
+        XCTAssertEqual(transport.requests[0].method, "POST")
+        XCTAssertTrue(transport.requests[0].url.path.hasSuffix("/files/f1/copy"))
+        XCTAssertEqual(jsonBody(of: transport.requests[0])["name"] as? String, "복사본")
+        XCTAssertEqual(jsonBody(of: transport.requests[0])["parents"] as? [String], ["dir1"])
+    }
+
     func testChangesAndAbout() async throws {
         let transport = MockTransport(responses: [
             jsonResponse(200, #"{"startPageToken":"token-1"}"#),

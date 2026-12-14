@@ -7,6 +7,9 @@ import VaultCore
 /// 코어 `TransferEngine`의 초기화·실행기 주입 방식은 계약에 없어,
 /// 목은 실제 엔진 대신 청크 단위로 진행을 흉내 내는 박스로 구동합니다.
 public struct TransferActions: Sendable {
+    /// 실제 전송 엔진에 연결된 액션인지 여부입니다.
+    /// `false`이면 화면은 샘플 데이터 배너를 표시합니다.
+    public var isLiveDataSource: Bool
     public var snapshot: @Sendable () async -> TransferQueueSnapshot
     public var statistics: @Sendable () async -> TransferStatistics
     public var etaSeconds: @Sendable () async -> TimeInterval?
@@ -30,6 +33,7 @@ public struct TransferActions: Sendable {
     ) async -> Void
 
     public init(
+        isLiveDataSource: Bool = false,
         snapshot: @escaping @Sendable () async -> TransferQueueSnapshot,
         statistics: @escaping @Sendable () async -> TransferStatistics,
         etaSeconds: @escaping @Sendable () async -> TimeInterval?,
@@ -49,6 +53,7 @@ public struct TransferActions: Sendable {
         setPerfLevel: @escaping @Sendable (TransferPerfLevel) async -> Void,
         setRateLimits: @escaping @Sendable (Int64?, Int64?) async -> Void
     ) {
+        self.isLiveDataSource = isLiveDataSource
         self.snapshot = snapshot
         self.statistics = statistics
         self.etaSeconds = etaSeconds
@@ -72,6 +77,7 @@ public struct TransferActions: Sendable {
     /// 실제 코어 엔진 액션입니다.
     public static func live(engine: TransferEngine) -> TransferActions {
         TransferActions(
+            isLiveDataSource: true,
             snapshot: { await engine.snapshot() },
             statistics: { await engine.statistics() },
             etaSeconds: { await engine.etaSeconds() },
@@ -175,6 +181,11 @@ public final class TransferViewModel {
     public var showsConflictDialog = false
     /// 최근 새로고침 구간에서 측정한 전송 속도(바이트/초)입니다.
     public internal(set) var measuredBytesPerSecond: Double?
+
+    /// 샘플(목) 데이터 화면인지 여부입니다.
+    public var showsSampleDataBanner: Bool {
+        !actions.isLiveDataSource
+    }
 
     @ObservationIgnored
     let actions: TransferActions

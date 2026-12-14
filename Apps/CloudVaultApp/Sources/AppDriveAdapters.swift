@@ -113,7 +113,7 @@ struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
 
     func allBackupEntries() async throws -> [DecryptedBackupEntry] {
         var entries: [DecryptedBackupEntry] = []
-        try await walk(folderID: rootFolderID(), pathPrefix: "") { file, path in
+        try await walk(folderID: rootFolderID(), pathPrefix: "") { file, path, _ in
             let cipherBytes = file.isFolder ? nil : file.size
             let plainBytes = cipherBytes.flatMap {
                 try? VaultCrypt.plainSize(cipherSize: Int($0))
@@ -132,6 +132,33 @@ struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
         return entries
     }
 
+    /// 탐색기용 보관함 항목 전체 목록입니다.
+    ///
+    /// 이름이 복호화되지 않는 항목은 제외합니다. 파일 크기는 암호문
+    /// 크기에서 평문 크기로 환산합니다. `parentID`는 부모 폴더의
+    /// Drive ID이며, 루트 직속 항목은 보관함 루트 폴더 ID입니다.
+    func browserItems() async throws -> (rootFolderID: String, items: [VaultBrowserItem]) {
+        let rootID = try await rootFolderID()
+        var items: [VaultBrowserItem] = []
+        try await walk(folderID: rootID, pathPrefix: "") { file, path, parentID in
+            let plainBytes = file.isFolder
+                ? 0
+                : (file.size.flatMap { try? VaultCrypt.plainSize(cipherSize: Int($0)) } ?? 0)
+            items.append(
+                VaultBrowserItem(
+                    id: file.id,
+                    name: VaultPath.lastComponent(of: path),
+                    isDirectory: file.isFolder,
+                    size: Int64(plainBytes),
+                    modifiedAt: file.modifiedTime,
+                    parentID: parentID,
+                    path: path
+                )
+            )
+        }
+        return (rootID, items)
+    }
+
     /// 보관함 폴더 경로 목록입니다(루트 제외, `/사진/2026` 형태).
     func folderPaths() async throws -> [String] {
         var paths: [String] = []
@@ -146,7 +173,7 @@ struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
     // MARK: - 재귀 조회
 
     /// Drive 루트에서 보관함 폴더 ID를 찾습니다.
-    private func rootFolderID() async throws -> String {
+    func rootFolderID() async throws -> String {
         let matches = try await client.listFiles(
             options: DriveListOptions(
                 parentID: "root",
@@ -166,7 +193,7 @@ struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
     private func walk(
         folderID: String,
         pathPrefix: String,
-        visit: (DriveFile, String) -> Void
+        visit: (DriveFile, String, String) -> Void
     ) async throws {
         var queue: [(folderID: String, pathPrefix: String)] = [(folderID, pathPrefix)]
         while !queue.isEmpty {
@@ -179,7 +206,7 @@ struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
                     continue
                 }
                 let path = current.pathPrefix + "/" + name
-                visit(file, path)
+                visit(file, path, current.folderID)
                 if file.isFolder {
                     queue.append((file.id, path))
                 }
