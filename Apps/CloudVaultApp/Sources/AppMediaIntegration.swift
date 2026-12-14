@@ -25,6 +25,7 @@ enum MediaViewerLimits {
 ///   블록 캐시로 스트리밍합니다. 전체 파일을 먼저 내려받지 않습니다.
 /// - 그 밖의 파일은 QuickLook용으로 복호화한 임시 파일을 하나만 만들고,
 ///   다음 파일을 열거나 로그아웃할 때 지웁니다.
+/// - 사진 앱 저장은 `AppPhotoSaveIntegration.swift`가 맡습니다.
 ///
 /// 활동 로그에는 종류·걸린 시간·오류 영역/코드만 남깁니다. 파일 이름과
 /// Drive 식별자는 로그와 오류 문구에 넣지 않습니다.
@@ -52,10 +53,11 @@ extension AppServiceIntegration {
                     renditionPixelSize: renditionPixelSize
                 )
             },
-            saveToPhotos: { _ in
-                // 사진 앱 저장은 아직 연결하지 않았습니다. 조용히 성공한 것처럼
-                // 보이지 않도록 안내 문구를 던집니다.
-                throw MediaActionUserError(message: "사진 앱에 저장하는 기능은 아직 준비 중이에요.")
+            saveToPhotos: { [weak self] item in
+                guard let self else {
+                    throw MediaActionUserError(message: "사진 앱에 저장하지 못했어요. 다시 시도해 주세요.")
+                }
+                try await saveItemToPhotos(item)
             },
             localFileURL: { [weak self] item in
                 guard let self else { return nil }
@@ -216,6 +218,7 @@ extension AppServiceIntegration {
         previewFileTask?.task.cancel()
         previewFileTask = nil
         Self.removePreviewFiles()
+        Self.removePhotoExportFiles()
     }
 }
 

@@ -52,6 +52,7 @@ targets:
         LSRequiresIPhoneOS: true
         NSCameraUsageDescription: 복구 키트 QR 코드를 스캔하기 위해 카메라를 사용합니다.
         NSFaceIDUsageDescription: CloudVault 잠금을 풀기 위해 Face ID로 본인 확인을 합니다.
+        NSPhotoLibraryAddUsageDescription: 보관함의 사진과 동영상을 사진 앱에 저장하기 위해 사진 추가 권한을 사용합니다.
         # 동영상·오디오는 앱 안의 127.0.0.1 프록시(토큰 보호)를 거쳐 재생합니다.
         # AVPlayer가 이 루프백 http 주소를 열 수 있게 로컬 네트워킹만 허용합니다.
         NSAppTransportSecurity:

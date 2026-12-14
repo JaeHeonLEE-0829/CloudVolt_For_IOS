@@ -51,14 +51,14 @@ public struct MediaViewerView: View {
                     if let item = viewModel.currentItem, item.kind == .image || item.kind == .video {
                         Button {
                             Task {
-                                await viewModel.saveToPhotos()
-                                if viewModel.errorMessage == nil {
+                                if await viewModel.saveToPhotos() {
                                     showsSavedNotice = true
                                 }
                             }
                         } label: {
                             Label("사진 앱에 저장", systemImage: "square.and.arrow.down")
                         }
+                        .disabled(viewModel.isSavingToPhotos)
                         .accessibilityLabel("사진 앱에 저장")
                     }
                     if let shareURL {
@@ -77,6 +77,13 @@ public struct MediaViewerView: View {
                         .background(.regularMaterial, in: Capsule())
                         .padding(.top, 12)
                         .accessibilityLabel("내용을 불러오는 중")
+                } else if viewModel.isSavingToPhotos {
+                    ProgressView("사진 앱에 저장하는 중…")
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(.regularMaterial, in: Capsule())
+                        .padding(.top, 12)
+                        .accessibilityLabel("사진 앱에 저장하는 중")
                 }
             }
             .alert("문제가 생겼어요", isPresented: errorPresented) {

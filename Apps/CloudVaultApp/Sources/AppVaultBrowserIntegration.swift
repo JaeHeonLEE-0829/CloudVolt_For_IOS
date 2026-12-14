@@ -64,7 +64,7 @@ extension AppServiceIntegration {
     func makeBrowserActions() -> BrowserActions {
         let service = browserService()
         let index = nameIndex()
-        return BrowserActions(
+        var actions = BrowserActions(
             loadItems: {
                 let items = try await service.loadItems()
                 // 검색 색인을 실목록과 함께 갱신합니다. 색인 실패가
@@ -117,6 +117,11 @@ extension AppServiceIntegration {
                 return await openDownloadLocation(record)
             }
         )
+        // 전체 순회가 끝나기 전에도 연 폴더는 바로 보이게 합니다.
+        actions.loadFolderItems = { folderID, path in
+            try await service.loadFolderItems(folderID: folderID, path: path)
+        }
+        return actions
     }
 
     /// 검색 뷰 모델입니다. 실제 이름 색인에 연결됩니다.

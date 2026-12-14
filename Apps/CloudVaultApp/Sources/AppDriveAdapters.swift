@@ -173,6 +173,36 @@ struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
         return (rootID, items)
     }
 
+    /// 폴더 하나의 직속 항목만 조회합니다(재귀하지 않습니다).
+    ///
+    /// 전체 순회가 끝나기 전에 사용자가 연 폴더를 바로 보여 주기 위한
+    /// 경로입니다. 경로와 이름 규칙은 `browserItems`와 같습니다.
+    /// - Parameter path: 폴더의 평문 경로입니다. 루트는 `/`입니다.
+    func directItems(folderID: String, path: String) async throws -> [VaultBrowserItem] {
+        let files = try await client.listAllFiles(
+            options: DriveListOptions(parentID: folderID, trashed: false)
+        )
+        let pathPrefix = path == VaultPath.root ? "" : path
+        return files.compactMap { file in
+            guard let name = try? crypt.decryptName(file.name) else {
+                return nil
+            }
+            let itemPath = pathPrefix + "/" + name
+            let plainBytes = file.isFolder
+                ? 0
+                : (file.size.flatMap { try? VaultCrypt.plainSize(cipherSize: Int($0)) } ?? 0)
+            return VaultBrowserItem(
+                id: file.id,
+                name: VaultPath.lastComponent(of: itemPath),
+                isDirectory: file.isFolder,
+                size: Int64(plainBytes),
+                modifiedAt: file.modifiedTime,
+                parentID: folderID,
+                path: itemPath
+            )
+        }
+    }
+
     /// 보관함 폴더 경로 목록입니다(루트 제외, `/사진/2026` 형태).
     func folderPaths() async throws -> [String] {
         var paths: [String] = []

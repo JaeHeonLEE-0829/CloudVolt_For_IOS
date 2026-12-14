@@ -54,6 +54,11 @@ struct BrowserContentView: View {
                 await viewModel.refreshItems()
             }
         }
+        .task(id: viewModel.currentPath) {
+            // 전체 목록이 아직 이 폴더에 닿지 않았으면 이 폴더만 바로
+            // 불러옵니다. 큰 보관함에서 끝없이 기다리지 않게 합니다.
+            viewModel.loadCurrentFolderIfNeeded()
+        }
         .searchable(text: $searchText, prompt: "현재 폴더에서 찾기")
         .toolbar { toolbarContent }
         .overlay(alignment: .bottom) {
@@ -167,29 +172,46 @@ struct BrowserContentView: View {
 
     // MARK: - 내용
 
+    /// 보여 줄 항목이 없을 때의 화면입니다(불러오는 중·실패·빈 폴더).
     @ViewBuilder
-    var content: some View {
-        if filteredGroups.allSatisfy(\.items.isEmpty) {
-            if viewModel.isLoadingItems {
-                VStack(spacing: 14) {
-                    ProgressView()
-                    Text("보관함을 불러오는 중이에요…")
-                        .foregroundStyle(.secondary)
+    var emptyContent: some View {
+        switch viewModel.emptyFolderState {
+        case .loading:
+            VStack(spacing: 14) {
+                ProgressView()
+                Text(viewModel.loadingFolderMessage)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .failed:
+            ContentUnavailableView {
+                Label("불러오지 못했어요", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text("이 폴더를 불러오지 못했어요. 연결을 확인하고 다시 시도해 주세요.")
+            } actions: {
+                Button("다시 시도") {
+                    Task { await viewModel.refreshCurrentFolder() }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ContentUnavailableView {
-                    Label("빈 폴더", systemImage: "folder")
-                } description: {
-                    Text("이 폴더에는 아직 항목이 없어요.")
-                } actions: {
-                    if !viewModel.showsSampleDataBanner {
-                        Button("다시 불러오기") {
-                            Task { await viewModel.refreshItems() }
-                        }
+            }
+        case .empty:
+            ContentUnavailableView {
+                Label("빈 폴더", systemImage: "folder")
+            } description: {
+                Text("이 폴더에는 아직 항목이 없어요.")
+            } actions: {
+                if !viewModel.showsSampleDataBanner {
+                    Button("다시 불러오기") {
+                        Task { await viewModel.refreshCurrentFolder() }
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    var content: some View {
+        if filteredGroups.allSatisfy(\.items.isEmpty) {
+            emptyContent
         } else {
             // 선택 모드에서는 스크롤을 잠그고 드래그 사각형으로
             // 범위 선택합니다. 선택을 마치면 다시 스크롤할 수 있어요.
@@ -298,7 +320,7 @@ struct BrowserContentView: View {
             }
         }
         .listStyle(.plain)
-        .refreshable { await viewModel.refreshItems() }
+        .refreshable { await viewModel.refreshCurrentFolder() }
         .scrollDisabled(viewModel.selection.isSelectionMode)
     }
 
@@ -322,7 +344,7 @@ struct BrowserContentView: View {
             }
             .padding()
         }
-        .refreshable { await viewModel.refreshItems() }
+        .refreshable { await viewModel.refreshCurrentFolder() }
         .scrollDisabled(viewModel.selection.isSelectionMode)
     }
 
@@ -355,7 +377,7 @@ struct BrowserContentView: View {
                     .foregroundStyle(CloudVaultDesignTokens.primaryAccent)
                     .accessibilityHidden(true)
             }
-            itemIcon(item, size: 32)
+            rowLeadingIcon(item)
             itemTitleBlock(item)
             Spacer()
             if viewModel.recentDownload(for: item) != nil {

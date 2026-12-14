@@ -114,6 +114,8 @@ public final class MediaViewModel {
     public private(set) var errorMessage: String?
     /// 현재 항목 내용을 불러오는 중인지 여부입니다.
     public private(set) var isLoading = false
+    /// 사진 앱에 저장하는 중인지 여부입니다. 큰 동영상은 몇 분이 걸릴 수 있습니다.
+    public private(set) var isSavingToPhotos = false
     /// 텍스트 뷰어 내용입니다.
     public private(set) var textContent: String?
     /// PDF 뷰어 데이터입니다.
@@ -366,19 +368,27 @@ public final class MediaViewModel {
     }
 
     /// 현재 사진·동영상을 사진 앱에 저장합니다.
-    public func saveToPhotos() async {
-        guard let item = currentItem else {
-            return
+    ///
+    /// 실제로 저장됐을 때만 `true`를 돌려줍니다. 화면은 이 값으로만 "저장했어요"를
+    /// 띄워야 합니다. 저장이 도는 동안 다시 누른 요청은 무시합니다.
+    @discardableResult
+    public func saveToPhotos() async -> Bool {
+        guard let item = currentItem, !isSavingToPhotos else {
+            return false
         }
+        isSavingToPhotos = true
+        defer { isSavingToPhotos = false }
         do {
             try await actions.saveToPhotos(item)
+            return true
         } catch is CancellationError {
-            return
+            return false
         } catch {
             errorMessage = Self.userMessage(
                 for: error,
                 fallback: "사진 앱에 저장하지 못했어요. 사진 접근 권한을 확인해 주세요."
             )
+            return false
         }
     }
 
