@@ -479,7 +479,6 @@ final class DriveClientErrorAndUploadTests: XCTestCase {
         XCTAssertTrue(query["fields"]?.contains("explicitlyTrashed") == true)
     }
 
-
     func testTrashRestoreAndPermanentDeleteRequests() async throws {
         let transport = MockTransport(responses: [
             jsonResponse(200, #"{"id":"file-1","name":"encrypted","mimeType":"text/plain","trashed":true}"#),

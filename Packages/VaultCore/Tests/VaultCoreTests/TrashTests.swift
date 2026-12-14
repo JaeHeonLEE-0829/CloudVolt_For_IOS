@@ -239,7 +239,6 @@ final class TrashEngineTests: XCTestCase {
         XCTAssertTrue(service.restoredIDs.isEmpty)
     }
 
-
     func testListingExcludesItemsOutsideVault() async throws {
         let service = MockTrashService()
         let vaultFile = try encryptedFile(
@@ -280,7 +279,7 @@ final class TrashEngineTests: XCTestCase {
         XCTAssertEqual(Set(service.deletedIDs), ["file-1", "file-2"])
     }
 
-    func testDeletePermanentlyBlocksOutsideVaultItem() async throws {
+    func testDeletePermanentlyBlocksOutsideVaultItem() async {
         let service = MockTrashService()
         let engine = VaultTrashEngine(service: service, crypt: crypt, vaultRootID: vaultRootID)
         let outsideItem = VaultTrashItem(

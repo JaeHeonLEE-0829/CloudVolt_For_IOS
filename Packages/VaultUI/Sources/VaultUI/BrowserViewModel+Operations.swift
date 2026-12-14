@@ -34,13 +34,12 @@ public extension BrowserViewModel {
         isLoadingItems = true
         defer { isLoadingItems = false }
         do {
-            let loadedItems: [VaultBrowserItem]?
-            if let loadProgressively = actions.loadItemsProgressively {
-                loadedItems = try await loadProgressively { [weak self] partialItems in
+            let loadedItems = if let loadProgressively = actions.loadItemsProgressively {
+                try await loadProgressively { [weak self] partialItems in
                     await self?.applyPartialItems(partialItems)
                 }
             } else {
-                loadedItems = try await actions.loadItems()
+                try await actions.loadItems()
             }
             guard let items = loadedItems else {
                 return
