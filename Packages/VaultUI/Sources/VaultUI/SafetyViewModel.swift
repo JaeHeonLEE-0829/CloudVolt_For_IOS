@@ -69,6 +69,11 @@ public struct SafetyActions: Sendable {
     /// 다시 실행해 종료 7일 전·종료일 예약을 갱신하세요.
     public var saveSubscriptionExpiryDate: @Sendable (_ expiryDate: Date?) async throws
         -> SafetySubscriptionStatus
+    /// 기기 안에 남는 활동 로그를 지웁니다(이슈 #7).
+    public var clearActivityLog: @Sendable () async -> Void
+    /// 최신 릴리즈와 비교한 새 버전 안내 문구를 돌려줍니다(이슈 #6).
+    /// 실패해도 오류를 던지지 않고 안내 문구로 알립니다.
+    public var loadUpdateStatus: @Sendable () async -> String
 
     public init(
         loadSnapshots: @escaping @Sendable () async throws -> [SafetySnapshot] = { [] },
@@ -95,7 +100,11 @@ public struct SafetyActions: Sendable {
         saveSubscriptionExpiryDate: @escaping @Sendable (Date?) async throws
             -> SafetySubscriptionStatus = { expiryDate in
                 SafetySubscriptionStatus(endsAt: expiryDate)
-            }
+            },
+        clearActivityLog: @escaping @Sendable () async -> Void = {},
+        loadUpdateStatus: @escaping @Sendable () async -> String = {
+            "새 버전을 확인하지 못했어요."
+        }
     ) {
         self.loadSnapshots = loadSnapshots
         self.createSnapshot = createSnapshot
@@ -110,6 +119,8 @@ public struct SafetyActions: Sendable {
         self.cancelDecryptedBackup = cancelDecryptedBackup
         self.logout = logout
         self.saveSubscriptionExpiryDate = saveSubscriptionExpiryDate
+        self.clearActivityLog = clearActivityLog
+        self.loadUpdateStatus = loadUpdateStatus
     }
 
     /// 목 액션입니다. 실제 파일·계정에 닿지 않고 예시 데이터만 돌려줍니다.
@@ -384,6 +395,9 @@ public final class SafetyViewModel {
     public private(set) var decryptedBackupConflictPolicy: TransferConflictPolicy = .keepBoth
     public private(set) var errorMessage: String?
     public private(set) var statusMessage: String?
+    /// 새 버전 확인 결과 안내 문구입니다. 확인 전에는 `nil`입니다.
+    public private(set) var updateStatusText: String?
+    public private(set) var isCheckingForUpdate = false
 
     @ObservationIgnored
     private let actions: SafetyActions
@@ -446,6 +460,21 @@ public final class SafetyViewModel {
         } catch {
             errorMessage = Self.koreanMessage(for: error, fallback: "진단 리포트를 공유하지 못했어요.")
         }
+    }
+
+    /// 기기 안에 남는 활동 로그를 지우고 미리보기를 비웁니다.
+    public func clearActivityLog() async {
+        await actions.clearActivityLog()
+        diagnosticReportText = nil
+        statusMessage = "활동 로그를 지웠어요."
+    }
+
+    /// 최신 릴리즈를 확인해 새 버전 안내 문구를 채웁니다.
+    public func checkForUpdate() async {
+        guard !isCheckingForUpdate else { return }
+        isCheckingForUpdate = true
+        defer { isCheckingForUpdate = false }
+        updateStatusText = await actions.loadUpdateStatus()
     }
 
     /// 전체 복호화 백업 계획을 불러옵니다.

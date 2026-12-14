@@ -33,6 +33,7 @@ public struct SafetyView: View {
             subscriptionSection
             snapshotSection
             diagnosticSection
+            updateSection
             decryptedBackupSection
             lockSection
             appearanceSection
@@ -166,10 +167,10 @@ public struct SafetyView: View {
                 ShareLink(item: report) {
                     Label("진단 리포트 공유", systemImage: "square.and.arrow.up")
                 }
-                Button {
-                    Task { await viewModel.shareDiagnosticReport() }
+                Button(role: .destructive) {
+                    Task { await viewModel.clearActivityLog() }
                 } label: {
-                    Label("공유 경계로 보내기", systemImage: "paperplane")
+                    Label("활동 로그 지우기", systemImage: "trash")
                 }
             }
             Button {
@@ -193,7 +194,35 @@ public struct SafetyView: View {
         } header: {
             Text("문제 해결 · 진단 리포트")
         } footer: {
-            Text("비밀번호·토큰·Drive ID·암호화 파일명은 자동으로 가려진 상태로만 공유돼요.")
+            Text("앱이 한 일의 마스킹된 활동 로그가 함께 들어가요. 비밀번호·토큰·Drive ID·파일 이름은 자동으로 가려진 상태로만 공유돼요.")
+        }
+    }
+
+    // MARK: - 앱 업데이트
+
+    private var updateSection: some View {
+        Section {
+            if let updateStatusText = viewModel.updateStatusText {
+                Label(updateStatusText, systemImage: "arrow.down.circle")
+                    .accessibilityLabel(updateStatusText)
+            }
+            Button {
+                Task { await viewModel.checkForUpdate() }
+            } label: {
+                if viewModel.isCheckingForUpdate {
+                    HStack(spacing: 12) {
+                        ProgressView()
+                        Text("새 버전을 확인하고 있어요.")
+                    }
+                } else {
+                    Label("새 버전 확인", systemImage: "arrow.triangle.2.circlepath")
+                }
+            }
+            .disabled(viewModel.isCheckingForUpdate)
+        } header: {
+            Text("앱 업데이트")
+        } footer: {
+            Text("최신 릴리즈가 있는지 하루 한 번까지만 확인해요. 설치는 AltStore 같은 서명 도구로 해 주세요.")
         }
     }
 

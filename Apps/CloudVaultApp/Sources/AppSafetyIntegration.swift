@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 import VaultAppleAdapters
 import VaultCore
 import VaultUI
@@ -24,18 +25,20 @@ final class AppSafetyIntegration {
     @ObservationIgnored
     private let biometricAdapter = BiometricLockAdapter()
     @ObservationIgnored
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
     @ObservationIgnored
-    private let services: AppServiceIntegration
+    let services: AppServiceIntegration
     @ObservationIgnored
     private let extensionIntegration: AppExtensionIntegration
 
-    private enum DefaultsKey {
+    enum DefaultsKey {
         static let biometricLockEnabled = "safety.biometricLockEnabled"
         static let autoLockInterval = "safety.autoLockInterval"
         static let theme = "safety.theme"
         static let fontSize = "safety.fontSize"
         static let noteAutoHideSeconds = "safety.noteAutoHideSeconds"
+        static let lastUpdateCheckAt = "update.lastCheckedAt"
+        static let lastKnownReleaseTag = "update.lastKnownReleaseTag"
     }
 
     init(
@@ -72,52 +75,41 @@ final class AppSafetyIntegration {
         let services = services
         let extensionIntegration = extensionIntegration
         return SafetyActions(
-            loadSnapshots: { [weak self] in
-                try await self?.loadSnapshots() ?? []
-            },
-            createSnapshot: { [weak self] in
-                try await self?.createSnapshot() ?? []
-            },
+            loadSnapshots: { [weak self] in try await self?.loadSnapshots() ?? [] },
+            createSnapshot: { [weak self] in try await self?.createSnapshot() ?? [] },
             loadDiagnosticReport: { [weak self] in
-                await self?.makeDiagnosticReport() ?? ""
+                guard let self else { return "" }
+                return await makeDiagnosticReport()
             },
             shareDiagnosticReport: { _ in
                 // 화면의 ShareLink가 실제 공유를 맡습니다. 이 경계는
                 // 마스킹된 텍스트가 UI 밖으로 나가는 지점만 표시합니다.
             },
-            loadSubscriptionStatus: {
-                try await services.loadSubscriptionStatus()
-            },
-            loadDecryptedBackupPlan: {
-                try await services.loadDecryptedBackupPlan()
-            },
+            loadSubscriptionStatus: { try await services.loadSubscriptionStatus() },
+            loadDecryptedBackupPlan: { try await services.loadDecryptedBackupPlan() },
             startDecryptedBackup: {
                 _ = try await services.runDecryptedBackup(
                     conflictPolicy: .keepBoth
                 ) { _ in }
             },
-            saveSettings: { [weak self] newSettings in
-                await self?.applySettings(newSettings)
-            },
-            snoozeSubscriptionAlert: {
-                try await services.snoozeSubscriptionAlert()
-            },
+            saveSettings: { [weak self] newSettings in await self?.applySettings(newSettings) },
+            snoozeSubscriptionAlert: { try await services.snoozeSubscriptionAlert() },
             runDecryptedBackup: { conflictPolicy, progress in
                 try await services.runDecryptedBackup(
                     conflictPolicy: conflictPolicy,
                     progress: progress
                 )
             },
-            cancelDecryptedBackup: {
-                await services.cancelDecryptedBackup()
-            },
+            cancelDecryptedBackup: { await services.cancelDecryptedBackup() },
             logout: {
                 try await services.performLogout(
                     extensionIntegration: extensionIntegration
                 )
             },
-            saveSubscriptionExpiryDate: { expiryDate in
-                try await services.saveSubscriptionExpiryDate(expiryDate)
+            saveSubscriptionExpiryDate: { try await services.saveSubscriptionExpiryDate($0) },
+            clearActivityLog: { await AppActivityLog.store.clear() },
+            loadUpdateStatus: { [weak self] in
+                await self?.checkForUpdate() ?? "새 버전을 확인하지 못했어요."
             }
         )
     }
@@ -172,18 +164,6 @@ final class AppSafetyIntegration {
             now: Date()
         )
         return try loadSnapshots()
-    }
-
-    private func makeDiagnosticReport() -> String {
-        let appVersion = Bundle.main.object(
-            forInfoDictionaryKey: "CFBundleShortVersionString"
-        ) as? String ?? "알 수 없음"
-        return DiagnosticReportBuilder().makeReport(
-            appVersion: appVersion,
-            osVersion: ProcessInfo.processInfo.operatingSystemVersionString,
-            indexState: "확인 전",
-            transferSummary: "공유 업로드 대기 \(pendingShareCount)개"
-        )
     }
 
     func applySettings(_ newSettings: SafetySettings) {

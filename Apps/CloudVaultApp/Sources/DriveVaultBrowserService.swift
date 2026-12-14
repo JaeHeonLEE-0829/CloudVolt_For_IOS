@@ -30,14 +30,27 @@ actor DriveVaultBrowserService {
 
     /// 보관함 항목 전체 목록을 불러와 캐시합니다.
     func loadItems() async throws -> [VaultBrowserItem] {
-        let listing = try await DriveVaultListing(
-            client: makeClient(),
-            crypt: makeCrypt()
-        )
-        let result = try await listing.browserItems()
-        cachedRootFolderID = result.rootFolderID
-        cachedItems = result.items
-        return result.items
+        do {
+            let listing = try await DriveVaultListing(
+                client: makeClient(),
+                crypt: makeCrypt()
+            )
+            let result = try await listing.browserItems()
+            cachedRootFolderID = result.rootFolderID
+            cachedItems = result.items
+            AppActivityLog.log(
+                category: .browser,
+                message: "실제 Drive 보관함 목록 \(result.items.count)개 불러옴"
+            )
+            return result.items
+        } catch {
+            AppActivityLog.logFailure(
+                category: .browser,
+                action: "보관함 목록 불러오기",
+                error: error
+            )
+            throw error
+        }
     }
 
     /// 휴지통 엔진입니다. 보관함 루트 ID가 필요해 목록을 먼저 확보합니다.
@@ -379,4 +392,5 @@ actor DriveVaultBrowserService {
         }
     }
 }
+
 // swiftlint:enable type_body_length function_body_length

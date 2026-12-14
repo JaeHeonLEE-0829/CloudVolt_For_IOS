@@ -31,7 +31,18 @@ final class SetupIntegration {
         let configuration = GoogleOAuthConfiguration(clientID: clientID)
         let authorizer = GoogleOAuthAuthorizer(configuration: configuration)
         self.authorizer = authorizer
-        let tokenSet = try await authorizer.authorize()
+        let tokenSet: OAuthTokenSet
+        do {
+            tokenSet = try await authorizer.authorize()
+        } catch {
+            AppActivityLog.logFailure(
+                category: .auth,
+                action: "Google 로그인",
+                error: error
+            )
+            throw error
+        }
+        AppActivityLog.log(category: .auth, message: "Google 로그인 성공")
         let tokenStore = KeychainOAuthTokenStore(configuration: configuration)
         try await tokenStore.save(tokenSet)
         try await KeychainSecretStore().setSecret(
@@ -57,6 +68,10 @@ final class SetupIntegration {
             saveVaultPasswords: { password, password2 in
                 // File Provider 팩토리가 읽는 공유 Keychain 키
                 // (vault.password/vault.password2)에 저장합니다.
+                AppActivityLog.log(
+                    category: .setup,
+                    message: "복구키트·보관함 비밀번호 저장 시도"
+                )
                 try await self.services.saveVaultPasswords(
                     password: password,
                     password2: password2
@@ -157,6 +172,12 @@ struct CloudVaultRootView: View {
             }
             await extensionIntegration.restoreOnLaunch()
             await safetyIntegration.checkShareQueueHandoff()
+            AppActivityLog.log(
+                category: .app,
+                message: "앱 시작, 인증 상태 "
+                    + (extensionIntegration.isAuthenticated ? "연결됨" : "미연결")
+                    + ", 공유 업로드 대기 \(safetyIntegration.pendingShareCount)개"
+            )
             if extensionIntegration.isAuthenticated {
                 await services.refreshSubscriptionAlerts()
                 await publishFolderSnapshotFromDrive()
@@ -381,4 +402,5 @@ struct CloudVaultApp: App {
         }
     }
 }
+
 // swiftlint:enable type_body_length
