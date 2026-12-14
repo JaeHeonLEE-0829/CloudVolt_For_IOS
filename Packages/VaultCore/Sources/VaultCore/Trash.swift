@@ -227,6 +227,11 @@ public struct VaultTrashEngine: Sendable {
         }
         let totalCount = sorted.count
         let page = Array(sorted.prefix(maximumItemCount))
+        return makeListing(page: page, totalCount: totalCount)
+    }
+
+    /// 정렬·상한 적용이 끝난 페이지로 목록 항목을 만듭니다.
+    private func makeListing(page: [DriveFile], totalCount: Int) -> VaultTrashListing {
         let byID = Dictionary(uniqueKeysWithValues: page.map { ($0.id, $0) })
 
         var items: [VaultTrashItem] = []
@@ -361,6 +366,9 @@ public struct VaultTrashEngine: Sendable {
         }
     }
 
+}
+
+extension VaultTrashEngine {
     private func restoreOne(
         _ item: VaultTrashItem,
         policy: TrashRestorePolicy,
@@ -491,8 +499,7 @@ public struct VaultTrashEngine: Sendable {
             return message
         }
         return "작업 중 문제가 생겼어요. 잠시 후 다시 시도해 주세요."
-    }
-}
+    }}
 
 /// 최근 삭제/복원 마커입니다. (PRD 5.8)
 public struct TrashActivityMarker: Codable, Equatable, Sendable {

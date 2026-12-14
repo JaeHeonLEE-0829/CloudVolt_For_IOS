@@ -152,23 +152,24 @@ struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
                 if let onPartial {
                     await onPartial(items)
                 }
-            }
-        ) { file, path, parentID in
-            let plainBytes = file.isFolder
-                ? 0
-                : (file.size.flatMap { try? VaultCrypt.plainSize(cipherSize: Int($0)) } ?? 0)
-            items.append(
-                VaultBrowserItem(
-                    id: file.id,
-                    name: VaultPath.lastComponent(of: path),
-                    isDirectory: file.isFolder,
-                    size: Int64(plainBytes),
-                    modifiedAt: file.modifiedTime,
-                    parentID: parentID,
-                    path: path
+            },
+            visit: { file, path, parentID in
+                let plainBytes = file.isFolder
+                    ? 0
+                    : (file.size.flatMap { try? VaultCrypt.plainSize(cipherSize: Int($0)) } ?? 0)
+                items.append(
+                    VaultBrowserItem(
+                        id: file.id,
+                        name: VaultPath.lastComponent(of: path),
+                        isDirectory: file.isFolder,
+                        size: Int64(plainBytes),
+                        modifiedAt: file.modifiedTime,
+                        parentID: parentID,
+                        path: path
+                    )
                 )
-            )
-        }
+            }
+        )
         return (rootID, items)
     }
 
