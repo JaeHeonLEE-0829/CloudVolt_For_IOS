@@ -1,0 +1,168 @@
+import SwiftUI
+#if canImport(AVKit)
+    import AVFoundation
+    import AVKit
+#endif
+
+#if canImport(AVKit)
+    /// 스트리밍 URL로 만든 `AVPlayer`를 `MediaViewModel` 상태에 맞춰 움직입니다.
+    ///
+    /// 동영상·오디오 플레이어 뷰가 함께 씁니다. 재생 위치는 플레이어가 0.5초마다
+    /// 뷰 모델에 알려주고(`syncPlaybackPosition`), 재생·일시정지·속도·시크는
+    /// 뷰 모델 상태가 바뀔 때 뷰가 이 객체의 메서드를 불러 플레이어에 전합니다.
+    @MainActor
+    @Observable
+    final class MediaStreamPlayer {
+        /// 현재 플레이어입니다. 스트리밍 URL이 없으면 `nil`입니다.
+        private(set) var player: AVPlayer?
+
+        @ObservationIgnored
+        private var timeObserver: Any?
+        @ObservationIgnored
+        private weak var boundViewModel: MediaViewModel?
+        /// 항목이 바뀐 뒤 늦게 도착한 이전 플레이어의 콜백을 버리는 데 씁니다.
+        @ObservationIgnored
+        private var generation = 0
+
+        /// 스트리밍 URL로 플레이어를 만들고 길이와 이어보기 위치를 맞춥니다.
+        /// URL이 `nil`이면 이전 플레이어만 정리합니다.
+        func prepare(url: URL?, viewModel: MediaViewModel) async {
+            teardown()
+            guard let url else {
+                return
+            }
+            let currentGeneration = generation
+            boundViewModel = viewModel
+            Self.activatePlaybackAudioSession()
+            let newPlayer = AVPlayer(url: url)
+            player = newPlayer
+            timeObserver = newPlayer.addPeriodicTimeObserver(
+                forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
+                queue: .main
+            ) { [weak self] time in
+                let seconds = time.seconds
+                Task { @MainActor [weak self] in
+                    self?.playerDidAdvance(to: seconds, generation: currentGeneration)
+                }
+            }
+            do {
+                let duration = try await newPlayer.currentItem?.asset.load(.duration)
+                guard currentGeneration == generation else {
+                    return
+                }
+                if let duration, duration.isNumeric {
+                    viewModel.duration = duration.seconds
+                }
+            } catch {
+                guard currentGeneration == generation, !(error is CancellationError) else {
+                    return
+                }
+                let nsError = error as NSError
+                viewModel.reportPlaybackFailure(
+                    errorDomain: nsError.domain,
+                    errorCode: nsError.code
+                )
+                return
+            }
+            if viewModel.position > 0 {
+                await newPlayer.seek(to: CMTime(seconds: viewModel.position, preferredTimescale: 600))
+            }
+            guard currentGeneration == generation else {
+                return
+            }
+            if viewModel.isPlaying {
+                newPlayer.play()
+                newPlayer.rate = Float(viewModel.preferences.rate)
+            }
+        }
+
+        /// 뷰 모델의 재생 여부를 플레이어에 전합니다.
+        ///
+        /// 끝까지 재생한 뒤 다시 재생하면 뷰 모델 위치가 0으로 돌아가므로,
+        /// 플레이어 시간과 1초 넘게 다르면 먼저 그 위치로 옮깁니다.
+        func setPlaying(_ isPlaying: Bool, viewModel: MediaViewModel) {
+            guard let player else {
+                return
+            }
+            guard isPlaying else {
+                player.pause()
+                return
+            }
+            let playerSeconds = player.currentTime().seconds
+            if !playerSeconds.isFinite || abs(playerSeconds - viewModel.position) > 1 {
+                player.seek(
+                    to: CMTime(seconds: viewModel.position, preferredTimescale: 600)
+                )
+            }
+            player.play()
+            player.rate = Float(viewModel.preferences.rate)
+        }
+
+        /// 재생 중일 때만 속도를 바로 반영합니다.
+        func setRate(_ rate: Double, isPlaying: Bool) {
+            if isPlaying {
+                player?.rate = Float(rate)
+            }
+        }
+
+        /// 사용자가 시크한 위치로 플레이어를 옮깁니다.
+        func seek(to seconds: TimeInterval) {
+            player?.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
+        }
+
+        /// 플레이어를 멈추고 시간 관찰을 해제합니다.
+        func teardown() {
+            generation += 1
+            if let timeObserver, let player {
+                player.removeTimeObserver(timeObserver)
+            }
+            timeObserver = nil
+            player?.pause()
+            player = nil
+            boundViewModel = nil
+        }
+
+        private func playerDidAdvance(to seconds: TimeInterval, generation: Int) {
+            guard generation == self.generation else {
+                return
+            }
+            boundViewModel?.syncPlaybackPosition(seconds)
+        }
+
+        /// 무음 스위치가 켜져 있어도 소리가 나도록 재생 세션으로 바꿉니다.
+        private static func activatePlaybackAudioSession() {
+            #if os(iOS)
+                let session = AVAudioSession.sharedInstance()
+                try? session.setCategory(.playback, mode: .default)
+                try? session.setActive(true)
+            #endif
+        }
+    }
+
+    extension View {
+        /// 뷰 모델의 스트리밍 URL·재생 상태 변화를 실제 플레이어에 연결합니다.
+        func mediaStreamPlayback(
+            viewModel: MediaViewModel,
+            streamPlayer: MediaStreamPlayer
+        ) -> some View {
+            task(id: viewModel.currentStreamURL) {
+                await streamPlayer.prepare(
+                    url: viewModel.currentStreamURL,
+                    viewModel: viewModel
+                )
+            }
+            .onChange(of: viewModel.isPlaying) { _, isPlaying in
+                streamPlayer.setPlaying(isPlaying, viewModel: viewModel)
+            }
+            .onChange(of: viewModel.preferences.rate) { _, rate in
+                streamPlayer.setRate(rate, isPlaying: viewModel.isPlaying)
+            }
+            .onChange(of: viewModel.seekCount) { _, _ in
+                streamPlayer.seek(to: viewModel.position)
+            }
+            .onDisappear {
+                streamPlayer.teardown()
+            }
+        }
+    }
+#endif

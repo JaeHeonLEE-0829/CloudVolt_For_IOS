@@ -93,6 +93,7 @@ struct CloudVaultRootView: View {
     @State private var searchViewModel: SearchViewModel
     @State private var trashViewModel: TrashViewModel
     @State private var transferViewModel: TransferViewModel
+    @State private var mediaViewModel: MediaViewModel
     @State private var presentation = RootPresentationState()
 
     @Environment(\.scenePhase) private var scenePhase
@@ -129,6 +130,10 @@ struct CloudVaultRootView: View {
         _searchViewModel = State(initialValue: services.makeSearchViewModel())
         _trashViewModel = State(initialValue: services.makeTrashViewModel())
         _transferViewModel = State(initialValue: services.makeTransferViewModel())
+        // 파일을 눌렀을 때 뜨는 인앱 뷰어도 실제 보관함에서 내용을 읽습니다.
+        _mediaViewModel = State(
+            initialValue: MediaViewModel(actions: services.makeMediaActions())
+        )
     }
 
     private var showsSafetyBinding: Binding<Bool> {
@@ -228,6 +233,7 @@ struct CloudVaultRootView: View {
                 searchViewModel: searchViewModel,
                 trashViewModel: trashViewModel,
                 transferViewModel: transferViewModel,
+                mediaViewModel: mediaViewModel,
                 playbackCacheActions: services.makePlaybackCacheActions()
             )
             .overlay(alignment: .bottomTrailing) {

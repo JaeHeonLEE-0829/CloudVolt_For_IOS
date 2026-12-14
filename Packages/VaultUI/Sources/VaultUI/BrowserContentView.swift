@@ -15,6 +15,8 @@ struct BrowserItemFramePreferenceKey: PreferenceKey {
 struct BrowserContentView: View {
     @Bindable var viewModel: BrowserViewModel
     @Bindable var searchViewModel: SearchViewModel
+    /// 인앱 미디어 뷰어 뷰 모델입니다. 루트가 실연동 액션으로 만들어 넘깁니다.
+    @Bindable var mediaViewModel: MediaViewModel
     @Binding var showsInspector: Bool
     var onJump: (SearchJumpTarget) -> Void
 
@@ -25,7 +27,6 @@ struct BrowserContentView: View {
     @State var renameText = ""
     @State var hoveredItem: VaultBrowserItem?
     @State var showsSearch = false
-    @State var mediaViewModel = MediaViewModel()
     @State var showsMediaViewer = false
     @State var destinationRequest: MoveDestinationRequest?
     @State var itemFrames: [String: CGRect] = [:]
