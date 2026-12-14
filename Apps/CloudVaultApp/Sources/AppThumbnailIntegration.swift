@@ -18,10 +18,7 @@ extension AppServiceIntegration {
         renditionPixelSize: Int
     ) async throws -> Data? {
         // 실목록 연동 전 목 항목은 Drive에 없으므로 건너뜁니다.
-        guard !item.isDirectory, !item.id.hasPrefix("mock-") else {
-            return nil
-        }
-        guard item.kind == .image || item.kind == .video else {
+        guard !item.isDirectory, !item.id.hasPrefix("mock-"), item.kind == .image || item.kind == .video else {
             return nil
         }
         let key = AppThumbnailCache.key(
