@@ -16,7 +16,7 @@ settings:
     CODE_SIGNING_ALLOWED: NO
     CODE_SIGNING_REQUIRED: NO
     CODE_SIGN_IDENTITY: ""
-    CLOUDVAULT_OAUTH_REVERSED_CLIENT_ID: com.googleusercontent.apps.placeholder
+    CLOUDVAULT_OAUTH_REVERSED_CLIENT_ID: com.googleusercontent.apps.885020979950-920hk58gqbp2hm6pall80geojqggsc2b
 packages:
   VaultCrypto:
     path: Packages/VaultCrypto
