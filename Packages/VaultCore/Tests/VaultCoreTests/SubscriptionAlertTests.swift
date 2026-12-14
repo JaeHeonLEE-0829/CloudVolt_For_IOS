@@ -116,14 +116,17 @@ final class SubscriptionAlertTests: XCTestCase {
         XCTAssertEqual(overQuota.alert, .overQuota)
         XCTAssertTrue(overQuota.shouldNotifyImmediately)
 
-        // 해소되면 예약이 비워집니다.
+        // 해소되면 예약이 비워집니다. 종료일은 기록이 원본이므로,
+        // 사용자가 종료일을 지운 상태(기록의 종료일 없음)로 평가합니다.
+        var clearedRecord = overQuota.updatedRecord
+        clearedRecord.expiryDate = nil
         let resolved = planner.decide(
             state: SubscriptionState(
                 expiryDate: nil,
                 totalQuotaBytes: 200,
                 usedQuotaBytes: 150
             ),
-            previous: overQuota.updatedRecord,
+            previous: clearedRecord,
             now: now,
             calendar: calendar
         )
