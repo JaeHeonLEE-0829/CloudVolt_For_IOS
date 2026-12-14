@@ -152,6 +152,7 @@ public func makeSubscriptionNotificationScheduler() -> any SubscriptionNotificat
             let actionIdentifier = response.actionIdentifier
             let onSnoozeTomorrow = onSnoozeTomorrow
             let onOpen = onOpen
+            let completionBox = SendableBox(completionHandler)
             Task {
                 let snoozeID = SubscriptionNotificationRequest.snoozeActionIdentifier
                 if actionIdentifier == snoozeID {
@@ -159,10 +160,22 @@ public func makeSubscriptionNotificationScheduler() -> any SubscriptionNotificat
                 } else if actionIdentifier == UNNotificationDefaultActionIdentifier {
                     await onOpen()
                 }
-                completionHandler()
+                completionBox.value()
             }
         }
     }
 
     extension SubscriptionNotificationDelegate: UNUserNotificationCenterDelegate {}
+
+    /// `@Sendable`이 아닌 완료 핸들러를 `Task`로 넘기기 위한 박스입니다.
+    ///
+    /// 알림 센터 완료 핸들러는 프레임워크가 스레드 안전하게 호출할 수
+    /// 있는 값이라, 캡처 자체는 안전합니다.
+    private final class SendableBox<Value>: @unchecked Sendable {
+        let value: Value
+
+        init(_ value: Value) {
+            self.value = value
+        }
+    }
 #endif
