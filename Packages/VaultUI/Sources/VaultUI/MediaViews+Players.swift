@@ -121,14 +121,14 @@ struct AudioPlayerView: View {
             MediaPlaybackControls(viewModel: viewModel, showsTrackMenus: true)
                 .frame(maxWidth: horizontalSizeClass == .regular ? 560 : .infinity)
         }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .task(id: viewModel.currentItem?.id) {
             artworkData = nil
             if let item = viewModel.currentItem {
                 artworkData = await viewModel.thumbnailData(for: item, renditionPixelSize: ThumbnailRenditionSize.primary.pixelSize)
             }
         }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         #if canImport(AVKit)
             .mediaStreamPlayback(viewModel: viewModel, streamPlayer: streamPlayer)
         #endif
