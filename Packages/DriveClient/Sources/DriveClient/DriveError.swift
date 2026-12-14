@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+    import FoundationNetworking
+#endif
 
 /// Google Drive API 오류 분류입니다.
 ///
@@ -20,6 +23,8 @@ public enum DriveError: Error, Equatable, Sendable, LocalizedError {
     case unexpectedStatus(statusCode: Int)
     /// 네트워크 연결 실패 등 전송 계층 오류.
     case networkUnavailable
+    /// 연결은 있었지만 요청이 중간에 끊긴 전송 계층 오류(시간 초과·연결 끊김 등).
+    case connectionInterrupted
     /// 응답 형식이 예상과 다릅니다(예: 업로드 세션 주소 누락).
     case invalidResponse
     /// 응답 JSON을 해석하지 못했습니다.
@@ -30,7 +35,7 @@ public enum DriveError: Error, Equatable, Sendable, LocalizedError {
     /// 자동 재시도가 의미 있는 오류인지 여부입니다.
     public var isRetryable: Bool {
         switch self {
-        case .rateLimited, .serverError, .networkUnavailable:
+        case .rateLimited, .serverError, .networkUnavailable, .connectionInterrupted:
             true
         default:
             false
@@ -60,7 +65,7 @@ public enum DriveError: Error, Equatable, Sendable, LocalizedError {
             404
         case let .serverError(statusCode, _), let .unexpectedStatus(statusCode):
             statusCode
-        case .networkUnavailable, .invalidResponse, .decodingFailed, .invalidRequest:
+        case .networkUnavailable, .connectionInterrupted, .invalidResponse, .decodingFailed, .invalidRequest:
             nil
         }
     }
@@ -83,10 +88,30 @@ public enum DriveError: Error, Equatable, Sendable, LocalizedError {
             "Google Drive 요청을 처리하지 못했습니다."
         case .networkUnavailable:
             "네트워크에 연결할 수 없습니다. 연결 상태를 확인해 주세요."
+        case .connectionInterrupted:
+            "요청이 중간에 끊겼습니다. 다시 시도해 주세요."
         case .invalidResponse, .decodingFailed:
             "Google Drive 응답을 해석하지 못했습니다."
         case .invalidRequest:
             "Google Drive 요청이 올바르지 않습니다."
+        }
+    }
+
+    /// 전송 계층 오류를 분류합니다. 원문에는 주소 등이 섞일 수 있어 코드만 봅니다.
+    ///
+    /// 기기가 오프라인인 경우(`networkUnavailable`)와 연결이 중간에 끊긴
+    /// 경우(`connectionInterrupted`)를 구분해, 온라인인데 끊긴 상황을
+    /// "연결 안 됨"으로 안내하지 않습니다. 취소는 호출 쪽에서
+    /// `CancellationError`로 따로 처리합니다.
+    static func classify(transportError error: Error) -> DriveError {
+        guard let urlError = error as? URLError else {
+            return .networkUnavailable
+        }
+        switch urlError.code {
+        case .networkConnectionLost, .timedOut, .cannotConnectToHost:
+            return .connectionInterrupted
+        default:
+            return .networkUnavailable
         }
     }
 

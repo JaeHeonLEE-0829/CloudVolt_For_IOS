@@ -48,12 +48,27 @@ private final class MockTransport: DriveHTTPTransport, @unchecked Sendable {
     }
 }
 
+/// 재시도 대기 시간을 기록하는 테스트 도우미입니다.
+private final class DelayRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [TimeInterval] = []
+
+    var delays: [TimeInterval] {
+        lock.withLock { recorded }
+    }
+
+    func record(_ seconds: TimeInterval) {
+        lock.withLock { recorded.append(seconds) }
+    }
+}
+
 private func jsonResponse(_ statusCode: Int = 200, _ json: String, headers: [String: String] = [:]) -> DriveHTTPResponse {
     DriveHTTPResponse(statusCode: statusCode, headers: headers, body: Data(json.utf8))
 }
 
 private func makeClient(_ transport: MockTransport) -> DriveClient {
-    DriveClient(tokenProvider: StubTokenProvider(), transport: transport)
+    // 재시도 대기는 테스트에서 실제로 기다리지 않습니다.
+    DriveClient(tokenProvider: StubTokenProvider(), transport: transport, sleep: { _ in })
 }
 
 private func queryItems(of request: DriveHTTPRequest) -> [String: String] {
@@ -306,7 +321,8 @@ final class DriveClientErrorAndUploadTests: XCTestCase {
             (jsonResponse(400, "{}"), .unexpectedStatus(statusCode: 400)),
         ]
         for (response, expected) in cases {
-            let client = makeClient(MockTransport(responses: [response]))
+            // 재시도 가능한 오류는 GET 재시도 횟수만큼 같은 응답을 준비합니다.
+            let client = makeClient(MockTransport(responses: [response, response, response]))
             do {
                 _ = try await client.about()
                 XCTFail("오류가 발생해야 합니다: \(expected)")
@@ -359,6 +375,81 @@ final class DriveClientErrorAndUploadTests: XCTestCase {
             XCTFail("오류가 발생해야 합니다")
         } catch let error as DriveError {
             XCTAssertEqual(error, .decodingFailed)
+        } catch {
+            XCTFail("DriveError가 아닙니다")
+        }
+    }
+
+    func testGetRetriesTransientFailuresWithBackoff() async throws {
+        let transport = MockTransport(responses: [
+            jsonResponse(503, "{}"),
+            jsonResponse(429, "{}", headers: ["Retry-After": "2"]),
+            jsonResponse(200, "{}"),
+        ])
+        let recorder = DelayRecorder()
+        let client = DriveClient(
+            tokenProvider: StubTokenProvider(),
+            transport: transport,
+            sleep: { seconds in recorder.record(seconds) }
+        )
+        _ = try await client.about()
+        XCTAssertEqual(transport.requests.count, 3)
+        // 첫 대기는 기본 백오프(0.5초), 두 번째는 Retry-After(2초)를 따릅니다.
+        XCTAssertEqual(recorder.delays, [0.5, 2])
+    }
+
+    func testGetRetryExhaustionAndWriteDoesNotRetry() async {
+        let exhausted = MockTransport(responses: [
+            jsonResponse(503, "{}"),
+            jsonResponse(503, "{}"),
+            jsonResponse(503, "{}"),
+            jsonResponse(200, "{}"),
+        ])
+        do {
+            _ = try await makeClient(exhausted).about()
+            XCTFail("오류가 발생해야 합니다")
+        } catch let error as DriveError {
+            XCTAssertEqual(error, .serverError(statusCode: 503, retryAfterSeconds: nil))
+        } catch {
+            XCTFail("DriveError가 아닙니다")
+        }
+        XCTAssertEqual(exhausted.requests.count, 3)
+
+        // 쓰기(폴더 생성 POST)는 중복 생성 위험이 있어 재시도하지 않습니다.
+        let writeTransport = MockTransport(responses: [
+            jsonResponse(503, "{}"),
+            jsonResponse(200, #"{"id":"f1","name":"x","mimeType":"application/vnd.google-apps.folder"}"#),
+        ])
+        do {
+            _ = try await makeClient(writeTransport).createFolder(name: "x")
+            XCTFail("오류가 발생해야 합니다")
+        } catch let error as DriveError {
+            XCTAssertEqual(error, .serverError(statusCode: 503, retryAfterSeconds: nil))
+        } catch {
+            XCTFail("DriveError가 아닙니다")
+        }
+        XCTAssertEqual(writeTransport.requests.count, 1)
+    }
+
+    func testTransportErrorDistinguishesOfflineFromInterrupted() async {
+        let offline = makeClient(MockTransport { _ in throw URLError(.notConnectedToInternet) })
+        do {
+            _ = try await offline.about()
+            XCTFail("오류가 발생해야 합니다")
+        } catch let error as DriveError {
+            XCTAssertEqual(error, .networkUnavailable)
+        } catch {
+            XCTFail("DriveError가 아닙니다")
+        }
+
+        let interrupted = makeClient(MockTransport { _ in throw URLError(.networkConnectionLost) })
+        do {
+            _ = try await interrupted.about()
+            XCTFail("오류가 발생해야 합니다")
+        } catch let error as DriveError {
+            XCTAssertEqual(error, .connectionInterrupted)
+            XCTAssertTrue(error.isRetryable)
+            XCTAssertFalse(error.localizedDescription.contains("연결할 수 없습니다"))
         } catch {
             XCTFail("DriveError가 아닙니다")
         }

@@ -44,6 +44,11 @@ final class TransferModelTests: XCTestCase {
 
     func testFailureMappingFromDriveError() {
         XCTAssertEqual(TransferFailure(driveError: .networkUnavailable), .offline)
+        if case let .retryable(message) = TransferFailure(driveError: .connectionInterrupted) {
+            XCTAssertTrue(message.contains("중간에 끊겼"))
+        } else {
+            XCTFail("연결 끊김은 offline이 아닌 retryable이어야 합니다.")
+        }
         XCTAssertEqual(
             TransferFailure(driveError: .rateLimited(retryAfterSeconds: 9)),
             .quota(retryAfterSeconds: 9)

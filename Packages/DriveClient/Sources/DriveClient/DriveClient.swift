@@ -8,19 +8,53 @@ public protocol DriveAccessTokenProviding: Sendable {
     func accessToken() async throws -> String
 }
 
+/// 멱등한 읽기 요청(GET)의 자동 재시도 정책입니다.
+///
+/// 폴더가 수백 개인 보관함은 목록 조회 요청이 수백 번 나가므로, 요청
+/// 하나가 일시적으로 실패해도 전체 불러오기가 처음부터 다시 시작하지
+/// 않도록 지수 백오프로 재시도합니다. 쓰기 요청은 중복 생성 위험이 있어
+/// 재시도하지 않습니다.
+public struct DriveRetryPolicy: Equatable, Sendable {
+    /// 첫 시도까지 포함한 최대 시도 횟수입니다.
+    public var maxAttempts: Int
+    /// 첫 재시도 전 대기 시간(초)입니다. 이후 두 배씩 늘어납니다.
+    public var baseDelaySeconds: TimeInterval
+    /// 대기 시간 상한(초)입니다. 서버 `Retry-After`도 이 값으로 자릅니다.
+    public var maxDelaySeconds: TimeInterval
+
+    public init(
+        maxAttempts: Int = 3,
+        baseDelaySeconds: TimeInterval = 0.5,
+        maxDelaySeconds: TimeInterval = 30
+    ) {
+        self.maxAttempts = max(1, maxAttempts)
+        self.baseDelaySeconds = max(0, baseDelaySeconds)
+        self.maxDelaySeconds = max(0, maxDelaySeconds)
+    }
+
+    /// `attempt`(1부터 시작하는 실패한 시도 번호) 뒤 대기 시간입니다.
+    func delay(afterAttempt attempt: Int, error: DriveError) -> TimeInterval {
+        let backoff = baseDelaySeconds * pow(2, Double(max(0, attempt - 1)))
+        return min(maxDelaySeconds, max(backoff, error.retryAfter ?? 0))
+    }
+}
+
 public struct DriveClientConfiguration: Equatable, Sendable {
     public let baseURL: URL
     public let uploadBaseURL: URL
     public let vaultFolderName: String
+    public let retryPolicy: DriveRetryPolicy
 
     public init(
         baseURL: URL = URL(string: "https://www.googleapis.com/drive/v3/")!,
         uploadBaseURL: URL = URL(string: "https://www.googleapis.com/upload/drive/v3/")!,
-        vaultFolderName: String = "vault"
+        vaultFolderName: String = "vault",
+        retryPolicy: DriveRetryPolicy = DriveRetryPolicy()
     ) {
         self.baseURL = baseURL
         self.uploadBaseURL = uploadBaseURL
         self.vaultFolderName = vaultFolderName
+        self.retryPolicy = retryPolicy
     }
 }
 
@@ -128,15 +162,21 @@ public struct DriveClient: Sendable {
     public let configuration: DriveClientConfiguration
     let tokenProvider: any DriveAccessTokenProviding
     let transport: any DriveHTTPTransport
+    /// 재시도 대기 실행기입니다. 테스트에서는 기록용으로 교체합니다.
+    let sleep: @Sendable (TimeInterval) async throws -> Void
 
     public init(
         configuration: DriveClientConfiguration = DriveClientConfiguration(),
         tokenProvider: any DriveAccessTokenProviding,
-        transport: any DriveHTTPTransport = URLSessionDriveHTTPTransport()
+        transport: any DriveHTTPTransport = URLSessionDriveHTTPTransport(),
+        sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { seconds in
+            try await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
+        }
     ) {
         self.configuration = configuration
         self.tokenProvider = tokenProvider
         self.transport = transport
+        self.sleep = sleep
     }
 
     // MARK: - 목록/메타데이터
@@ -430,6 +470,10 @@ extension DriveClient {
     }
 
     /// 인증 헤더를 붙여 요청하고, 허용 상태 코드가 아니면 `DriveError`로 분류합니다.
+    ///
+    /// GET 같은 멱등한 읽기 요청은 재시도 가능한 오류(속도 제한·서버
+    /// 오류·전송 끊김)에 한해 `retryPolicy`만큼 백오프 후 다시 보냅니다.
+    /// 쓰기 요청은 서버에 이미 닿았을 수 있어 자동 재시도하지 않습니다.
     @discardableResult
     func perform(
         method: String,
@@ -437,6 +481,35 @@ extension DriveClient {
         headers: [String: String] = [:],
         body: Data? = nil,
         allowedStatusCodes: Set<Int> = [200, 201]
+    ) async throws -> DriveHTTPResponse {
+        let policy = configuration.retryPolicy
+        let maxAttempts = method == "GET" ? policy.maxAttempts : 1
+        var attempt = 0
+        while true {
+            attempt += 1
+            do {
+                return try await performOnce(
+                    method: method,
+                    url: url,
+                    headers: headers,
+                    body: body,
+                    allowedStatusCodes: allowedStatusCodes
+                )
+            } catch let error as DriveError {
+                guard error.isRetryable, attempt < maxAttempts else {
+                    throw error
+                }
+                try await sleep(policy.delay(afterAttempt: attempt, error: error))
+            }
+        }
+    }
+
+    private func performOnce(
+        method: String,
+        url: URL,
+        headers: [String: String],
+        body: Data?,
+        allowedStatusCodes: Set<Int>
     ) async throws -> DriveHTTPResponse {
         let token = try await tokenProvider.accessToken()
         var allHeaders = headers
@@ -452,9 +525,11 @@ extension DriveClient {
             throw CancellationError()
         } catch let error as DriveError {
             throw error
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
         } catch {
             // 전송 오류 원문에는 주소 등이 섞일 수 있어 분류만 노출합니다.
-            throw DriveError.networkUnavailable
+            throw DriveError.classify(transportError: error)
         }
         guard allowedStatusCodes.contains(response.statusCode) else {
             throw DriveError.classify(response: response)

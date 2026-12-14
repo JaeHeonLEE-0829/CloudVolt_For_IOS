@@ -1118,3 +1118,25 @@
 - **남은 검증**: 새 빌드 실기기에서 휴지통 목록·비우기 범위,
   루트 목록 첫 표시 시간, 부분 목록 표시 중 선택·이동 동작을
   확인해야 합니다.
+
+### 목록 요청 재시도와 전송 오류 구분 (2026-12-14, 이슈 #5)
+
+- **GET 재시도**: 폴더 수백 개 보관함에서 목록 요청 하나가 실패하면
+  전체 불러오기가 처음부터 다시 시작하던 문제를 줄이기 위해,
+  `DriveClient.perform`이 멱등한 GET 요청에 한해 재시도 가능한
+  오류(429·5xx·전송 끊김)를 `DriveRetryPolicy`(기본 최대 3회,
+  0.5초부터 지수 백오프, `Retry-After` 존중·30초 상한)로 다시
+  보냅니다. 쓰기(POST/PATCH/DELETE/업로드 PUT)는 서버에 이미
+  닿았을 수 있어 자동 재시도하지 않습니다.
+- **오류 구분**: 전송 계층 오류를 모두 `networkUnavailable`로
+  뭉개던 것을, 오프라인(`notConnectedToInternet` 등)과 연결
+  중간 끊김(`networkConnectionLost`·`timedOut`·
+  `cannotConnectToHost` → 새 `connectionInterrupted`)으로
+  구분했습니다. 온라인인데 끊긴 경우 "네트워크에 연결할 수
+  없습니다"로 안내하지 않고, 전송 엔진에서는 `offline`이 아닌
+  `retryable`로 분류합니다. `URLError.cancelled`는
+  `CancellationError`로 전파합니다.
+- **남은 검증**: 새 빌드 실기기에서 큰 보관함 첫 표시와
+  백그라운드 복귀 시 목록 불러오기 동작, 재시도가 실제로
+  스피너 시간을 줄이는지 확인해야 합니다. 앱이 다시 앞으로
+  올 때 이어서 불러오기는 아직 없습니다.
