@@ -171,6 +171,7 @@ struct CloudVaultRootView: View {
                 }
             }
             await extensionIntegration.restoreOnLaunch()
+            await fallBackToSetupIfCredentialsMissing()
             await safetyIntegration.checkShareQueueHandoff()
             AppActivityLog.log(
                 category: .app,
@@ -252,6 +253,34 @@ struct CloudVaultRootView: View {
                         await publishFolderSnapshotFromDrive()
                     }
                 }
+            )
+        }
+    }
+
+    /// 인증 상태는 "연결됨"인데 Keychain에 연결 정보가 없으면 초기
+    /// 설정으로 돌아갑니다(다른 도구로 다시 서명해 덮어 설치한 경우 등).
+    /// 빈 보관함과 "연결되지 않았어요" 경고만 보이는 상태를 막습니다.
+    /// Keychain 조회 오류는 일시적일 수 있어 상태를 유지하고 로그만
+    /// 남깁니다. Drive와 Keychain 값은 건드리지 않습니다.
+    private func fallBackToSetupIfCredentialsMissing() async {
+        guard extensionIntegration.isAuthenticated else { return }
+        switch await services.storedCredentialState() {
+        case .present:
+            break
+        case .missing:
+            AppActivityLog.log(
+                category: .auth,
+                level: .warning,
+                message: "인증 상태는 연결됨이지만 저장된 연결 정보가 없어 초기 설정으로 돌아감"
+            )
+            await extensionIntegration.handleLogout()
+            services.invalidateCaches()
+        case let .unreadable(status):
+            let statusText = status.map { String($0) } ?? "알 수 없음"
+            AppActivityLog.log(
+                category: .auth,
+                level: .error,
+                message: "저장된 연결 정보 조회 실패 (Keychain 상태 \(statusText))"
             )
         }
     }
