@@ -12,6 +12,7 @@ import VaultUI
 /// 앱 계층 통합 오류입니다. 비밀값·Drive 식별자는 담지 않습니다.
 enum AppServiceError: Error, LocalizedError {
     case notConnected
+    case vaultFolderNotFound
     case destinationSelectionCancelled
     case destinationPickerUnavailable
 
@@ -19,6 +20,8 @@ enum AppServiceError: Error, LocalizedError {
         switch self {
         case .notConnected:
             "아직 Google 계정과 보관함이 연결되지 않았어요. 초기 설정을 먼저 마쳐 주세요."
+        case .vaultFolderNotFound:
+            "보관함에서 해당 폴더를 찾지 못했어요. 목록을 새로고침한 뒤 다시 시도해 주세요."
         case .destinationSelectionCancelled:
             "백업할 폴더를 고르지 않아 백업을 시작하지 않았어요."
         case .destinationPickerUnavailable:
@@ -49,6 +52,9 @@ final class AppServiceIntegration {
     private var cachedBackupRunner: DecryptedBackupDestinationRunner?
     private var cachedBackupService: DecryptedVaultBackupService?
     private var folderPickerPresenter: FolderPickerPresenter?
+    var cachedBrowserService: DriveVaultBrowserService?
+    var cachedNameIndex: VaultNameIndex?
+    var cachedTransferEngineBox: TransferEngineBox?
 
     // MARK: - 연결 상태·클라이언트 구성
 
@@ -62,6 +68,16 @@ final class AppServiceIntegration {
     /// 저장된 Client ID로 Drive 클라이언트를 만듭니다.
     /// 토큰 갱신은 `KeychainOAuthTokenStore`가 맡습니다.
     func makeDriveClient() async throws -> DriveClient {
+        try await Self.makeDriveClient(secretStore: secretStore)
+    }
+
+    /// 저장된 Client ID로 Drive 클라이언트를 만듭니다(정적 버전).
+    ///
+    /// `@Sendable` 클로저가 `self`를 캡처하지 않고도 클라이언트를
+    /// 만들 수 있도록 분리했습니다.
+    nonisolated static func makeDriveClient(
+        secretStore: KeychainSecretStore
+    ) async throws -> DriveClient {
         guard let clientID = try await secretStore.secret(
             forKey: KeychainKey.googleOAuthClientID
         ), !clientID.isEmpty else {
@@ -78,6 +94,13 @@ final class AppServiceIntegration {
 
     /// 공유 Keychain의 보관함 비밀번호로 암복호화 코어를 만듭니다.
     func makeCrypt() async throws -> VaultCrypt {
+        try await Self.makeCrypt(secretStore: secretStore)
+    }
+
+    /// 공유 Keychain의 보관함 비밀번호로 암복호화 코어를 만듭니다(정적 버전).
+    nonisolated static func makeCrypt(
+        secretStore: KeychainSecretStore
+    ) async throws -> VaultCrypt {
         guard let password = try await secretStore.secret(
             forKey: KeychainKey.vaultPassword
         ), !password.isEmpty else {
@@ -106,6 +129,9 @@ final class AppServiceIntegration {
         cachedSubscriptionCoordinator = nil
         cachedBackupRunner = nil
         cachedBackupService = nil
+        cachedBrowserService = nil
+        cachedNameIndex = nil
+        cachedTransferEngineBox = nil
     }
 
     /// App Group `SharedState` 디렉터리입니다.
@@ -147,23 +173,8 @@ final class AppServiceIntegration {
 
     // MARK: - 탐색기 썸네일·다운로드 위치
 
-    /// 탐색기 액션입니다. 폴더 연산은 실목록 연동 전까지 목 동작을
-    /// 유지하고, 썸네일과 다운로드 위치 열기만 실제 경계로 연결합니다.
-    func makeBrowserActions() -> BrowserActions {
-        var actions = BrowserActions.mock
-        actions.thumbnailData = { [weak self] item, renditionPixelSize in
-            guard let self else { return nil }
-            return try await thumbnailData(
-                for: item,
-                renditionPixelSize: renditionPixelSize
-            )
-        }
-        actions.openDownloadLocation = { [weak self] record in
-            guard let self else { return false }
-            return await openDownloadLocation(record)
-        }
-        return actions
-    }
+    // 탐색기·검색·휴지통·전송 실연동 액션은
+    // `AppVaultBrowserIntegration.swift`가 맡습니다.
 
     /// 이미지·동영상 썸네일 데이터입니다. 만들 수 없으면 `nil`이라
     /// 화면이 종류 아이콘으로 폴백합니다.

@@ -1,0 +1,357 @@
+import DriveClient
+import Foundation
+import VaultAppleAdapters
+import VaultCore
+import VaultCrypto
+import VaultUI
+
+/// 실제 Drive 보관함을 탐색기·검색·휴지통·전송 화면에 연결합니다.
+///
+/// - 탐색기 목록은 `DriveVaultListing.browserItems()`로 재귀 조회하고,
+///   폴더 생성·이름 변경·이동·복사·휴지통 이동은 Drive 메타데이터
+///   API로 수행합니다. 이름은 항상 암호화해 보내고, 충돌 시 자동
+///   덮어쓰기는 하지 않습니다(`이름 (1)`로 둘 다 유지하거나 폴더 병합).
+/// - 검색은 로컬 이름 색인(FTS5)을 쓰며, 탐색기 목록을 불러올 때마다
+///   색인을 함께 갱신합니다.
+/// - 휴지통은 코어 `VaultTrashEngine`, 전송은 코어 `TransferEngine` +
+///   `VaultTransferExecutor`를 씁니다. 전송 큐는 App Group 공유
+///   컨테이너에 저장해 앱을 다시 열어도 이어집니다.
+///
+/// 자격 증명은 호출할 때마다 공유 Keychain에서 읽으므로, 초기 설정이
+/// 끝나기 전에 만들어진 뷰 모델도 설정 완료 후 그대로 동작합니다.
+@MainActor
+extension AppServiceIntegration {
+    /// 탐색기 실연동 서비스입니다(캐시됨).
+    func browserService() -> DriveVaultBrowserService {
+        if let cachedBrowserService {
+            return cachedBrowserService
+        }
+        let service = DriveVaultBrowserService(
+            makeClient: {
+                try await AppServiceIntegration.makeDriveClient(
+                    secretStore: KeychainSecretStore()
+                )
+            },
+            makeCrypt: {
+                try await AppServiceIntegration.makeCrypt(
+                    secretStore: KeychainSecretStore()
+                )
+            }
+        )
+        cachedBrowserService = service
+        return service
+    }
+
+    /// 로컬 이름 색인입니다(캐시됨). 만들 수 없으면 `nil`입니다.
+    func nameIndex() -> VaultNameIndex? {
+        if let cachedNameIndex {
+            return cachedNameIndex
+        }
+        let directory = sharedStateDirectory()
+        try? FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true
+        )
+        let index = (try? VaultNameIndex(
+            databaseURL: directory.appendingPathComponent("name-index.sqlite")
+        )) ?? (try? VaultNameIndex(databaseURL: nil))
+        cachedNameIndex = index
+        return index
+    }
+
+    /// 탐색기 액션입니다. 실제 Drive 보관함에 연결됩니다.
+    func makeBrowserActions() -> BrowserActions {
+        let service = browserService()
+        let index = nameIndex()
+        return BrowserActions(
+            loadItems: {
+                let items = try await service.loadItems()
+                // 검색 색인을 실목록과 함께 갱신합니다. 색인 실패가
+                // 목록 표시를 막지는 않습니다.
+                if let index {
+                    try? await index.rebuild(items: items)
+                }
+                return items
+            },
+            isLiveDataSource: true,
+            createFolder: { name, parentPath in
+                try await service.createFolder(name: name, parentPath: parentPath)
+            },
+            rename: { item, newName in
+                try await service.rename(item: item, newName: newName)
+            },
+            move: { items, destinationPath, policy in
+                try await service.move(
+                    items: items,
+                    destinationPath: destinationPath,
+                    policy: policy
+                )
+            },
+            copy: { items, destinationPath, policy in
+                try await service.copy(
+                    items: items,
+                    destinationPath: destinationPath,
+                    policy: policy
+                )
+            },
+            trash: { items in
+                try await service.trash(items: items)
+            },
+            thumbnailData: { [weak self] item, renditionPixelSize in
+                guard let self else { return nil }
+                return try await thumbnailData(
+                    for: item,
+                    renditionPixelSize: renditionPixelSize
+                )
+            },
+            openDownloadLocation: { [weak self] record in
+                guard let self else { return false }
+                return await openDownloadLocation(record)
+            }
+        )
+    }
+
+    /// 검색 뷰 모델입니다. 실제 이름 색인에 연결됩니다.
+    func makeSearchViewModel() -> SearchViewModel {
+        let recentStore = RecentSearchStore(
+            fileURL: sharedStateDirectory()
+                .appendingPathComponent("recent-searches.json")
+        )
+        guard let index = nameIndex() else {
+            // 색인을 만들 수 없으면 샘플 배너가 표시되는 목 액션으로
+            // 폴백합니다(실제 데이터인 척하지 않습니다).
+            return SearchViewModel(recentStore: recentStore)
+        }
+        let service = browserService()
+        return SearchViewModel(
+            actions: .live(index: index) {
+                try await service.loadItems()
+            },
+            recentStore: recentStore
+        )
+    }
+
+    /// 휴지통 뷰 모델입니다. 실제 Drive 휴지통 엔진에 연결됩니다.
+    func makeTrashViewModel() -> TrashViewModel {
+        let service = browserService()
+        let actions = TrashActions(
+            isLiveDataSource: true,
+            load: {
+                try await service.trashEngine().loadListing()
+            },
+            restore: { items, policy in
+                do {
+                    return try await service.trashEngine()
+                        .restore(items: items, policy: policy)
+                } catch {
+                    return AppServiceIntegration.trashFailureResult(items: items, error: error)
+                }
+            },
+            deletePermanently: { items in
+                do {
+                    return try await service.trashEngine()
+                        .deletePermanently(items: items)
+                } catch {
+                    return AppServiceIntegration.trashFailureResult(items: items, error: error)
+                }
+            },
+            emptyTrash: {
+                try await service.trashEngine().emptyTrash()
+            }
+        )
+        return TrashViewModel(actions: actions)
+    }
+
+    private nonisolated static func trashFailureResult(
+        items: [VaultTrashItem],
+        error: Error
+    ) -> TrashOperationResult {
+        let message = (error as? LocalizedError)?.errorDescription
+            ?? "휴지통 작업 중 문제가 생겼어요. 잠시 후 다시 시도해 주세요."
+        return TrashOperationResult(
+            failures: items.map {
+                TrashOperationResult.Failure(itemID: $0.id, message: message)
+            }
+        )
+    }
+
+    /// 전송 뷰 모델입니다. 실제 전송 엔진에 연결됩니다.
+    ///
+    /// 엔진은 자격 증명이 필요해 첫 사용 때 만들고, 저장된 큐를
+    /// 복원한 뒤 스케줄링을 재개합니다. 연결 전에는 빈 큐로
+    /// 표시되며 샘플 배치는 만들지 않습니다.
+    func makeTransferViewModel() -> TransferViewModel {
+        let box: TransferEngineBox
+        if let cachedTransferEngineBox {
+            box = cachedTransferEngineBox
+        } else {
+            let queueURL = sharedStateDirectory()
+                .appendingPathComponent("transfer-queue.json")
+            box = TransferEngineBox {
+                let client = try await AppServiceIntegration.makeDriveClient(
+                    secretStore: KeychainSecretStore()
+                )
+                let crypt = try await AppServiceIntegration.makeCrypt(
+                    secretStore: KeychainSecretStore()
+                )
+                let engine = TransferEngine(
+                    executor: VaultTransferExecutor(client: client, crypt: crypt),
+                    store: JSONTransferQueueStore(fileURL: queueURL)
+                )
+                await engine.restore()
+                return engine
+            }
+            cachedTransferEngineBox = box
+        }
+        return TransferViewModel(actions: box.makeActions())
+    }
+}
+
+/// 전송 엔진을 첫 사용 때 만들어 캐시하는 박스입니다.
+///
+/// 연결되지 않아 엔진을 만들 수 없으면 빈 큐로 응답하고, 다음
+/// 호출에서 다시 시도합니다(초기 설정 완료 후 자동 연결).
+actor TransferEngineBox {
+    private let makeEngine: @Sendable () async throws -> TransferEngine
+    private var cachedEngine: TransferEngine?
+    /// 동시 호출이 엔진을 두 번 만들지 않도록 진행 중 생성을 공유합니다.
+    private var engineTask: Task<TransferEngine?, Never>?
+
+    init(makeEngine: @escaping @Sendable () async throws -> TransferEngine) {
+        self.makeEngine = makeEngine
+    }
+
+    private func engine() async -> TransferEngine? {
+        if let cachedEngine {
+            return cachedEngine
+        }
+        if let engineTask {
+            return await engineTask.value
+        }
+        let makeEngine = makeEngine
+        let task = Task { try? await makeEngine() }
+        engineTask = task
+        let engine = await task.value
+        if let engine {
+            cachedEngine = engine
+        } else {
+            // 연결 전 실패는 다음 호출에서 다시 시도합니다.
+            engineTask = nil
+        }
+        return engine
+    }
+
+    /// 실제 엔진 액션입니다. 엔진이 없으면 빈 큐로 응답합니다.
+    nonisolated func makeActions() -> TransferActions {
+        TransferActions(
+            isLiveDataSource: true,
+            snapshot: {
+                guard let engine = await self.engine() else {
+                    return TransferQueueSnapshot(
+                        batches: [],
+                        perfLevel: .normal,
+                        uploadLimitBytesPerSecond: nil,
+                        downloadLimitBytesPerSecond: nil,
+                        isPaused: false
+                    )
+                }
+                return await engine.snapshot()
+            },
+            statistics: {
+                guard let engine = await self.engine() else {
+                    return TransferStatistics(
+                        completedCount: 0,
+                        failedCount: 0,
+                        skippedCount: 0,
+                        cancelledCount: 0,
+                        uploadedBytes: 0,
+                        downloadedBytes: 0
+                    )
+                }
+                return await engine.statistics()
+            },
+            etaSeconds: {
+                guard let engine = await self.engine() else { return nil }
+                return await engine.etaSeconds()
+            },
+            pauseAll: {
+                if let engine = await self.engine() {
+                    await engine.pauseAll()
+                }
+            },
+            resumeAll: {
+                if let engine = await self.engine() {
+                    await engine.resumeAll()
+                }
+            },
+            pauseBatch: { batchID in
+                if let engine = await self.engine() {
+                    await engine.pause(batchID: batchID)
+                }
+            },
+            resumeBatch: { batchID in
+                if let engine = await self.engine() {
+                    await engine.resume(batchID: batchID)
+                }
+            },
+            cancelBatch: { batchID in
+                if let engine = await self.engine() {
+                    await engine.cancel(batchID: batchID)
+                }
+            },
+            pauseItem: { itemID in
+                if let engine = await self.engine() {
+                    await engine.pause(itemID: itemID)
+                }
+            },
+            resumeItem: { itemID in
+                if let engine = await self.engine() {
+                    await engine.resume(itemID: itemID)
+                }
+            },
+            cancelItem: { itemID in
+                if let engine = await self.engine() {
+                    await engine.cancel(itemID: itemID)
+                }
+            },
+            retryItem: { itemID in
+                if let engine = await self.engine() {
+                    await engine.retry(itemID: itemID)
+                }
+            },
+            retryFailed: {
+                if let engine = await self.engine() {
+                    await engine.retryFailed()
+                }
+            },
+            moveToFront: { itemID in
+                if let engine = await self.engine() {
+                    await engine.moveToFront(itemID: itemID)
+                }
+            },
+            clearCompleted: {
+                if let engine = await self.engine() {
+                    await engine.clearCompleted()
+                }
+            },
+            resolveConflict: { itemID, policy in
+                if let engine = await self.engine() {
+                    await engine.resolveConflict(itemID: itemID, policy: policy)
+                }
+            },
+            setPerfLevel: { level in
+                if let engine = await self.engine() {
+                    await engine.setPerfLevel(level)
+                }
+            },
+            setRateLimits: { upload, download in
+                if let engine = await self.engine() {
+                    await engine.setRateLimits(
+                        uploadBytesPerSecond: upload,
+                        downloadBytesPerSecond: download
+                    )
+                }
+            }
+        )
+    }
+}

@@ -1,4 +1,4 @@
-// swiftlint:disable file_length function_body_length
+// swiftlint:disable function_body_length type_body_length
 import Foundation
 import VaultArchive
 import XCTest
@@ -523,4 +523,4 @@ private extension Data {
     }
 }
 
-// swiftlint:enable file_length function_body_length
+// swiftlint:enable function_body_length type_body_length

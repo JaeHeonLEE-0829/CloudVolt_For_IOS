@@ -294,6 +294,34 @@ public extension DriveClient {
         try await updateMetadata(fileID: fileID, name: name)
     }
 
+    /// 파일을 서버에서 복사합니다(`files.copy`).
+    ///
+    /// 암호화된 보관함 파일은 내용을 내려받지 않고 암호문 그대로
+    /// 복제되므로, 복호화·재암호화 없이 복사할 수 있습니다.
+    /// 폴더 복사는 Drive가 지원하지 않아 호출자가 재귀 처리합니다.
+    func copyFile(
+        fileID: String,
+        name: String? = nil,
+        parentID: String? = nil
+    ) async throws -> DriveFile {
+        var metadata: [String: Any] = [:]
+        if let name {
+            metadata["name"] = name
+        }
+        if let parentID {
+            metadata["parents"] = [parentID]
+        }
+        let url = makeURL(
+            path: "files/\(Self.encodePathSegment(fileID))/copy",
+            queryItems: [
+                URLQueryItem(name: "fields", value: Self.fileFields),
+                URLQueryItem(name: "supportsAllDrives", value: "true"),
+            ]
+        )
+        let response = try await perform(method: "POST", url: url, jsonBody: metadata)
+        return try decode(DriveFile.self, from: response.body)
+    }
+
     func move(fileID: String, addParents: [String], removeParents: [String]) async throws -> DriveFile {
         try await updateMetadata(fileID: fileID, addParents: addParents, removeParents: removeParents)
     }

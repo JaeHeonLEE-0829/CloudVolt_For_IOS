@@ -4,17 +4,22 @@ import VaultCore
 
 /// 휴지통 작업 경계입니다. 기본값은 목 데이터, 실연동은 휴지통 엔진을 씁니다.
 public struct TrashActions: Sendable {
+    /// 실제 Drive 휴지통에 연결된 액션인지 여부입니다.
+    /// `false`이면 화면은 샘플 데이터 배너를 표시합니다.
+    public var isLiveDataSource: Bool
     public var load: @Sendable () async throws -> VaultTrashListing
     public var restore: @Sendable (_ items: [VaultTrashItem], _ policy: TrashRestorePolicy) async -> TrashOperationResult
     public var deletePermanently: @Sendable (_ items: [VaultTrashItem]) async -> TrashOperationResult
     public var emptyTrash: @Sendable () async throws -> Void
 
     public init(
+        isLiveDataSource: Bool = false,
         load: @escaping @Sendable () async throws -> VaultTrashListing,
         restore: @escaping @Sendable ([VaultTrashItem], TrashRestorePolicy) async -> TrashOperationResult,
         deletePermanently: @escaping @Sendable ([VaultTrashItem]) async -> TrashOperationResult,
         emptyTrash: @escaping @Sendable () async throws -> Void
     ) {
+        self.isLiveDataSource = isLiveDataSource
         self.load = load
         self.restore = restore
         self.deletePermanently = deletePermanently
@@ -24,6 +29,7 @@ public struct TrashActions: Sendable {
     /// 실제 Drive 휴지통 엔진 액션입니다.
     public static func live(engine: VaultTrashEngine) -> TrashActions {
         TrashActions(
+            isLiveDataSource: true,
             load: { try await engine.loadListing() },
             restore: { items, policy in await engine.restore(items: items, policy: policy) },
             deletePermanently: { items in await engine.deletePermanently(items: items) },
@@ -92,6 +98,11 @@ public final class TrashViewModel {
     public var showsDeleteConfirmation = false
     /// 최근 복원 마커입니다. 삭제 마커는 삭제 시각에서 파생합니다.
     public private(set) var restoredMarkers: [TrashActivityMarker] = []
+
+    /// 샘플(목) 데이터 화면인지 여부입니다.
+    public var showsSampleDataBanner: Bool {
+        !actions.isLiveDataSource
+    }
 
     @ObservationIgnored
     private let actions: TrashActions

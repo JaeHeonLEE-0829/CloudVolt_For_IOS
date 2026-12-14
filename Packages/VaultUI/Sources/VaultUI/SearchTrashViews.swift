@@ -10,6 +10,12 @@ struct VaultSearchView: View {
 
     var body: some View {
         List {
+            if viewModel.showsSampleDataBanner {
+                Section {
+                    SampleDataBannerView()
+                        .listRowInsets(EdgeInsets())
+                }
+            }
             indexStatusSection
             scopeSection
             if viewModel.query.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -201,6 +207,12 @@ struct VaultTrashView: View {
 
     var body: some View {
         List {
+            if viewModel.showsSampleDataBanner {
+                Section {
+                    SampleDataBannerView()
+                        .listRowInsets(EdgeInsets())
+                }
+            }
             if viewModel.isTruncated || viewModel.undecryptableCount > 0 {
                 Section {
                     if viewModel.isTruncated {

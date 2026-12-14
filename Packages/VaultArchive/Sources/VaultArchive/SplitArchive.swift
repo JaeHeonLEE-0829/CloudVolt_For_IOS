@@ -1,4 +1,4 @@
-// swiftlint:disable opening_brace
+// swiftlint:disable opening_brace cyclomatic_complexity function_body_length
 import Foundation
 
 /// 분할 세트 완성도 판정 결과. 여러 문제가 동시에 있을 수 있어
@@ -18,9 +18,9 @@ public struct ArchiveSplitSetIssues: OptionSet, Equatable, Sendable {
     public static let invalidParts = ArchiveSplitSetIssues(rawValue: 1 << 2)
 }
 
-extension ArchiveSplitSet {
+public extension ArchiveSplitSet {
     /// 완성도 문제 목록. 비어 있으면 보유 범위에서는 완전한 세트이다.
-    public var issues: ArchiveSplitSetIssues {
+    var issues: ArchiveSplitSetIssues {
         var result: ArchiveSplitSetIssues = []
         if !missingIndices.isEmpty || !missingFileNames.isEmpty {
             result.insert(.missingParts)
@@ -37,7 +37,7 @@ extension ArchiveSplitSet {
     /// 결합 후 자체 엔진으로 해제까지 이어질 수 있는 세트인지 여부.
     /// 형식을 모르는 `.001` 세트는 결합 후 매직 바이트로 판정하므로
     /// 일단 가능하다고 보며, 7z/RAR/XZ는 인식·완성도 안내까지만 한다.
-    public var isExtractableByBuiltInEngine: Bool {
+    var isExtractableByBuiltInEngine: Bool {
         guard isComplete else { return false }
         switch style {
         case .numberedSuffix, .spannedZip:
@@ -48,7 +48,7 @@ extension ArchiveSplitSet {
     }
 
     /// 세트 상태와 다음 행동을 알려 주는 한국어 안내 문구.
-    public var guidanceMessage: String {
+    var guidanceMessage: String {
         var sentences: [String] = []
         let formatName = format == .unknown ? "형식 미상" : format.displayName
         sentences.append(
@@ -110,7 +110,7 @@ extension ArchiveSplitSet {
 public enum ArchiveSplitCombiner {
     /// 결합 결과 기본 상한(512MiB). 파트 데이터가 이미 메모리에
     /// 올라온 상태이므로, 비정상적으로 큰 세트를 조기에 막는 용도이다.
-    public static let defaultMaxCombinedBytes = 512 * 1024 * 1024
+    public static let defaultMaxCombinedBytes = 512 * 1_024 * 1_024
 
     /// 세트 완성도를 검증한다. 문제가 있으면 한국어 오류를 던진다.
     static func validate(_ set: ArchiveSplitSet) throws {
@@ -125,18 +125,17 @@ public enum ArchiveSplitCombiner {
         var missing = set.missingFileNames
         if let maxIndex = indices.max(), maxIndex >= 1 {
             for index in 1 ... maxIndex where !indices.contains(index) {
-                let name: String
-                switch set.style {
+                let name: String = switch set.style {
                 case .numberedSuffix:
-                    name = "\(set.archiveFileName).\(String(format: "%03d", index))"
+                    "\(set.archiveFileName).\(String(format: "%03d", index))"
                 case .partRar:
-                    name = "\(set.baseName).part\(index).rar"
+                    "\(set.baseName).part\(index).rar"
                 case .oldRar:
-                    name = index == 1
+                    index == 1
                         ? "\(set.baseName).rar"
                         : "\(set.baseName).r\(String(format: "%02d", index - 2))"
                 case .spannedZip:
-                    name = "\(set.baseName).z\(String(format: "%02d", index))"
+                    "\(set.baseName).z\(String(format: "%02d", index))"
                 }
                 if !missing.contains(name) {
                     missing.append(name)
@@ -209,12 +208,12 @@ public enum ArchiveSplitCombiner {
     }
 }
 
-extension ArchiveReader {
+public extension ArchiveReader {
     /// 분할 세트를 결합해 항목 목록을 읽는다.
     /// ZIP/TAR/GZIP/BZIP2 계열과 형식 미상(`.001`, 매직 바이트 판정)은
     /// 기존 엔진으로 이어지고, 7z/RAR/XZ는 인식 안내와 함께
     /// `ArchiveError.unsupportedFormat`을 던진다.
-    public func listEntries(
+    func listEntries(
         splitSet set: ArchiveSplitSet,
         partData: [String: Data],
         nameEncoding: ArchiveNameEncodingChoice = .auto,
@@ -230,7 +229,7 @@ extension ArchiveReader {
 
     /// 분할 세트를 결합해 항목 하나를 메모리로 추출한다.
     /// 출력 상한(`maxOutputBytes`)은 기존 추출과 동일하게 적용된다.
-    public func extractEntry(
+    func extractEntry(
         splitSet set: ArchiveSplitSet,
         partData: [String: Data],
         entryPath: String,
@@ -252,7 +251,7 @@ extension ArchiveReader {
     /// Zip Slip·링크 차단·덮어쓰기 금지 등 기존 `extractAll`의
     /// 검증을 그대로 거친다.
     @discardableResult
-    public func extractAll(
+    func extractAll(
         splitSet set: ArchiveSplitSet,
         partData: [String: Data],
         to destinationDirectory: URL,
@@ -350,8 +349,8 @@ enum SpannedZipNormalizer {
             offset >= 0 && offset + 4 <= bytes.count
                 && (try? readU32(offset)) == signature
         }
-        /// 디스크 상대 오프셋을 절대 오프셋으로 바꾼다. 상대 해석이
-        /// 서명 검증에 실패하고 원본 값이 이미 절대값이면 그대로 둔다.
+        // 디스크 상대 오프셋을 절대 오프셋으로 바꾼다. 상대 해석이
+        // 서명 검증에 실패하고 원본 값이 이미 절대값이면 그대로 둔다.
         func absoluteOffset(
             relative: UInt64,
             disk: Int,
@@ -385,7 +384,7 @@ enum SpannedZipNormalizer {
         var cursor = bytes.count - 22
         while cursor >= searchStart {
             if hasSignature(0x0605_4B50, at: cursor),
-               cursor + 22 + Int(try readU16(cursor + 20)) == bytes.count
+               try cursor + 22 + Int(readU16(cursor + 20)) == bytes.count
             {
                 eocd = cursor
                 break
@@ -489,8 +488,12 @@ enum SpannedZipNormalizer {
                 }
                 if tag == 0x0001 {
                     var field = body
-                    if size == 0xFFFF_FFFF { field += 8 }
-                    if compressedSize == 0xFFFF_FFFF { field += 8 }
+                    if size == 0xFFFF_FFFF {
+                        field += 8
+                    }
+                    if compressedSize == 0xFFFF_FFFF {
+                        field += 8
+                    }
                     if localOffset == 0xFFFF_FFFF {
                         guard field + 8 <= body + length else {
                             throw ArchiveError.corrupt("ZIP64 확장 필드가 잘렸습니다.")
@@ -546,4 +549,4 @@ enum SpannedZipNormalizer {
     }
 }
 
-// swiftlint:enable opening_brace
+// swiftlint:enable opening_brace cyclomatic_complexity function_body_length

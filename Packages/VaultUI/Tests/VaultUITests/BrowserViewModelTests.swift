@@ -292,6 +292,60 @@ final class BrowserViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.allItems.first { $0.id == "2" }?.path, "/대상/b.txt")
     }
 
+    func testRefreshItemsReplacesMockWithLiveItems() async {
+        // 목 기본값은 샘플 배너 대상이고, 실연동 액션은 아닙니다.
+        XCTAssertTrue(BrowserViewModel().showsSampleDataBanner)
+        XCTAssertTrue(SearchViewModel().showsSampleDataBanner)
+        XCTAssertTrue(TrashViewModel().showsSampleDataBanner)
+        XCTAssertTrue(TransferViewModel().showsSampleDataBanner)
+
+        let liveItems = [
+            VaultBrowserItem(
+                id: "drive-1",
+                name: "실제 문서.txt",
+                isDirectory: false,
+                size: 10,
+                parentID: "root-1",
+                path: "/실제 문서.txt"
+            ),
+        ]
+        var actions = BrowserActions.mock
+        actions.isLiveDataSource = true
+        actions.loadItems = { liveItems }
+        let viewModel = BrowserViewModel(items: [], actions: actions)
+        XCTAssertFalse(viewModel.showsSampleDataBanner)
+        XCTAssertTrue(viewModel.allItems.isEmpty)
+
+        await viewModel.refreshItems()
+        XCTAssertEqual(viewModel.allItems.map(\.id), ["drive-1"])
+        XCTAssertTrue(viewModel.hasLoadedLiveItems)
+        XCTAssertNil(viewModel.errorMessage)
+    }
+
+    func testRefreshItemsFailureKeepsItemsAndShowsError() async {
+        struct LoadFailure: Error, LocalizedError {
+            var errorDescription: String? {
+                "보관함을 불러오지 못했어요."
+            }
+        }
+        var actions = BrowserActions.mock
+        actions.isLiveDataSource = true
+        actions.loadItems = { throw LoadFailure() }
+        let existing = [
+            VaultBrowserItem(
+                id: "drive-1",
+                name: "기존.txt",
+                isDirectory: false,
+                path: "/기존.txt"
+            ),
+        ]
+        let viewModel = BrowserViewModel(items: existing, actions: actions)
+        await viewModel.refreshItems()
+        XCTAssertEqual(viewModel.allItems.map(\.id), ["drive-1"])
+        XCTAssertEqual(viewModel.errorMessage, "보관함을 불러오지 못했어요.")
+        XCTAssertFalse(viewModel.hasLoadedLiveItems)
+    }
+
     private func waitUntil(
         timeoutSeconds: Double = 5,
         condition: @MainActor () -> Bool

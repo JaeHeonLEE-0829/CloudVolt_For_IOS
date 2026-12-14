@@ -14,6 +14,55 @@ public extension BrowserViewModel {
             .map(\.path)
     }
 
+    // MARK: - 실제 목록 불러오기
+
+    /// 샘플(목) 데이터 화면인지 여부입니다. 실제 보관함에 연결되지
+    /// 않았으면 화면에 샘플 데이터 배너를 표시합니다.
+    var showsSampleDataBanner: Bool {
+        !actions.isLiveDataSource
+    }
+
+    /// 실제 보관함 목록을 다시 불러와 현재 목록을 교체합니다.
+    ///
+    /// 실목록 원본이 없으면(`loadItems`가 `nil`) 아무것도 바꾸지
+    /// 않습니다. 불러오기에 실패하면 기존 목록을 유지하고 한국어
+    /// 오류를 띄웁니다. 현재 폴더가 사라졌으면 루트로 돌아갑니다.
+    func refreshItems() async {
+        guard !isLoadingItems else {
+            return
+        }
+        isLoadingItems = true
+        defer { isLoadingItems = false }
+        do {
+            guard let items = try await actions.loadItems() else {
+                return
+            }
+            allItems = items
+            hasLoadedLiveItems = actions.isLiveDataSource
+            indexAsOf = clock.now()
+            selection.retainOnly(existingIDs: Set(items.map(\.id)))
+            if currentPath != VaultPath.root,
+               !items.contains(where: { $0.isDirectory && $0.path == currentPath })
+            {
+                history.navigate(to: VaultPath.root)
+            }
+            errorMessage = nil
+        } catch {
+            presentError(error)
+        }
+    }
+
+    /// 로그아웃 시 목록과 선택을 비웁니다. 이전 계정의 항목이
+    /// 다음 로그인 화면에 남지 않게 합니다.
+    func clearItems() {
+        allItems = []
+        hasLoadedLiveItems = false
+        indexAsOf = nil
+        selection = BrowserSelection()
+        history = BrowserNavigationHistory()
+        errorMessage = nil
+    }
+
     // MARK: - 썸네일·최근 다운로드 위치
 
     /// 폴더 타일·호버 미리보기 썸네일 데이터입니다. 없으면 `nil`입니다.

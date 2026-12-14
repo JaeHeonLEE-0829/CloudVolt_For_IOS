@@ -40,11 +40,19 @@ struct BrowserContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if viewModel.showsSampleDataBanner {
+                SampleDataBannerView()
+            }
             breadcrumbBar
             Divider()
             content
         }
         .navigationTitle(VaultPath.lastComponent(of: viewModel.currentPath))
+        .task {
+            if !viewModel.hasLoadedLiveItems {
+                await viewModel.refreshItems()
+            }
+        }
         .searchable(text: $searchText, prompt: "현재 폴더에서 찾기")
         .toolbar { toolbarContent }
         .overlay(alignment: .bottom) {
@@ -161,10 +169,25 @@ struct BrowserContentView: View {
     @ViewBuilder
     var content: some View {
         if filteredGroups.allSatisfy(\.items.isEmpty) {
-            ContentUnavailableView {
-                Label("빈 폴더", systemImage: "folder")
-            } description: {
-                Text("이 폴더에는 아직 항목이 없어요.")
+            if viewModel.isLoadingItems {
+                VStack(spacing: 14) {
+                    ProgressView()
+                    Text("보관함을 불러오는 중이에요…")
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ContentUnavailableView {
+                    Label("빈 폴더", systemImage: "folder")
+                } description: {
+                    Text("이 폴더에는 아직 항목이 없어요.")
+                } actions: {
+                    if !viewModel.showsSampleDataBanner {
+                        Button("다시 불러오기") {
+                            Task { await viewModel.refreshItems() }
+                        }
+                    }
+                }
             }
         } else {
             // 선택 모드에서는 스크롤을 잠그고 드래그 사각형으로
@@ -274,6 +297,7 @@ struct BrowserContentView: View {
             }
         }
         .listStyle(.plain)
+        .refreshable { await viewModel.refreshItems() }
         .scrollDisabled(viewModel.selection.isSelectionMode)
     }
 
@@ -297,6 +321,7 @@ struct BrowserContentView: View {
             }
             .padding()
         }
+        .refreshable { await viewModel.refreshItems() }
         .scrollDisabled(viewModel.selection.isSelectionMode)
     }
 

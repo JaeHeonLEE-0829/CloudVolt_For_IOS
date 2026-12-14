@@ -31,8 +31,14 @@ public enum BrowserTab: String, CaseIterable, Equatable, Sendable {
 /// 실제 Drive 작업 경계입니다. 기본값은 목 데이터만 바꿉니다.
 ///
 /// 실계정 연동은 어댑터가 이 클로저들을 채울 때 완성됩니다. 오류 메시지에
-/// 토큰이나 Drive 식별자를 넣지 마세요.
+/// 토큰이나 Drive 식별자를 넣지 마세요. `isLiveDataSource`가 `false`이면
+/// 화면은 샘플 데이터임을 배너로 표시합니다.
 public struct BrowserActions: Sendable {
+    /// 실제 보관함 항목 전체 목록입니다. `nil`을 돌려주면 현재 목록을
+    /// 유지합니다(실목록 원본이 없는 미리보기·테스트용).
+    public var loadItems: @Sendable () async throws -> [VaultBrowserItem]?
+    /// 실제 보관함에 연결된 액션인지 여부입니다.
+    public var isLiveDataSource: Bool
     public var createFolder: @Sendable (_ name: String, _ parentPath: String) async throws -> VaultBrowserItem
     public var rename: @Sendable (_ item: VaultBrowserItem, _ newName: String) async throws -> VaultBrowserItem
     public var move: @Sendable (_ items: [VaultBrowserItem], _ destinationPath: String, _ policy: MoveConflictPolicy) async throws -> Void
@@ -49,6 +55,8 @@ public struct BrowserActions: Sendable {
     public var openDownloadLocation: @Sendable (_ record: RecentDownloadRecord) async -> Bool
 
     public init(
+        loadItems: @escaping @Sendable () async throws -> [VaultBrowserItem]? = { nil },
+        isLiveDataSource: Bool = false,
         createFolder: @escaping @Sendable (String, String) async throws -> VaultBrowserItem,
         rename: @escaping @Sendable (VaultBrowserItem, String) async throws -> VaultBrowserItem,
         move: @escaping @Sendable ([VaultBrowserItem], String, MoveConflictPolicy) async throws -> Void,
@@ -57,6 +65,8 @@ public struct BrowserActions: Sendable {
         thumbnailData: @escaping @Sendable (VaultBrowserItem, Int) async throws -> Data? = { _, _ in nil },
         openDownloadLocation: @escaping @Sendable (RecentDownloadRecord) async -> Bool = { _ in false }
     ) {
+        self.loadItems = loadItems
+        self.isLiveDataSource = isLiveDataSource
         self.createFolder = createFolder
         self.rename = rename
         self.move = move
@@ -154,6 +164,10 @@ public final class BrowserViewModel {
     public internal(set) var pendingDeletions = PendingDeletionManager()
     public var deleteUndoDuration: DeleteUndoDuration = .default
     public internal(set) var errorMessage: String?
+    /// 실제 보관함 목록을 불러오는 중인지 여부입니다.
+    public internal(set) var isLoadingItems = false
+    /// 실제 보관함 목록을 한 번이라도 성공적으로 불러왔는지 여부입니다.
+    public internal(set) var hasLoadedLiveItems = false
     /// 로컬 이름 색인 기준 시각입니다. 속성 시트가 함께 표시합니다.
     public internal(set) var indexAsOf: Date?
     /// 항목별 최근 다운로드 위치 기록입니다. 기기 로컬 메타데이터입니다.

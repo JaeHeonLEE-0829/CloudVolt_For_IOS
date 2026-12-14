@@ -1,4 +1,4 @@
-// swiftlint:disable cyclomatic_complexity function_body_length opening_brace
+// swiftlint:disable cyclomatic_complexity function_body_length opening_brace file_length type_body_length
 import Foundation
 import VaultCore
 
@@ -658,4 +658,4 @@ public enum VaultArchiveModule {
     public static let maximumSavedPasswordCount = 50
 }
 
-// swiftlint:enable cyclomatic_complexity function_body_length opening_brace
+// swiftlint:enable cyclomatic_complexity function_body_length opening_brace file_length type_body_length
