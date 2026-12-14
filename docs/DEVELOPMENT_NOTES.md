@@ -1022,3 +1022,14 @@
   로케이터/레코드의 디스크 번호와 오프셋을 절대값으로 패치한
   결합본을 파서에 넘깁니다. 실제 `zip -s 64k` 산출물(z01~z03+zip)
   로 바이트 동일 추출을 검증했습니다.
+- **CI #52 린트 실패(2026-12-14)**: Linux 코어 검증은 통과했지만
+  macOS 잡이 `SplitArchive.swift` SwiftFormat 린트
+  (extensionAccessControl·numberFormatting·conditionalAssignment)
+  에서 실패했습니다. 새 파일은 푸시 전에 SwiftFormat 린트와
+  SwiftLint `--strict`를 함께 돌려야 하며, 긴 파서 함수·테스트
+  클래스는 기존 파일 관례대로 파일 상단/하단
+  `swiftlint:disable`/`enable` 쌍으로
+  cyclomatic_complexity·function_body_length·type_body_length·
+  file_length를 명시합니다. 로컬에 Swift 툴체인이 없어도
+  SwiftFormat·SwiftLint Linux 정적 바이너리로 린트만은
+  검증할 수 있습니다.
