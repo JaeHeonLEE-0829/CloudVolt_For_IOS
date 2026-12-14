@@ -1,0 +1,300 @@
+name: Release unsigned IPA (v* tag)
+
+# v* 태그를 올리면 서명 없는 .ipa를 만들어 GitHub Release에 붙입니다(이슈 #6).
+# - 태그의 버전을 앱 버전(MARKETING_VERSION)으로, 실행 번호를 빌드 번호
+#   (CURRENT_PROJECT_VERSION)로 넣습니다. 앱의 "앱 업데이트" 확인이 이 버전을 봅니다.
+# - 서명·Apple 계정·저장소 비밀값을 쓰지 않습니다. 설치할 때 사용자가 자기
+#   Apple ID로 서명합니다(Sideloadly, AltStore).
+# - AltStore 소스 JSON(altstore-source.json)을 함께 만들어 릴리즈에 붙입니다.
+#   AltStore에서 실제로 읽히는지는 아직 확인하지 못했습니다(시험용).
+# - 이 파일을 고치는 PR에서는 릴리즈 없이 빌드와 JSON 생성만 해 봅니다(dry run).
+# - 기존 ci.yml과 ipa-unsigned.yml은 건드리지 않습니다.
+
+on:
+  push:
+    tags:
+      - "v*"
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/release-ipa.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-ipa-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build versioned unsigned .ipa
+    runs-on: macos-15
+    timeout-minutes: 45
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      ipa_name: ${{ steps.package.outputs.ipa_name }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version from tag
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            TAG="$REF_NAME"
+            VERSION="${TAG#v}"
+            # 숫자와 점만 받습니다(v1.2 또는 v1.2.3). 접미사가 붙은 태그는 릴리즈하지 않습니다.
+            if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+              echo "::error::태그 '$TAG' 는 v1.2 또는 v1.2.3 꼴이 아닙니다."
+              exit 1
+            fi
+          else
+            TAG="dry-run"
+            VERSION="0.0.0"
+          fi
+          {
+            echo "tag=$TAG"
+            echo "version=$VERSION"
+            echo "build=$RUN_NUMBER"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Archive for device without signing
+        env:
+          APP_VERSION: ${{ steps.version.outputs.version }}
+          APP_BUILD: ${{ steps.version.outputs.build }}
+        run: |
+          ARCHIVE="$RUNNER_TEMP/CloudVault.xcarchive"
+          LOG="$RUNNER_TEMP/archive.log"
+          set +e
+          xcodebuild archive \
+            -project CloudVault.xcodeproj \
+            -scheme CloudVaultApp \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$ARCHIVE" \
+            -derivedDataPath "$RUNNER_TEMP/derived-data" \
+            MARKETING_VERSION="$APP_VERSION" \
+            CURRENT_PROJECT_VERSION="$APP_BUILD" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" >"$LOG" 2>&1
+          STATUS=$?
+          set -e
+          tail -n 40 "$LOG"
+          if [[ "$STATUS" -ne 0 ]]; then
+            grep -E 'error:' "$LOG" | head -n 50 | while IFS= read -r line; do
+              echo "::error::${line//%/%25}"
+            done
+            echo "::error::xcodebuild archive 실패 (exit $STATUS)"
+            exit "$STATUS"
+          fi
+
+      - name: Package .ipa and AltStore source
+        id: package
+        env:
+          APP_VERSION: ${{ steps.version.outputs.version }}
+          APP_BUILD: ${{ steps.version.outputs.build }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          APP="$RUNNER_TEMP/CloudVault.xcarchive/Products/Applications/CloudVaultApp.app"
+          if [[ ! -d "$APP" ]]; then
+            echo "::error::아카이브 안에 CloudVaultApp.app 이 없습니다."
+            exit 1
+          fi
+          PLIST="$APP/Info.plist"
+          BUILT_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")"
+          BUILT_BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST")"
+          # 버전이 실제로 들어갔는지 확인합니다. 안 맞으면 앱의 업데이트 확인이 틀어집니다.
+          if [[ "$BUILT_VERSION" != "$APP_VERSION" || "$BUILT_BUILD" != "$APP_BUILD" ]]; then
+            echo "::error::앱 버전이 $BUILT_VERSION ($BUILT_BUILD) 입니다. 기대값은 $APP_VERSION ($APP_BUILD) 입니다."
+            exit 1
+          fi
+
+          IPA_NAME="CloudVault-${APP_VERSION}.ipa"
+          OUT="$RUNNER_TEMP/release"
+          mkdir -p "$OUT/Payload"
+          cp -R "$APP" "$OUT/Payload/"
+          (cd "$OUT" && zip -qry "$IPA_NAME" Payload)
+          rm -rf "$OUT/Payload"
+
+          # 아이콘 파일이 저장소에 있으면 그 주소를 씁니다(없으면 빈 값과 경고).
+          ICON_PATH="docs/altstore/icon.png"
+          ICON_URL=""
+          if [[ -f "$ICON_PATH" ]]; then
+            ICON_URL="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/${ICON_PATH}"
+          else
+            echo "::warning::$ICON_PATH 가 없어 AltStore 소스의 iconURL이 비어 있습니다."
+          fi
+          export ICON_URL
+
+          python3 - "$APP" "$OUT/$IPA_NAME" "$OUT/altstore-source.json" <<'PY'
+          import datetime
+          import json
+          import os
+          import plistlib
+          import subprocess
+          import sys
+
+          app, ipa, out = sys.argv[1:4]
+
+
+          def load_plist(path):
+              with open(path, "rb") as handle:
+                  return plistlib.load(handle)
+
+
+          info = load_plist(os.path.join(app, "Info.plist"))
+          bundles = [app]
+          plugins = os.path.join(app, "PlugIns")
+          if os.path.isdir(plugins):
+              bundles += [
+                  os.path.join(plugins, name)
+                  for name in sorted(os.listdir(plugins))
+                  if name.endswith(".appex")
+              ]
+
+          privacy = {}
+          entitlements = set()
+          for bundle in bundles:
+              bundle_info = load_plist(os.path.join(bundle, "Info.plist"))
+              for key, value in bundle_info.items():
+                  if key.endswith("UsageDescription") and isinstance(value, str):
+                      privacy.setdefault(key, value)
+              # 서명 없는 빌드에는 보통 entitlement가 없습니다. 있으면 그대로 적습니다.
+              try:
+                  result = subprocess.run(
+                      ["codesign", "-d", "--entitlements", "-", "--xml", bundle],
+                      capture_output=True,
+                      check=False,
+                  )
+                  if result.returncode == 0 and result.stdout.strip():
+                      entitlements.update(plistlib.loads(result.stdout).keys())
+              except Exception:
+                  pass
+          entitlements -= {
+              "application-identifier",
+              "com.apple.developer.team-identifier",
+          }
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tag = os.environ["RELEASE_TAG"]
+          now = datetime.datetime.now(datetime.timezone.utc)
+          source = {
+              "name": "CloudVault (서명 없는 빌드)",
+              "website": f"https://github.com/{repo}",
+              "apps": [
+                  {
+                      "name": info.get("CFBundleDisplayName", "CloudVault"),
+                      "bundleIdentifier": info["CFBundleIdentifier"],
+                      "developerName": repo.split("/")[0],
+                      "localizedDescription": (
+                          "CloudVault iOS 앱의 서명 없는 빌드입니다. "
+                          "설치할 때 본인 Apple ID로 서명됩니다."
+                      ),
+                      "iconURL": os.environ.get("ICON_URL", ""),
+                      "versions": [
+                          {
+                              "version": info["CFBundleShortVersionString"],
+                              "buildVersion": info["CFBundleVersion"],
+                              "date": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                              "downloadURL": (
+                                  f"https://github.com/{repo}/releases/download/"
+                                  f"{tag}/{os.path.basename(ipa)}"
+                              ),
+                              "size": os.path.getsize(ipa),
+                              "minOSVersion": info.get("MinimumOSVersion", "18.0"),
+                          }
+                      ],
+                      "appPermissions": {
+                          "entitlements": sorted(entitlements),
+                          "privacy": privacy,
+                      },
+                  }
+              ],
+          }
+          with open(out, "w", encoding="utf-8") as handle:
+              json.dump(source, handle, ensure_ascii=False, indent=2)
+              handle.write("\n")
+          PY
+
+          SHA256="$(shasum -a 256 "$OUT/$IPA_NAME" | cut -d' ' -f1)"
+          {
+            echo "CloudVault ${APP_VERSION} (${APP_BUILD}), 서명 없는 설치 파일입니다."
+            echo ""
+            echo "- 파일: \`${IPA_NAME}\`"
+            echo "- SHA-256: \`${SHA256}\`"
+            echo "- 커밋: \`${GITHUB_SHA}\`"
+            echo "- 서명: 없음. 설치할 때 본인 Apple ID로 서명해야 합니다(Sideloadly, AltStore)."
+            echo "- \`altstore-source.json\`: AltStore 소스용 파일입니다(시험용, 실제 동작 미확인)."
+          } > "$OUT/release-notes.md"
+
+          {
+            echo "### Release IPA"
+            echo ""
+            cat "$OUT/release-notes.md"
+            echo ""
+            echo "- 최소 iOS: $(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$PLIST" 2>/dev/null || echo '?')"
+            echo "- 포함된 익스텐션: $(ls "$APP/PlugIns" 2>/dev/null | tr '\n' ' ')"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "ipa_name=$IPA_NAME" >> "$GITHUB_OUTPUT"
+          echo "OUT_DIR=$OUT" >> "$GITHUB_ENV"
+
+      - name: Upload build output
+        uses: actions/upload-artifact@v4
+        with:
+          name: CloudVault-release-files
+          path: |
+            ${{ env.OUT_DIR }}/*.ipa
+            ${{ env.OUT_DIR }}/altstore-source.json
+            ${{ env.OUT_DIR }}/release-notes.md
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish GitHub Release
+    # 태그를 올렸을 때만 릴리즈를 만듭니다. PR에서는 건너뜁니다.
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download build output
+        uses: actions/download-artifact@v4
+        with:
+          name: CloudVault-release-files
+          path: release
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+          APP_VERSION: ${{ needs.build.outputs.version }}
+          IPA_NAME: ${{ needs.build.outputs.ipa_name }}
+        run: |
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" \
+              "release/$IPA_NAME" release/altstore-source.json \
+              --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$RELEASE_TAG" \
+              "release/$IPA_NAME" release/altstore-source.json \
+              --repo "$GITHUB_REPOSITORY" \
+              --verify-tag \
+              --title "CloudVault $APP_VERSION" \
+              --notes-file release/release-notes.md
+          fi
