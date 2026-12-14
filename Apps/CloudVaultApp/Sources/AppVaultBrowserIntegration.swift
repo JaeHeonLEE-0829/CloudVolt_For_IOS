@@ -214,6 +214,8 @@ extension AppServiceIntegration {
 actor TransferEngineBox {
     private let makeEngine: @Sendable () async throws -> TransferEngine
     private var cachedEngine: TransferEngine?
+    /// 동시 호출이 엔진을 두 번 만들지 않도록 진행 중 생성을 공유합니다.
+    private var engineTask: Task<TransferEngine?, Never>?
 
     init(makeEngine: @escaping @Sendable () async throws -> TransferEngine) {
         self.makeEngine = makeEngine
@@ -223,10 +225,19 @@ actor TransferEngineBox {
         if let cachedEngine {
             return cachedEngine
         }
-        guard let engine = try? await makeEngine() else {
-            return nil
+        if let engineTask {
+            return await engineTask.value
         }
-        cachedEngine = engine
+        let makeEngine = makeEngine
+        let task = Task { try? await makeEngine() }
+        engineTask = task
+        let engine = await task.value
+        if let engine {
+            cachedEngine = engine
+        } else {
+            // 연결 전 실패는 다음 호출에서 다시 시도합니다.
+            engineTask = nil
+        }
         return engine
     }
 

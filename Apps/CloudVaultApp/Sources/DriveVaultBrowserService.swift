@@ -372,8 +372,7 @@ actor DriveVaultBrowserService {
     }
 
     private func replaceCachedSubtreePaths(oldPath: String, newPath: String) {
-        for index in cachedItems.indices
-        where cachedItems[index].path.hasPrefix(oldPath + "/") {
+        for index in cachedItems.indices where cachedItems[index].path.hasPrefix(oldPath + "/") {
             cachedItems[index].path = newPath
                 + String(cachedItems[index].path.dropFirst(oldPath.count))
         }
