@@ -55,6 +55,10 @@ final class AppServiceIntegration {
     var cachedBrowserService: DriveVaultBrowserService?
     var cachedNameIndex: VaultNameIndex?
     var cachedTransferEngineBox: TransferEngineBox?
+    /// 미디어 뷰어가 지금 쓰는 재생 프록시 서버입니다.
+    var cachedStreamServer: LoopbackStreamServer?
+    /// 미디어 뷰어가 만들고 있는 QuickLook 임시 파일 작업입니다.
+    var previewFileTask: (itemID: String, task: Task<URL, Error>)?
 
     // MARK: - 연결 상태·클라이언트 구성
 
@@ -132,6 +136,7 @@ final class AppServiceIntegration {
         cachedBrowserService = nil
         cachedNameIndex = nil
         cachedTransferEngineBox = nil
+        invalidateMediaViewerState()
     }
 
     /// App Group `SharedState` 디렉터리입니다.
@@ -230,7 +235,7 @@ final class AppServiceIntegration {
         }
     }
 
-    private func mediaProvider() async throws -> DriveMediaDataProvider {
+    func mediaProvider() async throws -> DriveMediaDataProvider {
         if let cachedMediaProvider {
             return cachedMediaProvider
         }
@@ -242,7 +247,7 @@ final class AppServiceIntegration {
         return provider
     }
 
-    private func thumbnailService() async throws -> VideoThumbnailService {
+    func thumbnailService() async throws -> VideoThumbnailService {
         if let cachedThumbnailService {
             return cachedThumbnailService
         }

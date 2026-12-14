@@ -365,7 +365,6 @@ public struct VaultTrashEngine: Sendable {
             }
         }
     }
-
 }
 
 extension VaultTrashEngine {
@@ -499,7 +498,8 @@ extension VaultTrashEngine {
             return message
         }
         return "작업 중 문제가 생겼어요. 잠시 후 다시 시도해 주세요."
-    }}
+    }
+}
 
 /// 최근 삭제/복원 마커입니다. (PRD 5.8)
 public struct TrashActivityMarker: Codable, Equatable, Sendable {

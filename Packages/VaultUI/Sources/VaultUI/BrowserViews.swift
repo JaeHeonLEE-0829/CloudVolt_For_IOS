@@ -7,6 +7,7 @@ public struct VaultBrowserRootView: View {
     @State private var searchViewModel: SearchViewModel
     @State private var trashViewModel: TrashViewModel
     @State private var transferViewModel: TransferViewModel
+    @State private var mediaViewModel: MediaViewModel
     @State private var selectedTab: BrowserTab = .vault
     @State private var showsInspector = false
 
@@ -21,12 +22,14 @@ public struct VaultBrowserRootView: View {
         searchViewModel: SearchViewModel = SearchViewModel(),
         trashViewModel: TrashViewModel = TrashViewModel(),
         transferViewModel: TransferViewModel = TransferViewModel(),
+        mediaViewModel: MediaViewModel = MediaViewModel(),
         playbackCacheActions: PlaybackCacheSettingsActions? = nil
     ) {
         _viewModel = State(initialValue: viewModel)
         _searchViewModel = State(initialValue: searchViewModel)
         _trashViewModel = State(initialValue: trashViewModel)
         _transferViewModel = State(initialValue: transferViewModel)
+        _mediaViewModel = State(initialValue: mediaViewModel)
         self.playbackCacheActions = playbackCacheActions
     }
 
@@ -68,6 +71,7 @@ public struct VaultBrowserRootView: View {
                 BrowserContentView(
                     viewModel: viewModel,
                     searchViewModel: searchViewModel,
+                    mediaViewModel: mediaViewModel,
                     showsInspector: $showsInspector,
                     onJump: handleJump
                 )
@@ -145,6 +149,7 @@ public struct VaultBrowserRootView: View {
                 BrowserContentView(
                     viewModel: viewModel,
                     searchViewModel: searchViewModel,
+                    mediaViewModel: mediaViewModel,
                     showsInspector: $showsInspector,
                     onJump: handleJump
                 )
