@@ -41,9 +41,9 @@ public extension BrowserViewModel {
             hasLoadedLiveItems = actions.isLiveDataSource
             indexAsOf = clock.now()
             selection.retainOnly(existingIDs: Set(items.map(\.id)))
-            if currentPath != VaultPath.root,
-               !items.contains(where: { $0.isDirectory && $0.path == currentPath })
-            {
+            let currentFolderExists = currentPath == VaultPath.root
+                || items.contains { $0.isDirectory && $0.path == currentPath }
+            if !currentFolderExists {
                 history.navigate(to: VaultPath.root)
             }
             errorMessage = nil

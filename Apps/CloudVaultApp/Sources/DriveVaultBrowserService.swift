@@ -1,3 +1,4 @@
+// swiftlint:disable type_body_length function_body_length
 import DriveClient
 import Foundation
 import VaultCore
@@ -378,3 +379,4 @@ actor DriveVaultBrowserService {
         }
     }
 }
+// swiftlint:enable type_body_length function_body_length

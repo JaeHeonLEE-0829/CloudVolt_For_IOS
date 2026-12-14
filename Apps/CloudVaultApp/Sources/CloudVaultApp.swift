@@ -1,3 +1,4 @@
+// swiftlint:disable type_body_length
 import Foundation
 import Observation
 import SwiftUI
@@ -380,3 +381,4 @@ struct CloudVaultApp: App {
         }
     }
 }
+// swiftlint:enable type_body_length

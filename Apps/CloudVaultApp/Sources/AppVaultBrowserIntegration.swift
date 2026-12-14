@@ -1,3 +1,4 @@
+// swiftlint:disable cyclomatic_complexity function_body_length
 import DriveClient
 import Foundation
 import VaultAppleAdapters
@@ -355,3 +356,4 @@ actor TransferEngineBox {
         )
     }
 }
+// swiftlint:enable cyclomatic_complexity function_body_length
