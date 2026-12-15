@@ -194,6 +194,7 @@ public final class BrowserViewModel {
             }
         }
     }
+
     public var selection = BrowserSelection()
     public internal(set) var favorites = FavoritesEngine()
     public internal(set) var pendingDeletions = PendingDeletionManager()
