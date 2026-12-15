@@ -585,4 +585,5 @@ final class DriveClientRetryTests: XCTestCase {
         } catch {
             XCTFail("DriveError가 아닙니다")
         }
-    }}
+    }
+}
