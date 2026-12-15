@@ -119,6 +119,20 @@ struct BrowserContentView: View {
                 }
             }
         }
+        .confirmationDialog(
+            deleteConfirmationTitle,
+            isPresented: deleteConfirmationPresented,
+            titleVisibility: .visible
+        ) {
+            Button("삭제", role: .destructive) {
+                viewModel.confirmPendingDelete()
+            }
+            Button("취소", role: .cancel) {
+                viewModel.cancelPendingDelete()
+            }
+        } message: {
+            Text("휴지통으로 옮겨요. 잠시 동안은 실행 취소할 수 있어요.")
+        }
         .alert("문제가 생겼어요", isPresented: errorPresented) {
             Button("확인") { viewModel.dismissError() }
         } message: {
@@ -296,6 +310,26 @@ struct BrowserContentView: View {
     }
 
     /// 항목 프레임을 드래그 선택 좌표 공간 기준으로 보고합니다.
+    /// 삭제 확인 창 제목입니다(이슈 #24).
+    var deleteConfirmationTitle: String {
+        let count = viewModel.deleteConfirmationItems.count
+        if count == 1, let item = viewModel.deleteConfirmationItems.first {
+            return "\(item.name)을(를) 삭제할까요?"
+        }
+        return "\(count)개 항목을 삭제할까요?"
+    }
+
+    var deleteConfirmationPresented: Binding<Bool> {
+        Binding(
+            get: { !viewModel.deleteConfirmationItems.isEmpty },
+            set: { isPresented in
+                if !isPresented {
+                    viewModel.cancelPendingDelete()
+                }
+            }
+        )
+    }
+
     func frameReporter(for item: VaultBrowserItem) -> some View {
         GeometryReader { proxy in
             Color.clear.preference(
@@ -400,24 +434,33 @@ struct BrowserContentView: View {
         .popover(item: hoverBinding(for: item)) { hovered in
             hoverPreview(hovered)
         }
-        .draggable(item.id)
-        .dropDestination(for: String.self) { ids, _ in
+        // 이슈 #24: 선택 모드에서는 끌어서 옮기기와 밀어서 삭제를 끕니다.
+        // 드래그 범위 선택과 겹쳐 다른 폴더로 옮기거나 지울 수 있었습니다.
+        .browserDragAndDrop(
+            itemID: item.id,
+            isEnabled: !viewModel.selection.isSelectionMode
+        ) { ids in
             handleDrop(ids: ids, onto: item)
         }
         .contextMenu { itemMenu(item) }
         .swipeActions(edge: .leading) {
-            Button {
-                viewModel.toggleFavorite(item)
-            } label: {
-                Label("즐겨찾기", systemImage: "star")
+            if !viewModel.selection.isSelectionMode {
+                Button {
+                    viewModel.toggleFavorite(item)
+                } label: {
+                    Label("즐겨찾기", systemImage: "star")
+                }
+                .tint(CloudVaultDesignTokens.favoriteStar)
             }
-            .tint(CloudVaultDesignTokens.favoriteStar)
         }
-        .swipeActions(edge: .trailing) {
-            Button(role: .destructive) {
-                _ = viewModel.requestDelete(items: [item])
-            } label: {
-                Label("삭제", systemImage: "trash")
+        // 끝까지 밀어도 바로 지우지 않고, 버튼을 눌러도 확인 창을 거칩니다.
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if !viewModel.selection.isSelectionMode {
+                Button(role: .destructive) {
+                    viewModel.askToDelete(items: [item])
+                } label: {
+                    Label("삭제", systemImage: "trash")
+                }
             }
         }
         .accessibilityLabel("\(item.name), \(item.kind.koreanTitle)")

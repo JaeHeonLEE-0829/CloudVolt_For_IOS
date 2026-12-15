@@ -115,6 +115,8 @@ struct CloudVaultRootView: View {
     @State private var trashViewModel: TrashViewModel
     @State private var transferViewModel: TransferViewModel
     @State private var mediaViewModel: MediaViewModel
+    /// 백그라운드에 들어갔다 돌아왔는지입니다(비정상 종료 기록용, 이슈 #28).
+    @State private var wasBackgrounded = false
     @State private var presentation = RootPresentationState()
 
     @Environment(\.scenePhase) private var scenePhase
@@ -145,7 +147,8 @@ struct CloudVaultRootView: View {
         _browserViewModel = State(
             initialValue: BrowserViewModel(
                 items: [],
-                actions: services.makeBrowserActions()
+                actions: services.makeBrowserActions(),
+                persistsPreferences: true
             )
         )
         _searchViewModel = State(initialValue: services.makeSearchViewModel())
@@ -248,10 +251,17 @@ struct CloudVaultRootView: View {
                     false,
                     forKey: "diagnostics.launchInProgress"
                 )
+                wasBackgrounded = true
                 safetyIntegration.noteBackgrounded()
             case .inactive:
                 safetyIntegration.noteBackgrounded()
             case .active:
+                // 백그라운드에서 돌아온 경우에만 플래그를 다시 올려, 그 뒤의
+                // 강제 종료도 잡습니다. 첫 실행 때는 위 시작 기록이 올립니다.
+                if wasBackgrounded {
+                    wasBackgrounded = false
+                    UserDefaults.standard.set(true, forKey: "diagnostics.launchInProgress")
+                }
                 safetyIntegration.noteForegrounded()
                 Task {
                     await safetyIntegration.checkShareQueueHandoff()

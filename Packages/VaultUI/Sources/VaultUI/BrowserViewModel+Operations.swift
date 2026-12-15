@@ -192,6 +192,37 @@ public extension BrowserViewModel {
     // 이동/복사 실행은 `BrowserViewModel+MoveJob.swift`가 맡습니다.
     // 충돌 다이얼로그와 대량 작업(VaultJob) 진행률·중단·재개를 포함합니다.
 
+    /// 선택 모드는 유지한 채 선택만 모두 해제합니다(이슈 #16).
+    func deselectAll() {
+        dragSelectionBase = nil
+        selection.clear()
+    }
+
+    /// 삭제 확인 창을 띄울 항목을 정합니다(이슈 #24). 화면의 모든 삭제
+    /// 버튼은 이 함수를 거쳐, 확인 없이 바로 삭제되지 않게 합니다.
+    func askToDelete(items: [VaultBrowserItem]) {
+        guard !items.isEmpty else {
+            return
+        }
+        deleteConfirmationItems = items
+    }
+
+    /// 확인 창에서 삭제를 누른 경우입니다. 기다리던 항목이 없으면 `nil`입니다.
+    @discardableResult
+    func confirmPendingDelete() -> PendingDeletion? {
+        let items = deleteConfirmationItems
+        deleteConfirmationItems = []
+        guard !items.isEmpty else {
+            return nil
+        }
+        return requestDelete(items: items)
+    }
+
+    /// 확인 창에서 취소한 경우입니다.
+    func cancelPendingDelete() {
+        deleteConfirmationItems = []
+    }
+
     /// 삭제를 유예 상태로 둡니다. 만료 전에는 실제 삭제 액션을 부르지 않습니다.
     @discardableResult
     func requestDelete(items: [VaultBrowserItem]) -> PendingDeletion {
