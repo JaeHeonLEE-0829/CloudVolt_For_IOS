@@ -1,3 +1,4 @@
+import DriveClient
 import Foundation
 import os
 import VaultCore
@@ -59,17 +60,30 @@ enum AppActivityLog {
         }
     }
 
-    /// 오류는 영역과 코드만 남깁니다(본문·식별자 제외).
+    /// 오류는 영역·코드와 안정 식별자만 남깁니다(본문·식별자 제외).
+    ///
+    /// 영역/코드만으로는 원인을 알 수 없어(이슈 #28), 알려진 오류
+    /// 타입은 케이스 이름과 HTTP 상태를 담은 `diagnosticSummary`를
+    /// 함께 적습니다. 요약에는 토큰·파일 ID가 들어가지 않습니다.
     static func logFailure(
         category: ActivityLogCategory,
         action: String,
         error: Error
     ) {
         let nsError = error as NSError
+        let summary: String? = switch error {
+        case let driveError as DriveError:
+            driveError.diagnosticSummary
+        case let appError as AppServiceError:
+            appError.diagnosticSummary
+        default:
+            nil
+        }
+        let detail = summary.map { ", \($0)" } ?? ""
         log(
             category: category,
             level: .error,
-            message: "\(action) 실패 (영역 \(nsError.domain), 코드 \(nsError.code))"
+            message: "\(action) 실패 (영역 \(nsError.domain), 코드 \(nsError.code)\(detail))"
         )
     }
 }

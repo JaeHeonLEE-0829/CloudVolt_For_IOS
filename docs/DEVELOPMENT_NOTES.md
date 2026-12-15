@@ -1157,3 +1157,25 @@
 - **교훈**: 큰 타입·파일에 기능을 더할 때는 SwiftLint 상한
   (파일 600줄, 타입 본문 250줄, 함수 본문 50줄)을 먼저
   확인하고, 넘으면 같은 커밋에서 분리합니다.
+
+### 이슈 #28 진단 로그·오류 분류 (2026-12-15)
+
+- **증상**: 0.2.2 진단 리포트에 `DriveError 코드 7`,
+  `AppServiceError 코드 0`만 남아 원인 특정 불가. 코드 7은
+  선언 순서상 `networkUnavailable`, 코드 0은 `notConnected`.
+- **교훈**: Swift enum을 `NSError`로 브리징하면 코드가 선언
+  순서에 의존하므로 로그만으로 케이스를 복원할 수 없습니다.
+  `DriveError.diagnosticSummary`·`AppServiceError.diagnosticSummary`
+  (케이스 이름 + HTTP 상태, 비밀값 없음)를 `logFailure`에 함께
+  남기도록 했습니다. 새 오류 케이스를 추가할 때 요약도 같이
+  추가하십시오.
+- **오분류 수정**: Keychain에서 Client ID/보관함 비밀번호를
+  못 읽는 경우(재서명 설치 후 App Group·Keychain 그룹 변경
+  가능)를 `notConnected` 하나로 뭉개지 않고
+  `missingClientID`/`missingVaultPassword`로 나눴습니다.
+  보관함 루트 폴더 없음은 `vaultFolderNotFound`, 메타데이터
+  크기 없음은 `DriveError.invalidResponse`로 바로잡았습니다.
+- **기타**: 로그인 중복 실행 가드, 복구키트 저장 성공/실패
+  로깅, `diagnostics.launchInProgress` 플래그로 이전 실행
+  비정상 종료 기록(백그라운드 진입 시 해제)을 추가했습니다.
+  MetricKit 도입은 #21 진단 범위 확대에서 함께 판단합니다.

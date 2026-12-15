@@ -32,6 +32,40 @@ public enum DriveError: Error, Equatable, Sendable, LocalizedError {
     /// 요청 자체가 올바르지 않습니다.
     case invalidRequest
 
+    /// 진단 로그용 안정 식별자입니다(이슈 #28).
+    ///
+    /// `NSError` 코드만으로는 케이스를 알 수 없어(선언 순서에 의존),
+    /// 케이스 이름과 HTTP 상태만 담습니다. 토큰·파일 ID·응답 본문은
+    /// 포함하지 않으므로 마스킹 없이 로그에 남겨도 안전합니다.
+    public var diagnosticSummary: String {
+        switch self {
+        case .unauthorized:
+            "unauthorized(401)"
+        case .forbidden:
+            "forbidden(403)"
+        case .rateLimited:
+            "rateLimited(429)"
+        case .notFound:
+            "notFound(404)"
+        case .storageQuotaExceeded:
+            "storageQuotaExceeded(403)"
+        case let .serverError(statusCode, _):
+            "serverError(\(statusCode))"
+        case let .unexpectedStatus(statusCode):
+            "unexpectedStatus(\(statusCode))"
+        case .networkUnavailable:
+            "networkUnavailable"
+        case .connectionInterrupted:
+            "connectionInterrupted"
+        case .invalidResponse:
+            "invalidResponse"
+        case .decodingFailed:
+            "decodingFailed"
+        case .invalidRequest:
+            "invalidRequest"
+        }
+    }
+
     /// 자동 재시도가 의미 있는 오류인지 여부입니다.
     public var isRetryable: Bool {
         switch self {

@@ -15,11 +15,37 @@ enum AppServiceError: Error, LocalizedError {
     case vaultFolderNotFound
     case destinationSelectionCancelled
     case destinationPickerUnavailable
+    /// 재서명 설치 등으로 Keychain의 Client ID를 읽지 못한 경우입니다.
+    case missingClientID
+    /// 재서명 설치 등으로 Keychain의 보관함 비밀번호를 읽지 못한 경우입니다.
+    case missingVaultPassword
+
+    /// 진단 로그용 안정 식별자입니다(이슈 #28). 비밀값은 담지 않습니다.
+    var diagnosticSummary: String {
+        switch self {
+        case .notConnected:
+            "notConnected"
+        case .vaultFolderNotFound:
+            "vaultFolderNotFound"
+        case .destinationSelectionCancelled:
+            "destinationSelectionCancelled"
+        case .destinationPickerUnavailable:
+            "destinationPickerUnavailable"
+        case .missingClientID:
+            "missingClientID"
+        case .missingVaultPassword:
+            "missingVaultPassword"
+        }
+    }
 
     var errorDescription: String? {
         switch self {
         case .notConnected:
             "아직 Google 계정과 보관함이 연결되지 않았어요. 초기 설정을 먼저 마쳐 주세요."
+        case .missingClientID:
+            "저장된 Google 로그인 정보를 찾지 못했어요. 초기 설정을 다시 진행해 주세요."
+        case .missingVaultPassword:
+            "저장된 보관함 비밀번호를 찾지 못했어요. 초기 설정을 다시 진행해 주세요."
         case .vaultFolderNotFound:
             "보관함에서 해당 폴더를 찾지 못했어요. 목록을 새로고침한 뒤 다시 시도해 주세요."
         case .destinationSelectionCancelled:
@@ -55,12 +81,6 @@ final class AppServiceIntegration {
     var cachedBrowserService: DriveVaultBrowserService?
     var cachedNameIndex: VaultNameIndex?
     var cachedTransferEngineBox: TransferEngineBox?
-    /// 미디어 뷰어가 지금 쓰는 재생 프록시 서버입니다.
-    var cachedStreamServer: LoopbackStreamServer?
-    /// 미디어 뷰어가 만들고 있는 QuickLook 임시 파일 작업입니다.
-    var previewFileTask: (itemID: String, task: Task<URL, Error>)?
-    /// 이번 실행에서 활동 로그에 남긴 썸네일 실패 건수입니다.
-    var loggedThumbnailFailureCount = 0
 
     // MARK: - 연결 상태·클라이언트 구성
 
@@ -87,7 +107,7 @@ final class AppServiceIntegration {
         guard let clientID = try await secretStore.secret(
             forKey: KeychainKey.googleOAuthClientID
         ), !clientID.isEmpty else {
-            throw AppServiceError.notConnected
+            throw AppServiceError.missingClientID
         }
         let configuration = GoogleOAuthConfiguration(clientID: clientID)
         return DriveClient(
@@ -110,7 +130,7 @@ final class AppServiceIntegration {
         guard let password = try await secretStore.secret(
             forKey: KeychainKey.vaultPassword
         ), !password.isEmpty else {
-            throw AppServiceError.notConnected
+            throw AppServiceError.missingVaultPassword
         }
         let password2 = try await secretStore.secret(
             forKey: KeychainKey.vaultPassword2
@@ -138,7 +158,6 @@ final class AppServiceIntegration {
         cachedBrowserService = nil
         cachedNameIndex = nil
         cachedTransferEngineBox = nil
-        invalidateMediaViewerState()
     }
 
     /// App Group `SharedState` 디렉터리입니다.
@@ -173,8 +192,6 @@ final class AppServiceIntegration {
             }
         }
         invalidateCaches()
-        // 다음에 로그인하는 계정이 이전 보관함의 썸네일을 보지 않도록 지웁니다.
-        await AppThumbnailCache.shared.removeAll()
         if let firstError {
             throw firstError
         }
@@ -185,7 +202,61 @@ final class AppServiceIntegration {
     // 탐색기·검색·휴지통·전송 실연동 액션은
     // `AppVaultBrowserIntegration.swift`가 맡습니다.
 
-    func mediaProvider() async throws -> DriveMediaDataProvider {
+    /// 이미지·동영상 썸네일 데이터입니다. 만들 수 없으면 `nil`이라
+    /// 화면이 종류 아이콘으로 폴백합니다.
+    func thumbnailData(
+        for item: VaultBrowserItem,
+        renditionPixelSize: Int
+    ) async throws -> Data? {
+        // 실목록 연동 전 목 항목은 Drive에 없으므로 건너뜁니다.
+        guard !item.isDirectory, !item.id.hasPrefix("mock-") else {
+            return nil
+        }
+        switch item.kind {
+        case .image:
+            let provider = try await mediaProvider()
+            let plainSize = item.size > 0
+                ? item.size
+                : try await provider.plainSize(itemID: item.id)
+            guard plainSize > 0,
+                  plainSize <= Int64(VaultMediaModule.maximumImageByteCount)
+            else {
+                return nil
+            }
+            let data = try await provider.readPlainRange(
+                itemID: item.id,
+                range: 0 ..< plainSize
+            )
+            return try ThumbnailImageGenerator.makeThumbnail(
+                data: data,
+                maxPixelSize: renditionPixelSize
+            )
+        case .video:
+            let service = try await thumbnailService()
+            return try await service.makeThumbnail(
+                itemID: item.id,
+                fileName: item.name,
+                rendition: Self.thumbnailRendition(pixelSize: renditionPixelSize)
+            )
+        default:
+            return nil
+        }
+    }
+
+    private static func thumbnailRendition(pixelSize: Int) -> ThumbnailRendition {
+        switch pixelSize {
+        case ...ThumbnailRendition.small.maxPixelSize:
+            .small
+        case ...ThumbnailRendition.medium.maxPixelSize:
+            .medium
+        case ...ThumbnailRendition.primary.maxPixelSize:
+            .primary
+        default:
+            .largePreview
+        }
+    }
+
+    private func mediaProvider() async throws -> DriveMediaDataProvider {
         if let cachedMediaProvider {
             return cachedMediaProvider
         }
@@ -197,7 +268,7 @@ final class AppServiceIntegration {
         return provider
     }
 
-    func thumbnailService() async throws -> VideoThumbnailService {
+    private func thumbnailService() async throws -> VideoThumbnailService {
         if let cachedThumbnailService {
             return cachedThumbnailService
         }
@@ -266,48 +337,6 @@ final class AppServiceIntegration {
             locationText: status.locationText,
             freeSpaceText: status.freeSpaceText
         )
-    }
-}
-
-// MARK: - 저장된 연결 정보 점검
-
-/// 공유 Keychain에 연결 정보가 실제로 남아 있는지 확인한 결과입니다.
-enum StoredCredentialState: Equatable {
-    /// Client ID·토큰·보관함 비밀번호가 모두 있습니다.
-    case present
-    /// 하나 이상이 Keychain에 없습니다(조회 자체는 성공했습니다).
-    case missing
-    /// Keychain 조회가 실패했습니다(OSStatus, 알 수 없으면 `nil`).
-    case unreadable(status: Int32?)
-}
-
-extension AppServiceIntegration {
-    /// 인증 상태 파일과 별개로 Keychain에 연결 정보가 남아 있는지 확인합니다.
-    ///
-    /// 다른 도구로 다시 서명해 덮어 설치하면(예: Sideloadly 뒤 AltStore)
-    /// 인증 상태 파일은 "연결됨"으로 남아 있는데 Keychain 항목은 읽히지
-    /// 않을 수 있습니다. 조회 오류는 기기 잠금처럼 일시적일 수 있어
-    /// "없음"과 구분해 돌려줍니다. 값 자체는 어디에도 남기지 않습니다.
-    func storedCredentialState() async -> StoredCredentialState {
-        let requiredKeys = [
-            KeychainKey.googleOAuthClientID,
-            KeychainKey.googleOAuthTokenSet,
-            KeychainKey.vaultPassword,
-        ]
-        do {
-            for key in requiredKeys {
-                guard let value = try await secretStore.secret(forKey: key),
-                      !value.isEmpty
-                else {
-                    return .missing
-                }
-            }
-            return .present
-        } catch let KeychainError.unexpectedStatus(status, _) {
-            return .unreadable(status: status)
-        } catch {
-            return .unreadable(status: nil)
-        }
     }
 }
 
