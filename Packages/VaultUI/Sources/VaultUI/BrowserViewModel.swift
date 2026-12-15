@@ -185,14 +185,7 @@ public final class BrowserViewModel {
     /// 보기·정렬·분류 설정입니다. 바꿀 때마다 기기 로컬에 저장해
     /// 앱 재시작 후에도 유지합니다(이슈 #27).
     public var preferences = BrowserDisplayPreferences() {
-        didSet {
-            if let data = preferences.encodedForStorage() {
-                UserDefaults.standard.set(
-                    data,
-                    forKey: BrowserDisplayPreferences.storageKey
-                )
-            }
-        }
+        didSet { preferences.saveToStorage() }
     }
 
     public var selection = BrowserSelection()
@@ -260,11 +253,7 @@ public final class BrowserViewModel {
         allItems = items
         history = BrowserNavigationHistory()
         // 명시 값이 없으면 저장된 설정을 복원합니다(이슈 #27).
-        self.preferences = preferences ?? BrowserDisplayPreferences.decoded(
-            fromStorage: UserDefaults.standard.data(
-                forKey: BrowserDisplayPreferences.storageKey
-            )
-        )
+        self.preferences = preferences ?? .restoredFromStorage()
         selection = BrowserSelection()
         self.favorites = favorites
         pendingDeletions = PendingDeletionManager()
@@ -499,5 +488,19 @@ extension BrowserSelection {
     mutating func selectedIDsForRestore(_ ids: Set<String>) {
         clear()
         selectAll(Array(ids))
+    }
+}
+
+extension BrowserDisplayPreferences {
+    /// 기기 로컬(UserDefaults)에 저장합니다(이슈 #27).
+    func saveToStorage() {
+        if let data = encodedForStorage() {
+            UserDefaults.standard.set(data, forKey: Self.storageKey)
+        }
+    }
+
+    /// 기기 로컬에 저장된 설정을 복원합니다. 없으면 기본값입니다.
+    static func restoredFromStorage() -> BrowserDisplayPreferences {
+        decoded(fromStorage: UserDefaults.standard.data(forKey: storageKey))
     }
 }
