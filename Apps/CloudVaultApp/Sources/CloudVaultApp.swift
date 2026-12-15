@@ -114,6 +114,7 @@ struct CloudVaultRootView: View {
     @State private var searchViewModel: SearchViewModel
     @State private var trashViewModel: TrashViewModel
     @State private var transferViewModel: TransferViewModel
+    @State private var mediaViewModel: MediaViewModel
     @State private var presentation = RootPresentationState()
 
     @Environment(\.scenePhase) private var scenePhase
@@ -150,6 +151,10 @@ struct CloudVaultRootView: View {
         _searchViewModel = State(initialValue: services.makeSearchViewModel())
         _trashViewModel = State(initialValue: services.makeTrashViewModel())
         _transferViewModel = State(initialValue: services.makeTransferViewModel())
+        // 파일을 눌렀을 때 뜨는 인앱 뷰어도 실제 보관함에서 내용을 읽습니다.
+        _mediaViewModel = State(
+            initialValue: MediaViewModel(actions: services.makeMediaActions())
+        )
     }
 
     private var showsSafetyBinding: Binding<Bool> {
@@ -192,6 +197,7 @@ struct CloudVaultRootView: View {
                 }
             }
             await extensionIntegration.restoreOnLaunch()
+            await fallBackToSetupIfCredentialsMissing()
             await safetyIntegration.checkShareQueueHandoff()
             // 이전 실행이 정상 종료(백그라운드 진입) 없이 끝났는지
             // 기록합니다(이슈 #28). 크래시·워치독·강제 종료를 다음
@@ -270,6 +276,7 @@ struct CloudVaultRootView: View {
                 searchViewModel: searchViewModel,
                 trashViewModel: trashViewModel,
                 transferViewModel: transferViewModel,
+                mediaViewModel: mediaViewModel,
                 playbackCacheActions: services.makePlaybackCacheActions()
             )
             .overlay(alignment: .bottomTrailing) {
@@ -295,6 +302,34 @@ struct CloudVaultRootView: View {
                         await publishFolderSnapshotFromDrive()
                     }
                 }
+            )
+        }
+    }
+
+    /// 인증 상태는 "연결됨"인데 Keychain에 연결 정보가 없으면 초기
+    /// 설정으로 돌아갑니다(다른 도구로 다시 서명해 덮어 설치한 경우 등).
+    /// 빈 보관함과 "연결되지 않았어요" 경고만 보이는 상태를 막습니다.
+    /// Keychain 조회 오류는 일시적일 수 있어 상태를 유지하고 로그만
+    /// 남깁니다. Drive와 Keychain 값은 건드리지 않습니다.
+    private func fallBackToSetupIfCredentialsMissing() async {
+        guard extensionIntegration.isAuthenticated else { return }
+        switch await services.storedCredentialState() {
+        case .present:
+            break
+        case .missing:
+            AppActivityLog.log(
+                category: .auth,
+                level: .warning,
+                message: "인증 상태는 연결됨이지만 저장된 연결 정보가 없어 초기 설정으로 돌아감"
+            )
+            await extensionIntegration.handleLogout()
+            services.invalidateCaches()
+        case let .unreadable(status):
+            let statusText = status.map { String($0) } ?? "알 수 없음"
+            AppActivityLog.log(
+                category: .auth,
+                level: .error,
+                message: "저장된 연결 정보 조회 실패 (Keychain 상태 \(statusText))"
             )
         }
     }
