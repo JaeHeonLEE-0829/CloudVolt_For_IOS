@@ -95,8 +95,10 @@ extension BrowserContentView {
         .popover(item: hoverBinding(for: item)) { hovered in
             hoverPreview(hovered)
         }
-        .draggable(item.id)
-        .dropDestination(for: String.self) { ids, _ in
+        .browserDragAndDrop(
+            itemID: item.id,
+            isEnabled: !viewModel.selection.isSelectionMode
+        ) { ids in
             handleDrop(ids: ids, onto: item)
         }
         .contextMenu { itemMenu(item) }
@@ -293,7 +295,7 @@ extension BrowserContentView {
             Label("선택", systemImage: "checkmark.circle")
         }
         Button(role: .destructive) {
-            _ = viewModel.requestDelete(items: [item])
+            viewModel.askToDelete(items: [item])
         } label: {
             Label("삭제", systemImage: "trash")
         }
@@ -425,7 +427,7 @@ extension BrowserContentView {
                         Label("속성", systemImage: "info.circle")
                     }
                     Button(role: .destructive) {
-                        _ = viewModel.requestDelete(items: viewModel.selectedItems)
+                        viewModel.askToDelete(items: viewModel.selectedItems)
                     } label: {
                         Label("삭제", systemImage: "trash")
                     }
@@ -441,6 +443,11 @@ extension BrowserContentView {
                     viewModel.selectAllCurrent()
                 }
                 .keyboardShortcut("a", modifiers: .command)
+                // 이슈 #16: 선택 모드를 유지한 채 선택만 모두 해제합니다.
+                Button("전체 해제") {
+                    viewModel.deselectAll()
+                }
+                .disabled(viewModel.selection.isEmpty)
                 Button("선택 완료") {
                     viewModel.endSelection()
                 }

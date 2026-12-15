@@ -185,10 +185,13 @@ public final class BrowserViewModel {
     /// 보기·정렬·분류 설정입니다. 바꿀 때마다 기기 로컬에 저장해
     /// 앱 재시작 후에도 유지합니다(이슈 #27).
     public var preferences = BrowserDisplayPreferences() {
-        didSet { preferences.saveToStorage() }
+        didSet { preferences.saveToStorage(if: persistsPreferences) }
     }
 
     public var selection = BrowserSelection()
+    /// 삭제 확인을 기다리는 항목입니다(이슈 #24). 비어 있지 않으면 화면이
+    /// 확인 창을 띄우고, 확인해야만 삭제 요청이 만들어집니다.
+    public internal(set) var deleteConfirmationItems: [VaultBrowserItem] = []
     public internal(set) var favorites = FavoritesEngine()
     public internal(set) var pendingDeletions = PendingDeletionManager()
     public var deleteUndoDuration: DeleteUndoDuration = .default
@@ -239,6 +242,9 @@ public final class BrowserViewModel {
     /// 드래그 선택 시작 시점의 선택 스냅샷입니다.
     @ObservationIgnored
     var dragSelectionBase: Set<String>?
+    /// 보기 설정을 기기에 저장·복원할지 여부입니다. 실제 앱만 켜고,
+    /// 테스트·미리보기는 끕니다(테스트끼리 저장값이 섞이지 않게).
+    let persistsPreferences: Bool
 
     public init(
         items: [VaultBrowserItem] = BrowserViewModel.mockItems,
@@ -248,12 +254,14 @@ public final class BrowserViewModel {
         indexAsOf: Date? = nil,
         downloadRecords: [RecentDownloadRecord] = [],
         actions: BrowserActions = .mock,
-        clock: any BrowserClock = SystemBrowserClock()
+        clock: any BrowserClock = SystemBrowserClock(),
+        persistsPreferences: Bool = false
     ) {
         allItems = items
         history = BrowserNavigationHistory()
+        self.persistsPreferences = persistsPreferences
         // 명시 값이 없으면 저장된 설정을 복원합니다(이슈 #27).
-        self.preferences = preferences ?? .restoredFromStorage()
+        self.preferences = preferences ?? .restoredFromStorage(if: persistsPreferences)
         selection = BrowserSelection()
         self.favorites = favorites
         pendingDeletions = PendingDeletionManager()
@@ -493,14 +501,19 @@ extension BrowserSelection {
 
 extension BrowserDisplayPreferences {
     /// 기기 로컬(UserDefaults)에 저장합니다(이슈 #27).
-    func saveToStorage() {
-        if let data = encodedForStorage() {
+    /// `enabled`가 `false`이면(테스트·미리보기) 아무것도 하지 않습니다.
+    func saveToStorage(if enabled: Bool) {
+        if enabled, let data = encodedForStorage() {
             UserDefaults.standard.set(data, forKey: Self.storageKey)
         }
     }
 
     /// 기기 로컬에 저장된 설정을 복원합니다. 없으면 기본값입니다.
-    static func restoredFromStorage() -> BrowserDisplayPreferences {
-        decoded(fromStorage: UserDefaults.standard.data(forKey: storageKey))
+    /// `enabled`가 `false`이면 기본값입니다.
+    static func restoredFromStorage(if enabled: Bool) -> BrowserDisplayPreferences {
+        guard enabled else {
+            return BrowserDisplayPreferences()
+        }
+        return decoded(fromStorage: UserDefaults.standard.data(forKey: storageKey))
     }
 }
