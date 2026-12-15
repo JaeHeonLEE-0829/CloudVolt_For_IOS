@@ -108,6 +108,28 @@ public struct BrowserDisplayPreferences: Codable, Equatable, Sendable {
             collapsedGroupIDs.insert(groupID)
         }
     }
+
+    /// 기기 로컬 저장(UserDefaults) 키입니다. 전역 설정으로 유지하며
+    /// 폴더별 설정은 두지 않습니다(이슈 #27, UI 재설계는 #19).
+    public static let storageKey = "browser.displayPreferences"
+
+    /// 저장용 JSON 데이터입니다. 실패하면 `nil`입니다.
+    public func encodedForStorage() -> Data? {
+        try? JSONEncoder().encode(self)
+    }
+
+    /// 저장된 JSON에서 복원합니다. 없거나 형식이 다르면 기본값입니다.
+    public static func decoded(fromStorage data: Data?) -> BrowserDisplayPreferences {
+        guard let data,
+              let decoded = try? JSONDecoder().decode(
+                  BrowserDisplayPreferences.self,
+                  from: data
+              )
+        else {
+            return BrowserDisplayPreferences()
+        }
+        return decoded
+    }
 }
 
 /// 분류 결과 그룹 하나입니다.

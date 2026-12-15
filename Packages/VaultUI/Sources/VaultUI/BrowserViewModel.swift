@@ -47,14 +47,6 @@ public struct BrowserActions: Sendable {
             _ onPartial: @escaping @Sendable ([VaultBrowserItem]) async -> Void
         ) async throws -> [VaultBrowserItem]?
     )?
-    /// 폴더 하나의 직속 항목만 바로 불러옵니다(선택).
-    ///
-    /// 전체 순회가 끝나기 전에 사용자가 연 폴더를 먼저 보여 주기 위한
-    /// 경로입니다. `folderID`는 폴더 항목의 식별자이며 루트는 `nil`입니다.
-    /// 없으면 화면은 전체 목록이 그 폴더에 닿을 때까지 기다립니다.
-    public var loadFolderItems: (
-        @Sendable (_ folderID: String?, _ path: String) async throws -> [VaultBrowserItem]
-    )?
     /// 실제 보관함에 연결된 액션인지 여부입니다.
     public var isLiveDataSource: Bool
     public var createFolder: @Sendable (_ name: String, _ parentPath: String) async throws -> VaultBrowserItem
@@ -182,7 +174,18 @@ public struct PendingMoveConflict: Equatable, Identifiable, Sendable {
 public final class BrowserViewModel {
     public internal(set) var allItems: [VaultBrowserItem] = []
     public internal(set) var history = BrowserNavigationHistory()
-    public var preferences = BrowserDisplayPreferences()
+    /// 보기·정렬·분류 설정입니다. 바꿀 때마다 기기 로컬에 저장해
+    /// 앱 재시작 후에도 유지합니다(이슈 #27).
+    public var preferences = BrowserDisplayPreferences() {
+        didSet {
+            if let data = preferences.encodedForStorage() {
+                UserDefaults.standard.set(
+                    data,
+                    forKey: BrowserDisplayPreferences.storageKey
+                )
+            }
+        }
+    }
     public var selection = BrowserSelection()
     public internal(set) var favorites = FavoritesEngine()
     public internal(set) var pendingDeletions = PendingDeletionManager()
@@ -192,13 +195,6 @@ public final class BrowserViewModel {
     public internal(set) var isLoadingItems = false
     /// 실제 보관함 목록을 한 번이라도 성공적으로 불러왔는지 여부입니다.
     public internal(set) var hasLoadedLiveItems = false
-    /// 전체 목록을 끝까지 불러온 적이 있는지 여부입니다.
-    public internal(set) var hasCompleteLiveListing = false
-    /// 폴더별 바로 불러오기 상태입니다(키는 폴더 경로).
-    public internal(set) var folderLoadStates: [String: BrowserFolderLoadState] = [:]
-    /// 바로 불러온 폴더의 직속 항목입니다. 부분 목록에 다시 합칩니다.
-    @ObservationIgnored
-    var directFolderItems: [String: [VaultBrowserItem]] = [:]
     /// 로컬 이름 색인 기준 시각입니다. 속성 시트가 함께 표시합니다.
     public internal(set) var indexAsOf: Date?
     /// 항목별 최근 다운로드 위치 기록입니다. 기기 로컬 메타데이터입니다.
@@ -237,7 +233,7 @@ public final class BrowserViewModel {
 
     public init(
         items: [VaultBrowserItem] = BrowserViewModel.mockItems,
-        preferences: BrowserDisplayPreferences = BrowserDisplayPreferences(),
+        preferences: BrowserDisplayPreferences? = nil,
         favorites: FavoritesEngine = FavoritesEngine(),
         deleteUndoDuration: DeleteUndoDuration = .default,
         indexAsOf: Date? = nil,
@@ -247,7 +243,12 @@ public final class BrowserViewModel {
     ) {
         allItems = items
         history = BrowserNavigationHistory()
-        self.preferences = preferences
+        // 명시 값이 없으면 저장된 설정을 복원합니다(이슈 #27).
+        self.preferences = preferences ?? BrowserDisplayPreferences.decoded(
+            fromStorage: UserDefaults.standard.data(
+                forKey: BrowserDisplayPreferences.storageKey
+            )
+        )
         selection = BrowserSelection()
         self.favorites = favorites
         pendingDeletions = PendingDeletionManager()

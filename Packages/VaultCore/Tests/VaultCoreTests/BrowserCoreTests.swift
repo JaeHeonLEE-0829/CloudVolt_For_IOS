@@ -246,4 +246,29 @@ final class BrowserCoreTests: XCTestCase {
         XCTAssertEqual(VaultFileKind.classify(name: "백업.7z", isDirectory: false), .archive)
         XCTAssertEqual(BrowserViewMode.iconsExtraLarge.iconCellSize, 192)
     }
+
+    /// 이슈 #27: 보기·정렬·분류 설정이 저장·복원을 왕복하고,
+    /// 깨진 데이터에서는 기본값으로 돌아갑니다.
+    func testDisplayPreferencesStorageRoundTrip() {
+        let preferences = BrowserDisplayPreferences(
+            sortField: .modifiedAt,
+            sortDirection: .descending,
+            groupingField: .kind,
+            viewMode: .iconsLarge,
+            folderPreviewsEnabled: false,
+            collapsedGroupIDs: ["사진"]
+        )
+        let restored = BrowserDisplayPreferences.decoded(
+            fromStorage: preferences.encodedForStorage()
+        )
+        XCTAssertEqual(restored, preferences)
+        XCTAssertEqual(
+            BrowserDisplayPreferences.decoded(fromStorage: nil),
+            BrowserDisplayPreferences()
+        )
+        XCTAssertEqual(
+            BrowserDisplayPreferences.decoded(fromStorage: Data("깨진값".utf8)),
+            BrowserDisplayPreferences()
+        )
+    }
 }
