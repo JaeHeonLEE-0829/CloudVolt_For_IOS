@@ -37,6 +37,26 @@
 - [ ] 구독 알림(Google One 종료일 입력·삭제)
 - [ ] 로그아웃 시 목록·썸네일 캐시 비워짐
 
+## SideStore 설치 오류 대응
+
+소스에 CloudVault가 정상 표시되는데 설치·새로고침 때 아래 오류가 나면
+소스(JSON) 문제가 아니라 기기 쪽 LocalDevVPN/원격 페어링 문제입니다.
+
+> SideStore is unable to reach the device endpoint: VPN tunnel iface is
+> up but tunnel peer IP is not yet reachable — Cause:
+> DeviceEndpointNotInitialized
+
+해결 절차 (순서대로):
+
+1. 기기를 재부팅한 뒤 다시 시도합니다. 재부팅 후에는 LocalDevVPN
+   (WireGuard) 연결이 먼저 켜져 있는지 확인합니다.
+2. SideStore 설정에서 LocalDevVPN 연결 상태를 확인하고, 꺼져 있으면
+   연결한 뒤 설치를 다시 시도합니다.
+3. 그래도 안 되면 SideStore `Settings > Experimental Features >
+   Network Discovery > Local`에서 Remote Pairing 포트를 확인하고,
+   그 값을 Connection Config에 입력한 뒤 다시 시도합니다. 포트는
+   재부팅·재연결 때마다 바뀔 수 있으니 오류가 재발하면 다시 확인합니다.
+
 ## 알려진 제한
 - 전체 목록 순회는 앱 실행마다 처음부터 돕니다. 큰 보관함에서는 검색 색인이 늦게 완성될 수 있습니다.
 - 사진 썸네일은 원본(48MB 이하)을 내려받아 만듭니다. 사진 많은 폴더 첫 열람 시 데이터 사용량이 큽니다.
