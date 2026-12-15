@@ -62,3 +62,6 @@ vendor/
 .muse/hooks.json
 .agents/memory/local/
 *.log
+
+# 빌드 시 scripts/generate-app-icon.py가 생성하는 AppIcon
+Apps/CloudVaultApp/Assets.xcassets/AppIcon.appiconset/icon-1024.png

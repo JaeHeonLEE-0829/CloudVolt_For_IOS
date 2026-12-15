@@ -11,7 +11,7 @@ settings:
     SWIFT_STRICT_CONCURRENCY: complete
     IPHONEOS_DEPLOYMENT_TARGET: "18.0"
     TARGETED_DEVICE_FAMILY: "1,2"
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "0.2.3"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGNING_ALLOWED: NO
     CODE_SIGNING_REQUIRED: NO
@@ -39,6 +39,12 @@ targets:
     deploymentTarget: "18.0"
     sources:
       - path: Apps/CloudVaultApp/Sources
+    resources:
+      - path: Apps/CloudVaultApp/Assets.xcassets
+    preBuildScripts:
+      - name: Generate AppIcon
+        script: python3 "$SRCROOT/scripts/generate-app-icon.py"
+        basedOnDependencyAnalysis: false
     info:
       path: Apps/CloudVaultApp/Info.plist
       properties:
@@ -95,6 +101,7 @@ targets:
         INFOPLIST_FILE: Apps/CloudVaultApp/Info.plist
         CODE_SIGN_ENTITLEMENTS: Apps/CloudVaultApp/CloudVaultApp.entitlements
         GENERATE_INFOPLIST_FILE: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     dependencies:
       - package: VaultCore
         product: VaultCore
