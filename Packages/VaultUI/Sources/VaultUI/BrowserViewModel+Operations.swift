@@ -192,8 +192,6 @@ public extension BrowserViewModel {
     // 이동/복사 실행은 `BrowserViewModel+MoveJob.swift`가 맡습니다.
     // 충돌 다이얼로그와 대량 작업(VaultJob) 진행률·중단·재개를 포함합니다.
 
-    /// 삭제를 유예 상태로 둡니다. 만료 전에는 실제 삭제 액션을 부르지 않습니다.
-    @discardableResult
     /// 선택 모드는 유지한 채 선택만 모두 해제합니다(이슈 #16).
     func deselectAll() {
         dragSelectionBase = nil
@@ -225,6 +223,8 @@ public extension BrowserViewModel {
         deleteConfirmationItems = []
     }
 
+    /// 삭제를 유예 상태로 둡니다. 만료 전에는 실제 삭제 액션을 부르지 않습니다.
+    @discardableResult
     func requestDelete(items: [VaultBrowserItem]) -> PendingDeletion {
         let deletion = pendingDeletions.schedule(
             items: items,
