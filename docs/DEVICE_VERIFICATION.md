@@ -39,23 +39,21 @@
 
 ## SideStore 설치 오류 대응
 
-소스에 CloudVault가 정상 표시되는데 설치·새로고침 때 아래 오류가 나면
-소스(JSON) 문제가 아니라 기기 쪽 LocalDevVPN/원격 페어링 문제입니다.
+설치·자동 업데이트 전체 노하우와 오류별 해결법은
+[SIDESTORE_AUTO_UPDATE_NOTES.md](SIDESTORE_AUTO_UPDATE_NOTES.md)에
+정리했습니다. LocalDevVPN은 더 이상 쓸 수 없어 WireGuard(EMProxy)
+방식을 기준으로 합니다. 핵심만 요약하면:
 
-> SideStore is unable to reach the device endpoint: VPN tunnel iface is
-> up but tunnel peer IP is not yet reachable — Cause:
-> DeviceEndpointNotInitialized
-
-해결 절차 (순서대로):
-
-1. 기기를 재부팅한 뒤 다시 시도합니다. 재부팅 후에는 LocalDevVPN
-   (WireGuard) 연결이 먼저 켜져 있는지 확인합니다.
-2. SideStore 설정에서 LocalDevVPN 연결 상태를 확인하고, 꺼져 있으면
-   연결한 뒤 설치를 다시 시도합니다.
-3. 그래도 안 되면 SideStore `Settings > Experimental Features >
-   Network Discovery > Local`에서 Remote Pairing 포트를 확인하고,
-   그 값을 Connection Config에 입력한 뒤 다시 시도합니다. 포트는
-   재부팅·재연결 때마다 바뀔 수 있으니 오류가 재발하면 다시 확인합니다.
+- `DeviceEndpointNotInitialized`: 소스가 아니라 기기 쪽 터널/원격
+  페어링 문제. RemotePair 포트 어긋남(실제 49152 vs 설정값)을
+  확인하고, EMProxy·WireGuard 터널 상태를 점검합니다.
+- `OperationError 28 (You are not signed in)`: SideStore에 Apple ID
+  로그인이 안 된 상태입니다.
+- 로그인 401/ADI 오류: On-Device Anisette 끄기 → SideStore (New)
+  서버 고정(Auto Rotation 끄기) → Fetch·Save as Overrides →
+  Reset adi.pb(Keep Headers 체크) → 완전 종료 후 재로그인 순서로
+  해결합니다.
+- 확장 팝업에서는 "Register App ID for Each Extension"을 고릅니다.
 
 ## 알려진 제한
 - 전체 목록 순회는 앱 실행마다 처음부터 돕니다. 큰 보관함에서는 검색 색인이 늦게 완성될 수 있습니다.
