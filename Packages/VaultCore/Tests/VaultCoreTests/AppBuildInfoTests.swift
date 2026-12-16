@@ -1,5 +1,5 @@
+import VaultCore
 import XCTest
-@testable import VaultCore
 
 final class AppBuildInfoTests: XCTestCase {
     func testDisplayTextIncludesBuildAndCommit() {
