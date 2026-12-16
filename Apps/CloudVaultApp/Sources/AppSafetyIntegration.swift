@@ -125,7 +125,8 @@ final class AppSafetyIntegration {
     }
 
     private func loadSnapshots() throws -> [SafetySnapshot] {
-        try backupStore().listSnapshots().map { metadata in
+        let store = backupStore()
+        return try store.listSnapshots().map { metadata in
             SafetySnapshot(
                 id: metadata.id,
                 createdAt: metadata.createdAt,
