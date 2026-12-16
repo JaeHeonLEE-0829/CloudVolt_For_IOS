@@ -128,7 +128,7 @@ public struct TransferListView: View {
                 }
             }
             settingsSection
-            ForEach(viewModel.snapshot.batches) { batch in
+            ForEach(viewModel.snapshot.batches.reversed()) { batch in
                 batchSection(batch)
             }
         }

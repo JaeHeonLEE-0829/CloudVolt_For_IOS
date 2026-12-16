@@ -357,6 +357,19 @@ public final class MediaViewModel {
         try? await actions.thumbnailData(item, renditionPixelSize)
     }
 
+    /// 사진을 보는 동안 앞뒤 장을 미리 받아 넘기자마자 보이게 합니다. 동영상은 앞부분도 받습니다.
+    ///
+    /// 동영상을 볼 때는 지금 재생이 느려지지 않도록 받지 않습니다.
+    public func preloadNeighbors() async {
+        guard currentItem?.kind == .image else { return }
+        for index in [gallery.index + 1, gallery.index - 1] where items.indices.contains(index) {
+            guard !Task.isCancelled else { return }
+            if items[index].kind == .image || items[index].kind == .video {
+                _ = await thumbnailData(for: items[index])
+            }
+        }
+    }
+
     /// 사진 원본을 불러옵니다. 실패하면 이미 보이는 미리보기를 그대로 둡니다.
     func originalImageData(for item: VaultBrowserItem) async -> Data? {
         try? await actions.originalImageData?(item)

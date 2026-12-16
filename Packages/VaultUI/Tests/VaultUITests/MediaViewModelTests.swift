@@ -231,6 +231,27 @@ final class MediaViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.pdfData?.count, 4)
     }
 
+    func testPreloadNeighborsFetchesOnlyPhotosAndVideosBesideAPhoto() async {
+        let (requested, continuation) = AsyncStream.makeStream(of: String.self)
+        let viewModel = MediaViewModel(actions: MediaActions(thumbnailData: { item, _ in
+            continuation.yield(item.id)
+            return nil
+        }))
+        let items = siblings
+        viewModel.open(item: items[3], in: items)
+        await viewModel.preloadNeighbors()
+        // 동영상을 볼 때는 지금 재생을 늦추지 않도록 아무것도 받지 않습니다.
+        viewModel.goTo(itemID: "video")
+        await viewModel.preloadNeighbors()
+        continuation.finish()
+
+        var ids: [String] = []
+        for await id in requested {
+            ids.append(id)
+        }
+        XCTAssertEqual(ids, ["video", "photo-1"])
+    }
+
     func testLoadFailureShowsKoreanError() async {
         struct LoadError: Error {}
         let actions = MediaActions(

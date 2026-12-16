@@ -125,6 +125,7 @@ public struct MediaViewerView: View {
                 shareURL = nil
                 await viewModel.loadCurrentContent()
                 shareURL = await viewModel.localFileURL()
+                await viewModel.preloadNeighbors()
             }
             .onDisappear {
                 viewModel.saveResume()
