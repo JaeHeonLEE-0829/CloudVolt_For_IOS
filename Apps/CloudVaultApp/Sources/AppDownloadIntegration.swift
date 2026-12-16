@@ -77,9 +77,10 @@ extension AppServiceIntegration {
     /// 마지막에 고른 폴더에서 시작합니다. 앱의 최상위 폴더는 "열기"로 바로 열 수 없어
     /// 그 안의 `내려받기` 폴더를 대신 권합니다.
     private static func downloadStartFolder(documents: URL) throws -> URL {
-        if let last = resolvedDownloadFolders().last,
-           !VaultDownloadPlanner.location(of: last.path, documentsPath: documents.path).path.isEmpty
-        {
+        let last = resolvedDownloadFolders().last(where: {
+            !VaultDownloadPlanner.location(of: $0.path, documentsPath: documents.path).path.isEmpty
+        })
+        if let last {
             return last
         }
         let folder = documents.appendingPathComponent("내려받기", isDirectory: true)
