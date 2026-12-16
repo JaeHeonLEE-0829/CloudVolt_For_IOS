@@ -67,7 +67,7 @@ public extension SetupViewModel {
         }
     }
 
-    /// 복구키트를 저장 액션으로 넘기고, 성공하면 저장 완료로 기록합니다.
+    /// 시스템 저장 창에서 파일 저장이 끝난 뒤 저장 완료로 기록합니다.
     /// Google Drive에는 올리지 않습니다.
     func saveRecoveryKit() async {
         dismissError()

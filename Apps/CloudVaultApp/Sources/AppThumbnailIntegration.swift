@@ -87,6 +87,10 @@ extension AppServiceIntegration {
     /// 왜 안 보이는지 알 수 없습니다. 목록 하나에서 같은 실패가 줄줄이 날 수
     /// 있어 앱 실행당 몇 건만 남깁니다. 화면에서 사라져 취소된 요청은 뺍니다.
     private func logThumbnailFailure(_ item: VaultBrowserItem, error: Error) {
+        // MKV 등은 VLCKit이 재생하므로 대표 장면이 없는 것이 정상입니다.
+        if case PlaybackError.engineUnavailable = error {
+            return
+        }
         if error is CancellationError {
             return
         }

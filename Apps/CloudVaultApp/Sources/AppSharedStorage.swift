@@ -27,6 +27,13 @@ enum AppSharedStorage {
         return container
     }()
 
+    /// 공유 시트로 받은 파일이 쌓이는 큐입니다. App Group이 없는 설치에서는 `nil`입니다.
+    static var shareQueue: ShareUploadQueue? {
+        AppGroup.containerURL.map {
+            ShareUploadQueue(directory: $0.appendingPathComponent("ShareUploadQueue", isDirectory: true))
+        }
+    }
+
     /// 올릴 파일의 사본을 두는 폴더입니다.
     static var uploadStagingDirectory: URL {
         container.appendingPathComponent("SharedState/Uploads", isDirectory: true)

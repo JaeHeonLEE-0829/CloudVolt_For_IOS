@@ -335,9 +335,14 @@ public final class BrowserViewModel {
             selection = BrowserSelection(selectedIDs: [item.id], isSelectionMode: selection.isSelectionMode)
             return
         }
-        saveCurrentViewState()
+        saveCurrentViewState(anchor: item.id)
         history.navigate(to: item.path)
         restoreViewState()
+    }
+
+    /// 폴더로 돌아왔을 때 보여 줄 항목입니다. 들어갔던 폴더이거나 선택했던 항목입니다.
+    public var scrollAnchorItemID: String? {
+        history.current.scrollAnchorItemID
     }
 
     public func navigate(to path: String) {
@@ -359,9 +364,11 @@ public final class BrowserViewModel {
     }
 
     public func goUp() {
+        let leftPath = currentPath
         saveCurrentViewState()
         history.goUp()
         restoreViewState()
+        saveCurrentViewState(anchor: currentItems.first { $0.path == leftPath }?.id)
     }
 
     public func goHome() {
@@ -370,9 +377,9 @@ public final class BrowserViewModel {
         restoreViewState()
     }
 
-    private func saveCurrentViewState() {
+    private func saveCurrentViewState(anchor: String? = nil) {
         history.updateCurrent(
-            scrollAnchorItemID: selection.selectedIDs.sorted().first,
+            scrollAnchorItemID: anchor ?? selection.selectedIDs.sorted().first,
             selectedItemIDs: selection.selectedIDs
         )
     }

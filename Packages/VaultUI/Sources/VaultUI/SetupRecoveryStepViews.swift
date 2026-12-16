@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import VaultCore
 #if canImport(CoreImage)
     import CoreImage
@@ -9,6 +10,7 @@ struct SetupRecoveryKitSaveStepView: View {
     @Bindable var viewModel: SetupViewModel
 
     @Environment(\.colorScheme) private var colorScheme
+    @State private var showsExporter = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -43,7 +45,7 @@ struct SetupRecoveryKitSaveStepView: View {
             .accessibilityLabel("복구키트 공유 또는 파일로 저장하기")
             .accessibilityHint("비밀번호가 들어 있는 민감한 텍스트를 공유합니다")
             Button {
-                Task { await viewModel.saveRecoveryKit() }
+                showsExporter = true
             } label: {
                 Label("파일로 저장하기", systemImage: "folder")
                     .frame(maxWidth: .infinity)
@@ -51,6 +53,19 @@ struct SetupRecoveryKitSaveStepView: View {
             .buttonStyle(.bordered)
             .controlSize(.large)
             .accessibilityLabel("복구키트를 파일로 저장하기")
+            .fileExporter(
+                isPresented: $showsExporter,
+                document: RecoveryKitDocument(text: viewModel.recoveryKitExportText),
+                contentType: .plainText,
+                defaultFilename: "CloudVault-복구키트.txt"
+            ) { result in
+                switch result {
+                case .success:
+                    Task { await viewModel.saveRecoveryKit() }
+                case let .failure(error):
+                    viewModel.presentError(error)
+                }
+            }
         }
     }
 
@@ -61,6 +76,24 @@ struct SetupRecoveryKitSaveStepView: View {
         }
         .accessibilityLabel("복구키트 저장 완료 확인")
         .accessibilityHint("저장을 마쳤을 때만 켜 주세요")
+    }
+}
+
+/// 시스템 저장 창에 넘기는 복구키트 파일입니다.
+private struct RecoveryKitDocument: FileDocument {
+    static let readableContentTypes: [UTType] = [.plainText]
+    let text: String
+
+    init(text: String) {
+        self.text = text
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        text = String(bytes: configuration.file.regularFileContents ?? Data(), encoding: .utf8) ?? ""
+    }
+
+    func fileWrapper(configuration _: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: Data(text.utf8))
     }
 }
 

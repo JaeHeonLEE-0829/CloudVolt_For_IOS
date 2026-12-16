@@ -106,9 +106,26 @@ public actor BlockCachingMediaDataProvider: MediaDataProvider {
         let upper = min(fileSize, range.upperBound + byteCount)
         let previousBlock = Int(lower / VideoBlockCachePlanner.blockByteCount) - 1
         guard lower < upper, blockData["\(itemID)#\(previousBlock)"] != nil else { return }
-        for blockIndex in VideoBlockCachePlanner.blocks(
-            forByteRange: lower ..< upper, fileSize: fileSize
-        ) {
+        startFetching(
+            VideoBlockCachePlanner.blocks(forByteRange: lower ..< upper, fileSize: fileSize),
+            itemID: itemID,
+            fileSize: fileSize
+        )
+    }
+
+    /// 재생을 시작할 때 꼭 필요한 파일 앞과 끝(목차) 블록을 기다리지 않고 동시에 받기 시작합니다.
+    /// 차례로 받으면 Drive 첫 응답(1~1.5초)을 여러 번 기다립니다.
+    public func prewarm(itemID: String) async throws {
+        let fileSize = try await plainSize(itemID: itemID)
+        startFetching(
+            VideoBlockCachePlanner.initialBlocks(fileSize: fileSize),
+            itemID: itemID,
+            fileSize: fileSize
+        )
+    }
+
+    private func startFetching(_ blocks: some Sequence<Int>, itemID: String, fileSize: Int64) {
+        for blockIndex in blocks {
             let key = "\(itemID)#\(blockIndex)"
             guard blockData[key] == nil, prefetches[key] == nil else { continue }
             prefetches[key] = Task {

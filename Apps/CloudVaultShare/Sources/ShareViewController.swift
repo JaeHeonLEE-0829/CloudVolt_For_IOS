@@ -2,22 +2,16 @@
 import UIKit
 import UniformTypeIdentifiers
 import VaultCore
-import VaultCrypto
 
 /// 공유 시트에서 받은 항목을 보관함 업로드 큐에 적재하는 익스텐션입니다.
 ///
 /// 받을 폴더는 폴더 피커(`ShareFolderPickerViewController`)로 고릅니다.
-/// 파일·이미지·동영상은 먼저 App Group 컨테이너로 파일 복사해 크기를
-/// 확인한 뒤, 코어 `ShareUploadQueue(directory:)`에 적재합니다.
-/// 큐 경계가 `Data` 단위라 항목당 크기 상한을 두고, 초과하면 한국어
-/// 오류로 거절합니다. 실제 암호화 업로드는 메인 앱이 큐를 인계받아
+/// 받은 파일은 메모리에 올리지 않고 App Group 컨테이너로 복사해 코어
+/// `ShareUploadQueue(directory:)`에 적재합니다. 실제 암호화 업로드는 메인 앱이 큐를 인계받아
 /// 수행합니다. 이 타깃은 Tier 1만 링크하며 `VLCKit`/`librclone`을
 /// 포함하지 않습니다.
 @MainActor
 final class ShareViewController: UIViewController {
-    /// 항목당 크기 상한입니다. 초과하면 한국어 오류로 거절합니다.
-    nonisolated static let maximumItemBytes: Int64 = 64 * 1_024 * 1_024
-
     private let summaryLabel = UILabel()
     private let folderLabel = UILabel()
     private let folderButton = UIButton(type: .system)
@@ -200,10 +194,8 @@ final class ShareViewController: UIViewController {
             folderButton.isEnabled = true
             uploadButton.isEnabled = !attachments.isEmpty
         }
-        guard let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: VaultCoreModule.appGroupIdentifier
-        ) else {
-            statusLabel.text = "공유 저장 공간을 열지 못했어요. CloudVault 앱을 먼저 실행해 주세요."
+        guard let containerURL = AppGroup.containerURL else {
+            statusLabel.text = "이 설치 방식에서는 공유 공간을 쓸 수 없어요. CloudVault 앱의 올리기를 써 주세요."
             return
         }
         let queueDirectory = containerURL
@@ -219,6 +211,8 @@ final class ShareViewController: UIViewController {
             statusLabel.text = "업로드 준비 폴더를 만들지 못했어요. 다시 시도해 주세요."
             return
         }
+
+        defer { try? FileManager.default.removeItem(at: stagingDirectory) }
 
         let folderPath = selectedFolderPath
         let queue = ShareUploadQueue(directory: queueDirectory)
@@ -244,22 +238,25 @@ final class ShareViewController: UIViewController {
     ) async -> (count: Int, failureMessage: String?) {
         var enqueuedCount = 0
         var failureMessage: String?
+        var failed: [NSItemProvider] = []
         for provider in attachments {
             do {
                 let staged = try await stageAttachment(provider, into: stagingDirectory)
                 _ = try queue.enqueue(
+                    movingFileAt: staged.fileURL,
                     fileName: staged.fileName,
-                    data: staged.data,
                     targetFolderPath: folderPath,
                     now: Date()
                 )
                 enqueuedCount += 1
-            } catch let error as ShareStagingError {
-                failureMessage = error.koreanMessage
             } catch {
-                failureMessage = "일부 항목을 업로드 큐에 넣지 못했어요."
+                failed.append(provider)
+                failureMessage = (error as? ShareStagingError)?.koreanMessage
+                    ?? "일부 항목을 업로드 큐에 넣지 못했어요."
             }
         }
+        // 다시 누르면 실패한 항목만 넣어 같은 파일이 두 번 올라가지 않게 합니다.
+        attachments = failed
         return (enqueuedCount, failureMessage)
     }
 
@@ -271,8 +268,8 @@ final class ShareViewController: UIViewController {
         if enqueuedCount > 0 {
             ShareFolderCatalog.rememberUploadFolderPath(folderPath)
         }
-        if enqueuedCount == attachments.count {
-            statusLabel.text = "항목 \(enqueuedCount)개를 업로드 큐에 넣었어요. CloudVault 앱에서 업로드가 이어져요."
+        if attachments.isEmpty {
+            statusLabel.text = "항목 \(enqueuedCount)개를 받았어요. CloudVault 앱을 열면 올라가요."
             extensionContext?.completeRequest(returningItems: nil, completionHandler: nil)
         } else if enqueuedCount > 0 {
             statusLabel.text = "항목 \(enqueuedCount)개를 넣었지만 일부는 실패했어요. "

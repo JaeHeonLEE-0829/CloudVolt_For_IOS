@@ -160,7 +160,7 @@ extension AppServiceIntegration {
             try await self?.startDownload(items)
         }
         actions.upload = { [weak self] source, path in
-            try await self?.startUpload(source, folderPath: path, service: service)
+            try await self?.startUpload(source, folderPath: path)
         }
         actions.integrity = Self.makeIntegrityActions()
         actions.archiveExtract = makeArchiveExtractActions(service: service)

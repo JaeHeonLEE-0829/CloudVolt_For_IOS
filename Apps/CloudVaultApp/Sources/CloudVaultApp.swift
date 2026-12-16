@@ -313,14 +313,22 @@ struct CloudVaultRootView: View {
         if safetyIntegration.pendingShareCount > 0 {
             HStack(spacing: 10) {
                 Label(
-                    "공유로 받은 항목 \(safetyIntegration.pendingShareCount)개가 업로드 대기 중이에요.",
+                    safetyIntegration.isUploadingShares
+                        ? "공유로 받은 파일 \(safetyIntegration.pendingShareCount)개를 올릴 준비를 하고 있어요."
+                        : "공유로 받은 파일 \(safetyIntegration.pendingShareCount)개를 아직 올리지 못했어요.",
                     systemImage: "square.and.arrow.up.on.square"
                 )
                 .font(.subheadline)
-                Button("닫기") {
-                    safetyIntegration.dismissPendingShareNotice()
+                if !safetyIntegration.isUploadingShares {
+                    Button("다시 시도") {
+                        Task { await safetyIntegration.checkShareQueueHandoff() }
+                    }
+                    .font(.subheadline.bold())
+                    Button("닫기") {
+                        safetyIntegration.dismissPendingShareNotice()
+                    }
+                    .font(.subheadline)
                 }
-                .font(.subheadline.bold())
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)

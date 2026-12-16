@@ -22,7 +22,7 @@ enum ShareFolderCatalog {
     static let maximumRecentFolderCount = 8
 
     private static var sharedDefaults: UserDefaults? {
-        UserDefaults(suiteName: VaultCoreModule.appGroupIdentifier)
+        UserDefaults(suiteName: AppGroup.identifier)
     }
 
     // MARK: - 경로 정규화·표시
@@ -78,9 +78,7 @@ enum ShareFolderCatalog {
 
     /// 메인 앱이 게시한 보관함 폴더 경로 목록입니다(없으면 빈 배열).
     static func snapshotFolderPaths() -> [String] {
-        guard let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: VaultCoreModule.appGroupIdentifier
-        ) else {
+        guard let containerURL = AppGroup.containerURL else {
             return []
         }
         let snapshotURL = containerURL
@@ -107,9 +105,7 @@ enum ShareFolderCatalog {
     ///
     /// 큐 적재 자체는 인증 여부와 무관하게 허용하고, 안내 문구에만 씁니다.
     static func publishedAuthState() -> Bool? {
-        guard let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: VaultCoreModule.appGroupIdentifier
-        ) else {
+        guard let containerURL = AppGroup.containerURL else {
             return nil
         }
         let stateURL = containerURL

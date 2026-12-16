@@ -61,6 +61,37 @@ public struct ShareUploadQueue: Sendable {
         targetFolderPath: String,
         now: Date
     ) throws -> SharedItemRecord {
+        try enqueue(
+            fileName: fileName,
+            byteCount: Int64(data.count),
+            targetFolderPath: targetFolderPath,
+            now: now
+        ) { try data.write(to: $0) }
+    }
+
+    /// 파일을 큐로 옮겨 넣습니다. 내용을 메모리에 올리지 않아 큰 동영상도 됩니다.
+    public func enqueue(
+        movingFileAt url: URL,
+        fileName: String,
+        targetFolderPath: String,
+        now: Date
+    ) throws -> SharedItemRecord {
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        return try enqueue(
+            fileName: fileName,
+            byteCount: (attributes[.size] as? NSNumber)?.int64Value ?? 0,
+            targetFolderPath: targetFolderPath,
+            now: now
+        ) { try FileManager.default.moveItem(at: url, to: $0) }
+    }
+
+    private func enqueue(
+        fileName: String,
+        byteCount: Int64,
+        targetFolderPath: String,
+        now: Date,
+        place: (URL) throws -> Void
+    ) throws -> SharedItemRecord {
         let normalizedName = fileName
             .precomposedStringWithCanonicalMapping
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -77,14 +108,14 @@ public struct ShareUploadQueue: Sendable {
         let record = SharedItemRecord(
             id: id,
             fileName: normalizedName,
-            byteCount: Int64(data.count),
+            byteCount: byteCount,
             stagedRelativePath: "\(id).staged",
             targetFolderPath: Self.normalizedFolderPath(targetFolderPath),
             createdAt: now
         )
         let fileManager = FileManager.default
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-        try data.write(to: directory.appendingPathComponent(record.stagedRelativePath))
+        try place(directory.appendingPathComponent(record.stagedRelativePath))
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         do {
@@ -119,17 +150,16 @@ public struct ShareUploadQueue: Sendable {
         }
     }
 
-    /// 스테이징된 파일 본문을 읽습니다.
-    public func stagedData(for record: SharedItemRecord) throws -> Data {
+    /// 스테이징된 파일 본문의 위치입니다.
+    public func stagedFileURL(for record: SharedItemRecord) throws -> URL {
         let relativePath = record.stagedRelativePath
-        guard !relativePath.hasPrefix("/"), !relativePath.split(separator: "/").contains("..") else {
+        let url = directory.appendingPathComponent(relativePath)
+        guard !relativePath.hasPrefix("/"), !relativePath.split(separator: "/").contains(".."),
+              FileManager.default.fileExists(atPath: url.path)
+        else {
             throw ShareQueueError.stagedDataMissing(record.id)
         }
-        do {
-            return try Data(contentsOf: directory.appendingPathComponent(relativePath))
-        } catch {
-            throw ShareQueueError.stagedDataMissing(record.id)
-        }
+        return url
     }
 
     /// 본 앱이 항목을 가져갔음을 표시하고 레코드와 본문을 지웁니다.

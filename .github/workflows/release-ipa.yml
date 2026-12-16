@@ -138,6 +138,22 @@ jobs:
             exit 1
           fi
 
+          # SideStore는 실행 파일에 적힌 권한을 보고 App Group을 만듭니다. 권한만 적는 임시
+          # 서명이고, 실제 서명은 설치할 때 SideStore가 합니다. File Provider에는 실기기
+          # 검증 전이라 넣지 않습니다.
+          GROUP_ENTITLEMENTS="Apps/CloudVaultShare/CloudVaultShare.entitlements"
+          for CODE in "$APP"/Frameworks/* "$APP"/PlugIns/*; do
+            [[ -e "$CODE" ]] && codesign --force --sign - "$CODE"
+          done
+          codesign --force --sign - --entitlements "$GROUP_ENTITLEMENTS" "$APP/PlugIns/CloudVaultShare.appex"
+          codesign --force --sign - --entitlements "$GROUP_ENTITLEMENTS" "$APP"
+          for CODE in "$APP" "$APP/PlugIns/CloudVaultShare.appex"; do
+            if ! codesign -d --entitlements - --xml "$CODE" 2>/dev/null | grep -q "group.local.cloudvault"; then
+              echo "::error::$(basename "$CODE")에 App Group 권한이 없습니다."
+              exit 1
+            fi
+          done
+
           IPA_NAME="CloudVault-${APP_VERSION}.ipa"
           OUT="$RUNNER_TEMP/release"
           mkdir -p "$OUT/Payload"

@@ -43,7 +43,7 @@ public struct SetupActions: Sendable {
     public var cancelLogin: @Sendable () -> Void
     /// 붙여넣은 복구키트 텍스트를 해석합니다. 기본값은 로컬 파싱만 수행합니다.
     public var importRecoveryKit: @Sendable (String) async throws -> RecoveryKit
-    /// 복구키트 텍스트를 사용자가 고른 안전한 곳에 저장합니다.
+    /// 사용자가 시스템 저장 창에서 복구키트를 저장한 뒤 부릅니다.
     /// Google Drive에는 절대 올리지 않습니다.
     public var saveRecoveryKit: @Sendable (String) async throws -> Void
     /// 설정 완료 시 보관함 비밀번호(password/password2)를 공유
@@ -68,11 +68,7 @@ public struct SetupActions: Sendable {
                 throw SetupActionError.invalidRecoveryKit
             }
         },
-        saveRecoveryKit: @escaping @Sendable (String) async throws -> Void = { _ in
-            throw SetupActionError.notConnected(
-                "아직 파일 저장 연결이 준비되지 않았어요. 공유 버튼으로 안전한 곳에 저장한 뒤 아래 확인을 눌러 주세요."
-            )
-        },
+        saveRecoveryKit: @escaping @Sendable (String) async throws -> Void = { _ in },
         saveVaultPasswords: @escaping @Sendable (String, String) async throws -> Void = { _, _ in
             throw SetupActionError.notConnected(
                 "보관함 비밀번호를 안전하게 저장할 연결이 아직 준비되지 않았어요. 앱 업데이트 후 다시 시도해 주세요."
