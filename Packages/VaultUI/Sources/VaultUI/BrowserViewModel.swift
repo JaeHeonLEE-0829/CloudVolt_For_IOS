@@ -55,6 +55,11 @@ public struct BrowserActions: Sendable {
     public var loadFolderItems: (
         @Sendable (_ folderID: String?, _ path: String) async throws -> [VaultBrowserItem]
     )?
+    /// 항목을 기기로 내려받는 전송을 시작합니다(선택). 없으면 메뉴를 숨깁니다.
+    /// `candidates`는 고른 폴더의 하위 항목을 찾을 전체 목록입니다.
+    public var download: (
+        @Sendable (_ roots: [VaultBrowserItem], _ candidates: [VaultBrowserItem]) async throws -> Void
+    )?
     /// 실제 보관함에 연결된 액션인지 여부입니다.
     public var isLiveDataSource: Bool
     public var createFolder: @Sendable (_ name: String, _ parentPath: String) async throws -> VaultBrowserItem
@@ -207,6 +212,8 @@ public final class BrowserViewModel {
     public internal(set) var pendingDeletions = PendingDeletionManager()
     public var deleteUndoDuration: DeleteUndoDuration = .default
     public internal(set) var errorMessage: String?
+    /// 내려받기를 시작했다는 안내 문구입니다.
+    public internal(set) var downloadNotice: String?
     /// 실제 보관함 목록을 불러오는 중인지 여부입니다.
     public internal(set) var isLoadingItems = false
     /// 실제 보관함 목록을 한 번이라도 성공적으로 불러왔는지 여부입니다.

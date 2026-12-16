@@ -12,6 +12,7 @@ public struct MediaViewerView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var shareURL: URL?
     @State private var showsSavedNotice = false
+    @State private var showsDownloadNotice = false
 
     public init(viewModel: MediaViewModel, onClose: (() -> Void)? = nil) {
         self.viewModel = viewModel
@@ -61,6 +62,13 @@ public struct MediaViewerView: View {
                         .disabled(viewModel.isSavingToPhotos)
                         .accessibilityLabel("사진 앱에 저장")
                     }
+                    if viewModel.canDownload, viewModel.currentItem != nil {
+                        Button {
+                            Task { showsDownloadNotice = await viewModel.downloadCurrentItem() }
+                        } label: {
+                            Label("내려받기", systemImage: "arrow.down.circle")
+                        }
+                    }
                     if let shareURL {
                         ShareLink(item: shareURL) {
                             Label("공유", systemImage: "square.and.arrow.up")
@@ -95,6 +103,11 @@ public struct MediaViewerView: View {
                 Button("확인", role: .cancel) {}
             } message: {
                 Text("사진 앱에서 확인할 수 있어요.")
+            }
+            .alert("내려받기를 시작했어요", isPresented: $showsDownloadNotice) {
+                Button("확인", role: .cancel) {}
+            } message: {
+                Text("전송 탭에서 진행 상황을 볼 수 있어요. 파일 앱의 CloudVault 폴더에 저장돼요.")
             }
             .task(id: viewModel.currentItem?.id) {
                 shareURL = nil

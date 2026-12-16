@@ -21,6 +21,8 @@ enum AppServiceError: Error, LocalizedError {
     case missingVaultPassword
     /// 저장된 보관함 비밀번호로 보관함 이름을 하나도 풀지 못한 경우입니다(#12).
     case vaultPasswordMismatch
+    /// 내려받을 파일보다 기기 여유 공간이 적은 경우입니다.
+    case insufficientStorage
 
     /// 진단 로그용 안정 식별자입니다(이슈 #28). 비밀값은 담지 않습니다.
     var diagnosticSummary: String {
@@ -39,6 +41,8 @@ enum AppServiceError: Error, LocalizedError {
             "missingVaultPassword"
         case .vaultPasswordMismatch:
             "vaultPasswordMismatch"
+        case .insufficientStorage:
+            "insufficientStorage"
         }
     }
 
@@ -53,6 +57,8 @@ enum AppServiceError: Error, LocalizedError {
         case .vaultPasswordMismatch:
             "보관함은 찾았지만 저장된 비밀번호로 폴더 이름을 하나도 풀지 못했어요. "
                 + "안전장치에서 로그아웃한 뒤 '복구 키트로 복원'으로 다시 설정해 주세요. 보관함 파일은 그대로 있어요."
+        case .insufficientStorage:
+            "기기 저장 공간이 부족해서 내려받을 수 없어요."
         case .vaultFolderNotFound:
             "보관함에서 해당 폴더를 찾지 못했어요. 목록을 새로고침한 뒤 다시 시도해 주세요."
         case .destinationSelectionCancelled:
@@ -185,9 +191,13 @@ final class AppServiceIntegration {
         cachedBackupService = nil
         cachedBrowserService = nil
         cachedNameIndex = nil
-        cachedTransferEngineBox = nil
         invalidateMediaViewerState()
-        Task { await VaultCryptCache.shared.clear() }
+        // 전송 화면이 같은 상자를 계속 보므로 상자는 두고 엔진만 새로 만들게 합니다.
+        let transferEngineBox = cachedTransferEngineBox
+        Task {
+            await VaultCryptCache.shared.clear()
+            await transferEngineBox?.reset()
+        }
     }
 
     /// App Group `SharedState` 디렉터리입니다.

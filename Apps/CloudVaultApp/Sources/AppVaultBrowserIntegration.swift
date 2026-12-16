@@ -121,6 +121,9 @@ extension AppServiceIntegration {
         actions.loadFolderItems = { folderID, path in
             try await service.loadFolderItems(folderID: folderID, path: path)
         }
+        actions.download = { [weak self] roots, candidates in
+            try await self?.startDownload(roots: roots, candidates: candidates)
+        }
         return actions
     }
 
@@ -194,6 +197,11 @@ extension AppServiceIntegration {
     /// 복원한 뒤 스케줄링을 재개합니다. 연결 전에는 빈 큐로
     /// 표시되며 샘플 배치는 만들지 않습니다.
     func makeTransferViewModel() -> TransferViewModel {
+        TransferViewModel(actions: transferEngineBox().makeActions())
+    }
+
+    /// 전송 엔진 박스입니다(캐시됨).
+    func transferEngineBox() -> TransferEngineBox {
         let box: TransferEngineBox
         if let cachedTransferEngineBox {
             box = cachedTransferEngineBox
@@ -216,7 +224,7 @@ extension AppServiceIntegration {
             }
             cachedTransferEngineBox = box
         }
-        return TransferViewModel(actions: box.makeActions())
+        return box
     }
 }
 
@@ -252,6 +260,20 @@ actor TransferEngineBox {
             engineTask = nil
         }
         return engine
+    }
+
+    /// 다음 호출에서 새 자격 증명으로 엔진을 다시 만들게 합니다.
+    func reset() {
+        cachedEngine = nil
+        engineTask = nil
+    }
+
+    /// 배치를 큐에 넣습니다. 연결 전이라 엔진이 없으면 오류를 던집니다.
+    func enqueue(_ batch: TransferBatch) async throws {
+        guard let engine = await engine() else {
+            throw AppServiceError.notConnected
+        }
+        await engine.enqueue(batch: batch)
     }
 
     /// 실제 엔진 액션입니다. 엔진이 없으면 빈 큐로 응답합니다.
