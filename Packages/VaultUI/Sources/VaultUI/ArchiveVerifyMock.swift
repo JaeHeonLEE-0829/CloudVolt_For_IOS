@@ -28,20 +28,6 @@ public extension ArchiveVerifyActions {
                         )
                     )
                 }
-            },
-            runVerification: { _, progress in
-                let results = ArchiveVerifyMockData.integrityResults
-                for (index, result) in results.enumerated() {
-                    try await Task.sleep(for: .milliseconds(30))
-                    await progress(
-                        IntegrityVerifyProgress(
-                            checkedCount: index + 1,
-                            totalCount: results.count,
-                            currentPath: result.path
-                        )
-                    )
-                }
-                return results
             }
         )
     }
@@ -82,41 +68,11 @@ enum ArchiveVerifyMockData {
         ]
     }
 
-    static var integrityResults: [IntegrityResultEntry] {
-        [
-            IntegrityResultEntry(id: "mock-verify-1", path: "/사진/바다.jpg", status: .ok),
-            IntegrityResultEntry(id: "mock-verify-2", path: "/사진/산.jpg", status: .ok),
-            IntegrityResultEntry(
-                id: "mock-verify-3",
-                path: "/문서/보고서.pdf",
-                status: .missing,
-                detail: "보관함에서 찾을 수 없어요."
-            ),
-            IntegrityResultEntry(
-                id: "mock-verify-4",
-                path: "/문서/메모.txt",
-                status: .mismatch,
-                detail: "크기가 기록과 달라요."
-            ),
-            IntegrityResultEntry(
-                id: "mock-verify-5",
-                path: "/백업.zip",
-                status: .error,
-                detail: "읽는 중 오류가 생겼어요."
-            ),
-        ]
-    }
-
     /// 미리보기까지 불러온 목 압축 해제 뷰 모델입니다.
     @MainActor
     static func archiveViewModel() -> ArchiveExtractViewModel {
         let viewModel = ArchiveExtractViewModel()
         viewModel.configure(source: archiveSource)
         return viewModel
-    }
-
-    @MainActor
-    static func integrityViewModel() -> IntegrityVerifyViewModel {
-        IntegrityVerifyViewModel()
     }
 }
