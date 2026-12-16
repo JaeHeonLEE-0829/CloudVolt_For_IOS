@@ -61,7 +61,10 @@ struct ZoomablePhotoView: View {
     @State private var gestureScale: CGFloat = 1
     @State private var offset: CGSize = .zero
     @State private var gestureOffset: CGSize = .zero
-    @State private var thumbnailData: Data?
+    #if canImport(UIKit)
+        /// 확대·이동 중에 매번 풀지 않도록, 압축을 푼 이미지를 들고 있습니다.
+        @State private var image: UIImage?
+    #endif
 
     var body: some View {
         GeometryReader { proxy in
@@ -95,7 +98,13 @@ struct ZoomablePhotoView: View {
         }
         .clipped()
         .task(id: item.id) {
-            thumbnailData = await viewModel.thumbnailData(for: item)
+            #if canImport(UIKit)
+                let data = await viewModel.thumbnailData(for: item)
+                guard !Task.isCancelled else {
+                    return
+                }
+                image = await data.flatMap(UIImage.init(data:))?.byPreparingForDisplay()
+            #endif
         }
         .onChange(of: viewModel.gallery.currentID) { _, _ in
             scale = 1
@@ -108,7 +117,7 @@ struct ZoomablePhotoView: View {
     @ViewBuilder
     private var photoContent: some View {
         #if canImport(UIKit)
-            if let thumbnailData, let image = UIImage(data: thumbnailData) {
+            if let image {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFit()

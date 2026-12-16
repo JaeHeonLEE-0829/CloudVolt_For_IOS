@@ -28,6 +28,15 @@ actor AppThumbnailCache {
     /// 최근에 실패한 키와 그 시각입니다. 목록을 넘길 때마다 같은 원본을 다시
     /// 내려받다 또 실패하는 일을 막습니다.
     private var failedAt: [String: Date] = [:]
+    /// 만들고 있는 썸네일입니다. 같은 키를 여러 화면이 동시에 요청하면 원본을
+    /// 한 번만 내려받고 결과를 나눠 씁니다(이슈 #12).
+    private var inFlight: [String: InFlightBuild] = [:]
+
+    private struct InFlightBuild {
+        let id: UUID
+        let task: Task<Data?, Error>
+        var waiterCount: Int
+    }
 
     init(directory: URL? = nil) {
         let cache = NSCache<NSString, NSData>()
@@ -51,12 +60,15 @@ actor AppThumbnailCache {
 
     /// 캐시에 있으면 그대로 돌려주고, 없으면 `make`로 만들어 저장합니다.
     ///
+    /// 같은 키를 이미 만들고 있으면 그 결과를 함께 기다립니다. 기다리던 화면이
+    /// 모두 사라지면 만들던 작업도 멈춥니다.
+    ///
     /// 만드는 작업은 한 번에 `maximumConcurrentBuilds`개까지만 돕니다. 차례를
     /// 기다리는 동안 요청이 취소되면(화면에서 사라진 행) 만들지 않고 끝냅니다.
     /// 최근에 실패한 키는 `failureRetryInterval` 동안 만들지 않고 `nil`을 돌려줍니다.
     func thumbnail(
         forKey key: String,
-        make: @Sendable () async throws -> Data?
+        make: @escaping @Sendable () async throws -> Data?
     ) async throws -> Data? {
         if let cached = cachedData(forKey: key) {
             return cached
@@ -64,13 +76,53 @@ actor AppThumbnailCache {
         if let failed = failedAt[key], Date().timeIntervalSince(failed) < Self.failureRetryInterval {
             return nil
         }
+        let build: InFlightBuild
+        if var current = inFlight[key] {
+            current.waiterCount += 1
+            inFlight[key] = current
+            build = current
+        } else {
+            let id = UUID()
+            let task = Task {
+                defer { removeBuild(forKey: key, id: id) }
+                return try await buildThumbnail(forKey: key, make: make)
+            }
+            build = InFlightBuild(id: id, task: task, waiterCount: 1)
+            inFlight[key] = build
+        }
+        return try await withTaskCancellationHandler {
+            try await build.task.value
+        } onCancel: {
+            Task { await self.cancelWaiting(forKey: key, id: build.id) }
+        }
+    }
+
+    private func removeBuild(forKey key: String, id: UUID) {
+        if inFlight[key]?.id == id {
+            inFlight[key] = nil
+        }
+    }
+
+    private func cancelWaiting(forKey key: String, id: UUID) {
+        guard var build = inFlight[key], build.id == id else {
+            return
+        }
+        build.waiterCount -= 1
+        if build.waiterCount > 0 {
+            inFlight[key] = build
+        } else {
+            build.task.cancel()
+            inFlight[key] = nil
+        }
+    }
+
+    private func buildThumbnail(
+        forKey key: String,
+        make: @Sendable () async throws -> Data?
+    ) async throws -> Data? {
         await acquireBuildSlot()
         defer { releaseBuildSlot() }
         try Task.checkCancellation()
-        // 차례를 기다리는 사이 다른 요청이 같은 썸네일을 만들었을 수 있습니다.
-        if let cached = cachedData(forKey: key) {
-            return cached
-        }
         do {
             let data = try await make()
             if let data, !data.isEmpty {

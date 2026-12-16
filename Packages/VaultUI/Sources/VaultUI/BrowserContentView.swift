@@ -2,6 +2,12 @@
 import SwiftUI
 import VaultCore
 
+/// 드래그 선택용 항목 위치 상자입니다. 값이 바뀌어도 화면을 다시 그리지 않습니다.
+@MainActor
+final class BrowserItemFrameBox {
+    var frames: [String: CGRect] = [:]
+}
+
 /// 드래그 선택용 항목 프레임 수집 키입니다.
 struct BrowserItemFramePreferenceKey: PreferenceKey {
     static let defaultValue: [String: CGRect] = [:]
@@ -29,7 +35,9 @@ struct BrowserContentView: View {
     @State var showsSearch = false
     @State var showsMediaViewer = false
     @State var destinationRequest: MoveDestinationRequest?
-    @State var itemFrames: [String: CGRect] = [:]
+    /// 화면에 보이는 항목 위치입니다. 스크롤마다 바뀌므로 화면을 다시
+    /// 그리지 않도록 참조 상자에 담습니다(이슈 #12).
+    @State var itemFrames = BrowserItemFrameBox()
     /// 드래그 범위 선택의 시작점과 현재점입니다(화면 전체 좌표).
     @State var dragStart: CGPoint?
     @State var dragCurrent: CGPoint?
@@ -240,7 +248,7 @@ struct BrowserContentView: View {
                 dragSelectionOverlay
             }
             .onPreferenceChange(BrowserItemFramePreferenceKey.self) { frames in
-                itemFrames = frames
+                itemFrames.frames = frames
             }
             .simultaneousGesture(dragSelectionGesture)
             .onChange(of: isDragging) { _, dragging in
@@ -305,7 +313,7 @@ struct BrowserContentView: View {
                 viewModel.beginDragSelection()
             }
             dragCurrent = value.location
-            let frames = itemFrames.map { id, rect in
+            let frames = itemFrames.frames.map { id, rect in
                 BrowserItemFrame(
                     itemID: id,
                     rect: BrowserSelectionRect(
@@ -348,13 +356,16 @@ struct BrowserContentView: View {
         )
     }
 
-    /// 항목 프레임을 화면 전체 좌표로 보고합니다.
+    /// 항목 프레임을 화면 전체 좌표로 보고합니다. 선택 모드에서만 씁니다.
+    @ViewBuilder
     func frameReporter(for item: VaultBrowserItem) -> some View {
-        GeometryReader { proxy in
-            Color.clear.preference(
-                key: BrowserItemFramePreferenceKey.self,
-                value: [item.id: proxy.frame(in: .global)]
-            )
+        if viewModel.selection.isSelectionMode {
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: BrowserItemFramePreferenceKey.self,
+                    value: [item.id: proxy.frame(in: .global)]
+                )
+            }
         }
     }
 

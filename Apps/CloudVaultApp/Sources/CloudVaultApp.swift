@@ -223,7 +223,6 @@ struct CloudVaultRootView: View {
             )
             if extensionIntegration.isAuthenticated {
                 await services.refreshSubscriptionAlerts()
-                await publishFolderSnapshotFromDrive()
             }
         }
         .onReceive(
@@ -319,8 +318,8 @@ struct CloudVaultRootView: View {
                         await safetyIntegration.checkShareQueueHandoff()
                         await services.requestNotificationAuthorization()
                         await services.refreshSubscriptionAlerts()
+                        // 목록이 바뀌면 아래 onChange가 폴더 스냅샷도 게시합니다.
                         await browserViewModel.refreshItems()
-                        await publishFolderSnapshotFromDrive()
                     }
                 }
             )
@@ -353,15 +352,6 @@ struct CloudVaultRootView: View {
                 message: "저장된 연결 정보 조회 실패 (Keychain 상태 \(statusText))"
             )
         }
-    }
-
-    /// Drive 보관함 폴더 목록을 조회해 Share 폴더 피커 스냅샷으로
-    /// 게시합니다. 실패하면 이전 스냅샷을 유지합니다.
-    private func publishFolderSnapshotFromDrive() async {
-        guard let folderPaths = try? await services.fetchVaultFolderPaths() else {
-            return
-        }
-        extensionIntegration.publishFolderSnapshot(folderPaths)
     }
 
     /// 더보기 탭을 건드리지 않는 안전장치 진입 버튼입니다.

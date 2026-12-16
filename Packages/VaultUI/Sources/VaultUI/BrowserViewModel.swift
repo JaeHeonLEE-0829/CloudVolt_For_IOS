@@ -180,7 +180,14 @@ public struct PendingMoveConflict: Equatable, Identifiable, Sendable {
 @MainActor
 @Observable
 public final class BrowserViewModel {
-    public internal(set) var allItems: [VaultBrowserItem] = []
+    public internal(set) var allItems: [VaultBrowserItem] = [] {
+        didSet { listingCache = BrowserListingCache() }
+    }
+
+    /// `allItems`에서 계산한 폴더별 목록입니다. 화면을 다시 그릴 때마다
+    /// 보관함 전체를 훑지 않게 합니다(이슈 #12).
+    @ObservationIgnored
+    var listingCache = BrowserListingCache()
     public internal(set) var history = BrowserNavigationHistory()
     /// 보기·정렬·분류 설정입니다. 바꿀 때마다 기기 로컬에 저장해
     /// 앱 재시작 후에도 유지합니다(이슈 #27).
@@ -293,18 +300,6 @@ public final class BrowserViewModel {
         BreadcrumbSegment.trail(for: currentPath)
     }
 
-    /// 현재 폴더의 직속 항목입니다. 삭제 유예 중인 항목은 숨깁니다.
-    public var currentItems: [VaultBrowserItem] {
-        let pendingIDs = pendingDeletions.pendingItemIDs
-        return allItems.filter {
-            VaultPath.parent(of: $0.path) == currentPath && !pendingIDs.contains($0.id)
-        }
-    }
-
-    public var groups: [BrowserItemGroup] {
-        BrowserSorter.grouped(currentItems, preferences: preferences, now: clock.now())
-    }
-
     public var folderTree: [VaultBrowserItem] {
         allItems
             .filter(\.isDirectory)
@@ -332,14 +327,6 @@ public final class BrowserViewModel {
     /// 색인 재구축/증분 갱신 뒤 기준 시각을 반영합니다.
     public func updateIndexAsOf(_ date: Date?) {
         indexAsOf = date
-    }
-
-    /// 폴더 타일 2×2 미리보기용 첫 4개 미디어 항목입니다.
-    public func folderPreviewItems(for folder: VaultBrowserItem) -> [VaultBrowserItem] {
-        guard preferences.folderPreviewsEnabled, folder.isDirectory else {
-            return []
-        }
-        return FolderPreviewSelector.select(from: allItems, folderPath: folder.path)
     }
 
     // MARK: - 이동
