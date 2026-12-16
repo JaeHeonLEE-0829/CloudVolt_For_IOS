@@ -48,6 +48,18 @@ final class SearchViewModelTests: XCTestCase {
         XCTAssertTrue(viewModel.recentQueries.isEmpty)
     }
 
+    func testTypingSearchesWithoutRecordingUntilResultIsOpened() async {
+        let viewModel = SearchViewModel()
+        viewModel.query = "여행"
+        await viewModel.searchAsTyped()
+        XCTAssertFalse(viewModel.results.isEmpty)
+        XCTAssertFalse(viewModel.isSearching)
+        XCTAssertTrue(viewModel.recentQueries.isEmpty)
+
+        await viewModel.recordQuery()
+        XCTAssertEqual(viewModel.recentQueries, ["여행"])
+    }
+
     func testBrowserJumpSelectsItem() throws {
         let browser = BrowserViewModel()
         let target = try SearchJumpTarget(
