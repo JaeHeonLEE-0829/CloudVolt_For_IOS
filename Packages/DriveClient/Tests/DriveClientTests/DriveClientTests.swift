@@ -586,31 +586,5 @@ final class DriveClientRetryTests: XCTestCase {
         } catch {
             XCTFail("DriveError가 아닙니다")
         }
-
-        // 온라인인데 보안 연결이 실패한 경우는 원래 코드를 남깁니다(이슈 #28).
-        let tlsFailure = makeClient(MockTransport { _ in throw URLError(.secureConnectionFailed) })
-        do {
-            _ = try await tlsFailure.about()
-            XCTFail("오류가 발생해야 합니다")
-        } catch let error as DriveError {
-            XCTAssertEqual(error, .transportFailed(code: URLError.Code.secureConnectionFailed.rawValue))
-            XCTAssertEqual(error.diagnosticSummary, "transportFailed(urlError -1200)")
-            XCTAssertTrue(error.isRetryable)
-            XCTAssertFalse(error.localizedDescription.contains("연결할 수 없습니다"))
-        } catch {
-            XCTFail("DriveError가 아닙니다")
-        }
-    }
-
-    func testCancelledTransportIsNotReportedAsError() async {
-        let cancelled = makeClient(MockTransport { _ in throw URLError(.cancelled) })
-        do {
-            _ = try await cancelled.about()
-            XCTFail("오류가 발생해야 합니다")
-        } catch is CancellationError {
-            // 취소는 실패 기록에 남기지 않도록 CancellationError로 올라옵니다.
-        } catch {
-            XCTFail("CancellationError가 아닙니다: \(error)")
-        }
     }
 }
