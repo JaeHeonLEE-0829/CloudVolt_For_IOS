@@ -162,7 +162,7 @@ struct ZoomablePhotoView: View {
     }
 }
 
-/// 사진 정보 시트입니다. EXIF 값은 어댑터가 연결되면 채워지는 자리입니다.
+/// 사진과 동영상의 파일 정보 시트입니다.
 struct PhotoInfoSheet: View {
     let item: VaultBrowserItem
 
@@ -189,25 +189,15 @@ struct PhotoInfoSheet: View {
                         )
                     }
                 }
-                Section {
-                    LabeledContent("촬영 일시", value: "연결 후 표시")
-                    LabeledContent("카메라", value: "연결 후 표시")
-                    LabeledContent("해상도", value: "연결 후 표시")
-                    LabeledContent("촬영 위치", value: "연결 후 표시")
-                } header: {
-                    Text("EXIF")
-                } footer: {
-                    Text("EXIF 정보는 사진 원본을 복호화해 읽으면 여기에 표시돼요.")
-                }
             }
-            .navigationTitle("사진 정보")
+            .navigationTitle("정보")
             #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
             #endif
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("완료") { dismiss() }
-                            .accessibilityLabel("사진 정보 닫기")
+                            .accessibilityLabel("정보 닫기")
                     }
                 }
         }

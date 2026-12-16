@@ -140,6 +140,15 @@ final class VLCVideoEngine {
         refreshTracks(of: player)
     }
 
+    /// VLC가 자기 스레드에서 영상 레이어를 바꾸면 상위 뷰에 "배치 필요" 표시가 남아,
+    /// 조절 막대와 페이지 넘기기가 멈춥니다. 메인 스레드에서 배치를 끝내 표시를 풉니다.
+    func refreshLayout() {
+        for view in sequence(first: surface, next: \.superview) {
+            view.setNeedsLayout()
+            view.layoutIfNeeded()
+        }
+    }
+
     private func finish(viewModel: MediaViewModel) {
         stop()
         viewModel.syncPlaybackPosition(max(viewModel.duration, viewModel.position))
