@@ -407,6 +407,8 @@ struct VaultMoreView: View {
     @Bindable var searchViewModel: SearchViewModel
     @Bindable var trashViewModel: TrashViewModel
     var onJump: (SearchJumpTarget) -> Void
+    /// 지금 설치된 앱의 버전·빌드·커밋입니다.
+    var appBuildInfo = AppBuildInfo(infoDictionary: Bundle.main.infoDictionary)
 
     var body: some View {
         List {
@@ -431,6 +433,11 @@ struct VaultMoreView: View {
                     .foregroundStyle(.secondary)
             } footer: {
                 Text("무결성 검증과 설정은 이후 단계에서 연결돼요.")
+            }
+            Section("앱 정보") {
+                LabeledContent("버전", value: appBuildInfo.displayText)
+                    .textSelection(.enabled)
+                    .accessibilityLabel("앱 버전 \(appBuildInfo.displayText)")
             }
         }
         .navigationTitle("더보기")

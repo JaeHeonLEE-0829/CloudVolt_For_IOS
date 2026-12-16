@@ -48,6 +48,7 @@ jobs:
             -destination 'generic/platform=iOS' \
             -archivePath "$ARCHIVE" \
             -derivedDataPath "$RUNNER_TEMP/derived-data" \
+            CLOUDVAULT_GIT_COMMIT="${GITHUB_SHA::7}" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" >"$LOG" 2>&1
@@ -88,10 +89,13 @@ jobs:
             echo "- 번들 ID: \`$(read_plist CFBundleIdentifier)\`"
             echo "- 버전: $(read_plist CFBundleShortVersionString) ($(read_plist CFBundleVersion))"
             echo "- 최소 iOS: $(read_plist MinimumOSVersion)"
+            echo "- 앱 커밋 표시: $(read_plist CloudVaultGitCommit)"
+            echo "- 아이콘: $([[ -f "$APP/Assets.car" ]] && echo 'Assets.car 있음' || echo 'Assets.car 없음'), CFBundleIcons $(read_plist CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName)"
             echo "- 포함된 익스텐션: $(ls "$APP/PlugIns" 2>/dev/null | tr '\n' ' ')"
             echo "- 서명: 없음. 설치할 때 본인 Apple ID로 서명해야 합니다."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "IPA_PATH=$OUT/$IPA_NAME" >> "$GITHUB_ENV"
+          echo "아이콘 확인: Assets.car=$([[ -f "$APP/Assets.car" ]] && echo yes || echo no), 아이콘 이름=$(read_plist CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName), 커밋=$(read_plist CloudVaultGitCommit)"
 
       - name: Upload .ipa artifact
         uses: actions/upload-artifact@v4

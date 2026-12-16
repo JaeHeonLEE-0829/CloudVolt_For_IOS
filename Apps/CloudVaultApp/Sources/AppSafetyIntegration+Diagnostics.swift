@@ -5,12 +5,7 @@ import VaultCore
 /// 진단 리포트와 새 버전 확인을 분리한 확장입니다(이슈 #6·#7).
 extension AppSafetyIntegration {
     func makeDiagnosticReport() async -> String {
-        let shortVersion = Bundle.main.object(
-            forInfoDictionaryKey: "CFBundleShortVersionString"
-        ) as? String ?? "알 수 없음"
-        let buildVersion = Bundle.main.object(
-            forInfoDictionaryKey: "CFBundleVersion"
-        ) as? String ?? "알 수 없음"
+        let buildInfo = AppBuildInfo(infoDictionary: Bundle.main.infoDictionary)
         let indexState = services.cachedNameIndex == nil
             ? "아직 불러오지 않음"
             : "연결됨"
@@ -23,7 +18,7 @@ extension AppSafetyIntegration {
             extraLines.append(contentsOf: logLines)
         }
         return DiagnosticReportBuilder().makeReport(
-            appVersion: "\(shortVersion) (\(buildVersion))",
+            appVersion: buildInfo.displayText,
             osVersion: ProcessInfo.processInfo.operatingSystemVersionString,
             indexState: indexState,
             transferSummary: "공유 업로드 대기 \(pendingShareCount)개",
@@ -66,7 +61,7 @@ extension AppSafetyIntegration {
                 category: .app,
                 message: "새 버전 있음: \(release.tagName)"
             )
-            return "새 버전 \(release.tagName)이 있어요. AltStore 같은 서명 도구로 업데이트해 주세요."
+            return "새 버전 \(release.tagName)이 있어요. SideStore에서 업데이트해 주세요."
         case .upToDate:
             return "지금 버전이 최신이에요."
         case .unknown:

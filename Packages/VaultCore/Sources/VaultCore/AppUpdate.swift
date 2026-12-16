@@ -152,3 +152,43 @@ private struct GitHubReleasePayload: Decodable {
         case publishedAt = "published_at"
     }
 }
+
+/// 앱 화면과 진단 리포트에 보여 줄 버전 정보입니다.
+public struct AppBuildInfo: Equatable, Sendable {
+    public var version: String
+    public var build: String
+    public var commit: String?
+
+    public init(version: String, build: String, commit: String?) {
+        self.version = version
+        self.build = build
+        self.commit = commit
+    }
+
+    /// Info.plist 값으로 만듭니다. 비었거나 치환되지 않은 값은 걸러 냅니다.
+    public init(infoDictionary: [String: Any]?) {
+        func value(_ key: String) -> String? {
+            guard let text = infoDictionary?[key] as? String else {
+                return nil
+            }
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty || trimmed.hasPrefix("$(") {
+                return nil
+            }
+            return trimmed
+        }
+        self.init(
+            version: value("CFBundleShortVersionString") ?? "알 수 없음",
+            build: value("CFBundleVersion") ?? "알 수 없음",
+            commit: value("CloudVaultGitCommit")
+        )
+    }
+
+    /// 예: "0.2.5 (빌드 8, 커밋 1a2b3c4)"
+    public var displayText: String {
+        if let commit {
+            return "\(version) (빌드 \(build), 커밋 \(commit))"
+        }
+        return "\(version) (빌드 \(build))"
+    }
+}
