@@ -142,6 +142,15 @@ extension TransferListView {
         value == value.rounded() ? String(Int(value)) : String(value)
     }
 
+    @ViewBuilder
+    private func locationRow(_ batch: TransferBatch) -> some View {
+        if batch.direction == .download {
+            downloadLocationRow(batch)
+        } else if let destination = batch.destinationDisplay {
+            LabeledContent("올릴 위치", value: destination)
+        }
+    }
+
     /// 저장 위치를 보여 주고, 누르면 파일 앱에서 그 폴더를 엽니다.
     func downloadLocationRow(_ batch: TransferBatch) -> some View {
         Button {
@@ -169,9 +178,7 @@ extension TransferListView {
 
     func batchSection(_ batch: TransferBatch) -> some View {
         Section {
-            if batch.direction == .download {
-                downloadLocationRow(batch)
-            }
+            locationRow(batch)
             ForEach(batch.items) { item in
                 TransferItemRow(viewModel: viewModel, item: item)
             }

@@ -356,6 +356,22 @@ actor DriveVaultBrowserService {
         return currentID
     }
 
+    /// 올릴 폴더의 ID와 이미 있는 이름입니다. 휴지통에 들어간 폴더에는 올리지 않습니다.
+    func uploadDestination(path: String) async throws -> (id: String, names: [String]) {
+        let client = try await makeClient()
+        let id = try await folderID(forPath: path)
+        guard try await client.fileMetadata(id: id).trashed != true else {
+            throw AppServiceError.vaultFolderNotFound
+        }
+        let items = try await siblingItems(
+            folderID: id,
+            destinationPath: path,
+            client: client,
+            crypt: makeCrypt()
+        )
+        return (id, items.map(\.name))
+    }
+
     /// 대상 폴더 직속 항목을 Drive에서 직접 조회합니다(충돌 검사 기준).
     private func siblingItems(
         folderID: String,

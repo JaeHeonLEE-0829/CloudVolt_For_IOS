@@ -194,15 +194,19 @@ public enum EncryptedTransferPipeline {
 public struct VaultTransferExecutor: TransferExecuting {
     public let client: DriveClient
     public let crypt: VaultCrypt
+    /// 올릴 파일의 사본을 두는 폴더입니다. 상대 경로인 원본은 여기서 찾고, 다 올리면 지웁니다.
+    private let uploadStagingDirectory: URL?
     private let rateGateProvider: @Sendable (TransferDirection) -> TransferRateLimitGate?
 
     public init(
         client: DriveClient,
         crypt: VaultCrypt,
+        uploadStagingDirectory: URL? = nil,
         rateGateProvider: @escaping @Sendable (TransferDirection) -> TransferRateLimitGate? = { _ in nil }
     ) {
         self.client = client
         self.crypt = crypt
+        self.uploadStagingDirectory = uploadStagingDirectory
         self.rateGateProvider = rateGateProvider
     }
 
@@ -243,7 +247,18 @@ public struct VaultTransferExecutor: TransferExecuting {
             await progress(item.totalBytes)
             return
         }
-        let source = try LocalFileChunkSource(fileURL: URL(fileURLWithPath: item.sourceReference))
+        // 앱을 업데이트하면 절대 경로가 바뀌므로 사본은 상대 경로로 기록합니다.
+        let stagedURL = item.sourceReference.hasPrefix("/")
+            ? nil
+            : uploadStagingDirectory?.appendingPathComponent(item.sourceReference)
+        if try await isAlreadyUploaded(item: item, encryptedName: encryptedName) {
+            removeStagedCopy(stagedURL)
+            await progress(item.totalBytes)
+            return
+        }
+        let source = try LocalFileChunkSource(
+            fileURL: stagedURL ?? URL(fileURLWithPath: item.sourceReference)
+        )
         let cipherTotal = Int64(VaultCrypt.cipherSize(plainSize: Int(source.totalBytes)))
         let replaceTarget = item.resolvedConflictPolicy == .replace && !item.destinationReference.isEmpty
             ? item.destinationReference
@@ -262,6 +277,32 @@ public struct VaultTransferExecutor: TransferExecuting {
             rateGate: rateGateProvider(.upload),
             progress: progress
         )
+        removeStagedCopy(stagedURL)
+    }
+
+    /// 다 올라갔는데 응답만 못 받고 끊긴 경우를 찾아 같은 파일이 두 번 올라가지 않게 합니다.
+    private func isAlreadyUploaded(item: TransferItem, encryptedName: String) async throws -> Bool {
+        guard item.attemptCount > 1 || item.transferredBytes > 0,
+              item.resolvedConflictPolicy != .replace,
+              let parentID = item.destinationParentID
+        else {
+            return false
+        }
+        let cipherTotal = Int64(VaultCrypt.cipherSize(plainSize: Int(item.totalBytes)))
+        let files = try await client.listAllFiles(
+            options: DriveListOptions(parentID: parentID, nameEquals: encryptedName, trashed: false)
+        )
+        return files.contains { file in
+            // 큐에 넣기 전부터 있던 파일은 우리가 올린 것이 아닙니다(시계 오차 10분 허용).
+            file.name == encryptedName && file.size == cipherTotal
+                && (file.createdTime ?? .distantPast) > item.createdAt.addingTimeInterval(-600)
+        }
+    }
+
+    private func removeStagedCopy(_ url: URL?) {
+        if let url {
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
     private func download(

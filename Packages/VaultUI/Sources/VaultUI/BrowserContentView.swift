@@ -77,6 +77,12 @@ struct BrowserContentView: View {
                         .padding(.vertical, 10)
                         .background(.regularMaterial, in: Capsule())
                 }
+                if viewModel.isPreparingUpload {
+                    ProgressView("올릴 항목을 준비하는 중이에요…")
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(.regularMaterial, in: Capsule())
+                }
                 if let job = viewModel.moveJob {
                     MoveJobBannerView(viewModel: viewModel, job: job)
                 }

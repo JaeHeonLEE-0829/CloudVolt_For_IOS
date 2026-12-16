@@ -51,6 +51,8 @@ public struct BrowserActions: Sendable {
     /// 항목을 기기로 내려받는 전송을 시작합니다(선택). 없으면 메뉴를 숨깁니다.
     /// 저장 위치의 표시 이름을 돌려주고, 위치 선택을 취소했으면 `nil`을 돌려줍니다.
     public var download: (@Sendable (_ items: [VaultBrowserItem]) async throws -> String?)?
+    /// 기기의 파일이나 사진을 골라 보관함 폴더로 올립니다(선택). 없으면 메뉴를 숨깁니다.
+    public var upload: (@Sendable (_ source: UploadSource, _ folderPath: String) async throws -> Void)?
     /// 실제 보관함에 연결된 액션인지 여부입니다.
     public var isLiveDataSource: Bool
     public var createFolder: @Sendable (_ name: String, _ parentPath: String) async throws -> VaultBrowserItem
@@ -199,6 +201,7 @@ public final class BrowserViewModel {
     public internal(set) var errorMessage: String?
     /// 내려받기를 시작했다는 안내 문구입니다.
     public internal(set) var downloadNotice: String?
+    public internal(set) var isPreparingUpload = false
     /// 내려받을 위치를 고르거나 폴더 안의 파일을 확인하는 중인지 여부입니다.
     public internal(set) var isPreparingDownload = false
     /// 실제 보관함 목록을 불러오는 중인지 여부입니다.

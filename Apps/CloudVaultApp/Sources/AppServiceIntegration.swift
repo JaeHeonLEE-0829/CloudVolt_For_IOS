@@ -23,6 +23,8 @@ enum AppServiceError: Error, LocalizedError {
     case vaultPasswordMismatch
     /// 내려받을 파일보다 기기 여유 공간이 적은 경우입니다.
     case insufficientStorage
+    /// 고른 항목 일부를 가져오지 못해 나머지만 올리는 경우입니다.
+    case someUploadsUnavailable(Int)
 
     /// 진단 로그용 안정 식별자입니다(이슈 #28). 비밀값은 담지 않습니다.
     var diagnosticSummary: String {
@@ -43,6 +45,8 @@ enum AppServiceError: Error, LocalizedError {
             "vaultPasswordMismatch"
         case .insufficientStorage:
             "insufficientStorage"
+        case .someUploadsUnavailable:
+            "someUploadsUnavailable"
         }
     }
 
@@ -59,6 +63,8 @@ enum AppServiceError: Error, LocalizedError {
                 + "더보기 > 연결 설정에서 로그아웃한 뒤 '복구 키트로 복원'으로 다시 설정해 주세요. 보관함 파일은 그대로 있어요."
         case .insufficientStorage:
             "기기 저장 공간이 부족해서 내려받을 수 없어요."
+        case let .someUploadsUnavailable(count):
+            "고른 항목 중 \(count)개는 가져오지 못해 올리지 않았어요. 나머지는 전송 탭에서 확인해 주세요."
         case .vaultFolderNotFound:
             "보관함에서 해당 폴더를 찾지 못했어요. 목록을 새로고침한 뒤 다시 시도해 주세요."
         case .destinationSelectionCancelled:
@@ -204,10 +210,7 @@ final class AppServiceIntegration {
 
     /// App Group `SharedState` 디렉터리입니다.
     func sharedStateDirectory() -> URL {
-        let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: VaultCoreModule.appGroupIdentifier
-        ) ?? FileManager.default.temporaryDirectory
-        return containerURL.appendingPathComponent("SharedState", isDirectory: true)
+        AppSharedStorage.container.appendingPathComponent("SharedState", isDirectory: true)
     }
 
     // MARK: - 로그아웃
@@ -657,7 +660,7 @@ final class FolderPickerPresenter: NSObject {
         continuation.resume(with: result)
     }
 
-    private static func topViewController() -> UIViewController? {
+    static func topViewController() -> UIViewController? {
         let scenes = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
         let window = scenes

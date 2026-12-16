@@ -398,12 +398,28 @@ extension BrowserContentView {
             .keyboardShortcut("f", modifiers: .command)
             .accessibilityLabel("보관함 검색 열기")
 
-            Button {
-                showsCreateFolder = true
+            Menu {
+                if viewModel.canUpload {
+                    Button {
+                        Task { await viewModel.upload(from: .photos) }
+                    } label: {
+                        Label("사진·동영상 올리기", systemImage: "photo.on.rectangle")
+                    }
+                    Button {
+                        Task { await viewModel.upload(from: .files) }
+                    } label: {
+                        Label("파일 올리기", systemImage: "doc.badge.plus")
+                    }
+                }
+                Button {
+                    showsCreateFolder = true
+                } label: {
+                    Label("새 폴더", systemImage: "folder.badge.plus")
+                }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
             } label: {
-                Label("새 폴더", systemImage: "folder.badge.plus")
+                Label("추가", systemImage: "plus")
             }
-            .keyboardShortcut("n", modifiers: [.command, .shift])
 
             Button("선택") {
                 viewModel.selection.isSelectionMode = true
