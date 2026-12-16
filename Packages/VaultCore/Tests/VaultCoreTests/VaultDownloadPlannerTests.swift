@@ -59,6 +59,25 @@ final class VaultDownloadPlannerTests: XCTestCase {
         XCTAssertEqual(location(other), ["Documents", other])
     }
 
+    func testOpenPathUsesDownloadedItemAtAppRoot() {
+        func batch(_ root: VaultBrowserItem) -> TransferBatch {
+            VaultDownloadPlanner.plan(
+                roots: [root],
+                candidates: [item("/f/a.txt")],
+                destination: destination,
+                exists: { _ in false }
+            ).batch
+        }
+        var file = batch(item("/b.txt"))
+        file.destinationPath = ""
+        XCTAssertEqual(VaultDownloadPlanner.openPath(for: file), "b.txt")
+        var folder = batch(item("/f", isDirectory: true))
+        folder.destinationPath = ""
+        XCTAssertEqual(VaultDownloadPlanner.openPath(for: folder), "f")
+        folder.destinationPath = "내려받기"
+        XCTAssertEqual(VaultDownloadPlanner.openPath(for: folder), "내려받기")
+    }
+
     func testBatchSavedByOlderVersionStillLoads() throws {
         let data = try JSONEncoder().encode(TransferBatch(direction: .download, title: "t"))
         XCTAssertFalse(try XCTUnwrap(String(bytes: data, encoding: .utf8)).contains("destinationDisplay"))
