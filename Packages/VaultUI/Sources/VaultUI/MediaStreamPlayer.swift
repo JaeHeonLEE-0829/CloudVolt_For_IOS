@@ -146,6 +146,10 @@ import SwiftUI
             streamPlayer: MediaStreamPlayer
         ) -> some View {
             task(id: viewModel.currentStreamURL) {
+                // 기본 앱처럼 열면 바로 재생합니다.
+                if viewModel.currentStreamURL != nil, !viewModel.isPlaying {
+                    viewModel.togglePlay()
+                }
                 await streamPlayer.prepare(
                     url: viewModel.currentStreamURL,
                     viewModel: viewModel

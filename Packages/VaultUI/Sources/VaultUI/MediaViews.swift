@@ -10,6 +10,8 @@ public struct MediaViewerView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @State private var hidesBars = false
     @State private var shareURL: URL?
     @State private var showsSavedNotice = false
     @State private var showsDownloadNotice = false
@@ -33,6 +35,10 @@ public struct MediaViewerView: View {
             }
         }
         .navigationTitle(viewModel.currentItem?.name ?? "미디어")
+        .toolbar(barsHidden ? .hidden : .visible, for: .navigationBar)
+        .toolbarColorScheme(isPhotoOrVideo ? .dark : nil, for: .navigationBar)
+        .statusBarHidden(barsHidden)
+        .accessibilityAction(.escape) { closeViewer() }
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -128,10 +134,8 @@ public struct MediaViewerView: View {
     @ViewBuilder
     private func content(for item: VaultBrowserItem) -> some View {
         switch item.kind {
-        case .image:
-            PhotoGalleryView(viewModel: viewModel)
-        case .video:
-            VideoPlayerView(viewModel: viewModel)
+        case .image, .video:
+            PhotoGalleryView(viewModel: viewModel, hidesBars: $hidesBars)
         case .audio:
             AudioPlayerView(viewModel: viewModel)
         case .document where MediaViewModel.isPDF(item):
@@ -140,6 +144,19 @@ public struct MediaViewerView: View {
             TextViewerView(viewModel: viewModel)
         case .folder, .document, .archive, .app, .unknown:
             QuickLookBoundaryView(viewModel: viewModel)
+        }
+    }
+
+    private var isPhotoOrVideo: Bool {
+        viewModel.currentItem?.kind == .image || viewModel.currentItem?.kind == .video
+    }
+
+    /// 사진은 탭해서 숨기고, 동영상은 폰을 가로로 돌리면 숨깁니다.
+    private var barsHidden: Bool {
+        switch viewModel.currentItem?.kind {
+        case .image: hidesBars
+        case .video: verticalSizeClass == .compact
+        default: false
         }
     }
 
@@ -171,8 +188,8 @@ public struct MediaViewerView: View {
         )
     }
 
+    /// 상태는 닫힌 뒤에 여는 쪽이 비웁니다. 먼저 비우면 돌아갈 썸네일을 찾지 못합니다.
     private func closeViewer() {
-        viewModel.close()
         if let onClose {
             onClose()
         } else {

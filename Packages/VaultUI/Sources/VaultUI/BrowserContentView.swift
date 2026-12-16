@@ -46,6 +46,7 @@ struct BrowserContentView: View {
     /// 손을 떼거나 시스템이 끊어도 저절로 `false`가 됩니다.
     @GestureState var isDragging = false
     @State var hoverTask: Task<Void, Never>?
+    @Namespace var viewerTransition
 
     @Environment(\.horizontalSizeClass) var horizontalSizeClass
 
@@ -107,13 +108,15 @@ struct BrowserContentView: View {
             }
             .presentationDetents([.medium, .large])
         }
-        .fullScreenCover(isPresented: $showsMediaViewer) {
+        .fullScreenCover(isPresented: $showsMediaViewer, onDismiss: { mediaViewModel.close() }, content: {
             NavigationStack {
                 MediaViewerView(viewModel: mediaViewModel) {
                     showsMediaViewer = false
                 }
             }
-        }
+            // 누른 썸네일에서 커지며 열리고, 아래로 쓸어내리면 그 자리로 닫힙니다.
+            .navigationTransition(.zoom(sourceID: mediaViewModel.currentItem?.id ?? "", in: viewerTransition))
+        })
         .sheet(isPresented: $showsSearch) {
             NavigationStack {
                 VaultSearchView(viewModel: searchViewModel, onJump: onJump)

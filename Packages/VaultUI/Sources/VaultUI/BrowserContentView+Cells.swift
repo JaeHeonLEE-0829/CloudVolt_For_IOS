@@ -62,9 +62,11 @@ extension BrowserContentView {
                 item: item,
                 size: cellSize * 0.72
             )
+            .matchedTransitionSource(id: item.id, in: viewerTransition)
             .accessibilityHidden(true)
         } else {
             itemIcon(item, size: cellSize * 0.55)
+                .matchedTransitionSource(id: item.id, in: viewerTransition)
         }
     }
 
@@ -77,9 +79,11 @@ extension BrowserContentView {
     func rowLeadingIcon(_ item: VaultBrowserItem) -> some View {
         if !item.isDirectory, item.kind == .image || item.kind == .video {
             BrowserThumbnailView(viewModel: viewModel, item: item, size: 32)
+                .matchedTransitionSource(id: item.id, in: viewerTransition)
                 .accessibilityHidden(true)
         } else {
             itemIcon(item, size: 32)
+                .matchedTransitionSource(id: item.id, in: viewerTransition)
         }
     }
 
