@@ -11,51 +11,65 @@ struct MoveDestinationRequest: Identifiable {
     }
 }
 
-/// 이동/복사할 대상 폴더를 고르는 시트입니다.
+/// 이동/복사할 대상 폴더를 고르는 시트입니다. 폴더를 열 때마다 그 안만 불러옵니다.
 struct MoveDestinationPickerView: View {
     @Bindable var viewModel: BrowserViewModel
     let request: MoveDestinationRequest
     @Environment(\.dismiss) private var dismiss
+    @State private var openedPaths: [String] = []
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    Text(
-                        "\(request.items.count)개 항목을 \(request.operation.koreanTitle)할 폴더를 고르세요. "
-                            + "같은 이름이 있으면 덮어쓰지 않고 어떻게 할지 먼저 물어봐요."
-                    )
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                }
-                Section("폴더") {
-                    destinationRow(title: "보관함", path: VaultPath.root)
-                    ForEach(viewModel.folderTree) { folder in
-                        destinationRow(title: folder.path, path: folder.path)
-                    }
-                }
-            }
-            .navigationTitle("\(request.operation.koreanTitle)할 폴더")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("취소") { dismiss() }
-                }
-            }
+        NavigationStack(path: $openedPaths) {
+            folderList(path: VaultPath.root)
+                .navigationDestination(for: String.self) { folderList(path: $0) }
         }
     }
 
-    private func destinationRow(title: String, path: String) -> some View {
-        Button {
-            dismiss()
-            viewModel.requestMoveOrCopy(
-                items: request.items,
-                to: path,
-                operation: request.operation
-            )
-        } label: {
-            Label(title, systemImage: "folder.fill")
+    private func folderList(path: String) -> some View {
+        let movingIDs = Set(request.items.map(\.id))
+        let folders = viewModel.children(of: path)
+            .filter { $0.isDirectory && !movingIDs.contains($0.id) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return List {
+            Section {
+                Text(
+                    "\(request.items.count)개 항목을 \(request.operation.koreanTitle)할 폴더를 여세요. "
+                        + "같은 이름이 있으면 덮어쓰지 않고 어떻게 할지 먼저 물어봐요."
+                )
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            }
+            Section("폴더") {
+                ForEach(folders) { folder in
+                    NavigationLink(value: folder.path) {
+                        Label(folder.name, systemImage: "folder.fill")
+                    }
+                }
+                if viewModel.folderLoadStates[path] == .loading {
+                    ProgressView("불러오는 중…")
+                } else if folders.isEmpty {
+                    Text("안에 폴더가 없어요.")
+                        .foregroundStyle(.secondary)
+                }
+            }
         }
-        .accessibilityLabel("\(title) 폴더로 \(request.operation.koreanTitle)")
+        .navigationTitle(VaultPath.lastComponent(of: path))
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("취소") { dismiss() }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("여기로 \(request.operation.koreanTitle)") {
+                    dismiss()
+                    viewModel.requestMoveOrCopy(items: request.items, to: path, operation: request.operation)
+                }
+            }
+        }
+        .task {
+            if viewModel.folderLoadStates[path] != .loaded {
+                await viewModel.loadFolderDirectly(path: path)
+            }
+        }
     }
 }
 

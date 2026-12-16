@@ -13,6 +13,7 @@ public struct MediaViewerView: View {
     @State private var shareURL: URL?
     @State private var showsSavedNotice = false
     @State private var showsDownloadNotice = false
+    @State private var downloadLocation = ""
 
     public init(viewModel: MediaViewModel, onClose: (() -> Void)? = nil) {
         self.viewModel = viewModel
@@ -64,7 +65,12 @@ public struct MediaViewerView: View {
                     }
                     if viewModel.canDownload, viewModel.currentItem != nil {
                         Button {
-                            Task { showsDownloadNotice = await viewModel.downloadCurrentItem() }
+                            Task {
+                                if let location = await viewModel.downloadCurrentItem() {
+                                    downloadLocation = location
+                                    showsDownloadNotice = true
+                                }
+                            }
                         } label: {
                             Label("내려받기", systemImage: "arrow.down.circle")
                         }
@@ -107,7 +113,7 @@ public struct MediaViewerView: View {
             .alert("내려받기를 시작했어요", isPresented: $showsDownloadNotice) {
                 Button("확인", role: .cancel) {}
             } message: {
-                Text("전송 탭에서 진행 상황을 볼 수 있어요. 파일 앱의 CloudVault 폴더에 저장돼요.")
+                Text("저장 위치: \(downloadLocation)\n전송 탭에서 진행 상황을 보고 폴더를 열 수 있어요.")
             }
             .task(id: viewModel.currentItem?.id) {
                 shareURL = nil

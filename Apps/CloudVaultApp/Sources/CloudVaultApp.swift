@@ -222,6 +222,7 @@ struct CloudVaultRootView: View {
                     + ", 공유 업로드 대기 \(safetyIntegration.pendingShareCount)개"
             )
             if extensionIntegration.isAuthenticated {
+                services.syncIndexInBackground()
                 await services.refreshSubscriptionAlerts()
             }
         }
@@ -276,6 +277,7 @@ struct CloudVaultRootView: View {
                 Task {
                     await safetyIntegration.checkShareQueueHandoff()
                     if extensionIntegration.isAuthenticated {
+                        services.syncIndexInBackground()
                         await services.refreshSubscriptionAlerts()
                     }
                     if safetyIntegration.isLocked, extensionIntegration.isAuthenticated {
@@ -317,6 +319,7 @@ struct CloudVaultRootView: View {
                         await extensionIntegration.handleSetupCompleted()
                         await safetyIntegration.checkShareQueueHandoff()
                         await services.requestNotificationAuthorization()
+                        services.syncIndexInBackground()
                         await services.refreshSubscriptionAlerts()
                         // 목록이 바뀌면 아래 onChange가 폴더 스냅샷도 게시합니다.
                         await browserViewModel.refreshItems()

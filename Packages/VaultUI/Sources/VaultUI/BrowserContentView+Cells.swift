@@ -54,33 +54,8 @@ extension BrowserContentView {
 
     @ViewBuilder
     func folderTileOrIcon(_ item: VaultBrowserItem, cellSize: Double) -> some View {
-        let previews = viewModel.folderPreviewItems(for: item)
-        if item.isDirectory, !previews.isEmpty {
-            // 폴더 타일 2×2 미리보기입니다. 내부 첫 4개 사진/동영상
-            // 썸네일을 보여주고, 모자란 칸은 빈 칸으로 채웁니다.
-            // 썸네일 데이터가 없으면 종류 아이콘으로 폴백합니다.
-            let slotSize = cellSize / 2 - 4
-            LazyVGrid(
-                columns: [GridItem(.fixed(slotSize)), GridItem(.fixed(slotSize))],
-                spacing: 4
-            ) {
-                ForEach(0 ..< 4, id: \.self) { index in
-                    if index < previews.count {
-                        BrowserThumbnailView(
-                            viewModel: viewModel,
-                            item: previews[index],
-                            size: slotSize
-                        )
-                        .accessibilityHidden(true)
-                    } else {
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(Color.secondary.opacity(0.08))
-                            .frame(width: slotSize, height: slotSize)
-                            .accessibilityHidden(true)
-                    }
-                }
-            }
-            .accessibilityLabel("\(item.name) 폴더, 미리보기 \(previews.count)개")
+        if item.isDirectory {
+            BrowserFolderTileView(viewModel: viewModel, folder: item, cellSize: cellSize)
         } else if item.kind == .image || item.kind == .video {
             BrowserThumbnailView(
                 viewModel: viewModel,
@@ -164,7 +139,7 @@ extension BrowserContentView {
                     size: previewSize - 32,
                     renditionPixelSize: 1_024
                 )
-            } else if item.isDirectory, !viewModel.folderPreviewItems(for: item).isEmpty {
+            } else if item.isDirectory {
                 folderTileOrIcon(item, cellSize: previewSize - 32)
             } else {
                 itemIcon(item, size: 96)

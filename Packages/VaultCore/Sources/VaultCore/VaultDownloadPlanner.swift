@@ -61,6 +61,35 @@ public enum VaultDownloadPlanner {
         return Plan(batch: batch, directories: directories)
     }
 
+    /// 고른 폴더의 표시 이름과, 나중에 다시 열 때 쓸 경로입니다.
+    ///
+    /// 앱을 업데이트하면 앱 문서 폴더의 절대 경로가 바뀌므로 그 안은 상대 경로로 남깁니다.
+    public static func location(of path: String, documentsPath: String) -> (display: String, path: String) {
+        func canonical(_ path: String) -> String {
+            let trimmed = path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
+            return trimmed.hasPrefix("/private/var/") ? String(trimmed.dropFirst("/private".count)) : trimmed
+        }
+        func display(_ root: String, _ rest: Substring) -> String {
+            ([root] + rest.split(separator: "/").map { String($0) }).joined(separator: " › ")
+        }
+        let folder = canonical(path)
+        let documents = canonical(documentsPath)
+        if folder == documents || folder.hasPrefix(documents + "/") {
+            let relative = folder.dropFirst(documents.count + 1)
+            return (display("나의 iPhone › CloudVault", relative), String(relative))
+        }
+        let roots = [
+            ("/Mobile Documents/com~apple~CloudDocs", "iCloud Drive"),
+            ("/File Provider Storage", "나의 iPhone"),
+        ]
+        for (marker, name) in roots {
+            if let range = folder.range(of: marker) {
+                return (display(name, folder[range.upperBound...]), path)
+            }
+        }
+        return ((folder as NSString).lastPathComponent, path)
+    }
+
     /// 받을 폴더 밖으로 나가는 이름을 막습니다.
     private static func isSafeName(_ name: String) -> Bool {
         !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\0")

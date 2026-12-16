@@ -31,6 +31,8 @@ public struct TransferActions: Sendable {
         _ uploadBytesPerSecond: Int64?,
         _ downloadBytesPerSecond: Int64?
     ) async -> Void
+    /// 내려받은 폴더를 파일 앱에서 엽니다. 열었으면 `true`입니다.
+    public var openDestination: @Sendable (_ batch: TransferBatch) async -> Bool = { _ in false }
 
     public init(
         isLiveDataSource: Bool = false,

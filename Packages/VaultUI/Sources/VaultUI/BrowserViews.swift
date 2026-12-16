@@ -195,6 +195,12 @@ struct BrowserPlaceholderView: View {
 /// 최근 다운로드 위치를 보여줍니다. (PRD 5.2)
 struct BrowserInspectorView: View {
     @Bindable var viewModel: BrowserViewModel
+    /// 기기 색인에서 하위까지 센 합계입니다. 색인에 없는 항목이 있으면 `nil`입니다.
+    @State private var indexedSummary: BrowserSelectionSummary?
+
+    private var summary: BrowserSelectionSummary {
+        indexedSummary ?? viewModel.selectionSummary
+    }
 
     var body: some View {
         Group {
@@ -216,11 +222,18 @@ struct BrowserInspectorView: View {
             }
         }
         .navigationTitle("속성")
+        .task(id: viewModel.selection.selectedIDs) {
+            indexedSummary = nil
+            let ids = Array(viewModel.selection.selectedIDs)
+            let counted = await viewModel.actions.selectionSummary(ids)
+            if !Task.isCancelled, counted?.selectedItemCount == ids.count {
+                indexedSummary = counted
+            }
+        }
     }
 
     private var summarySection: some View {
-        let summary = viewModel.selectionSummary
-        return Section("선택") {
+        Section("선택") {
             LabeledContent("선택한 항목", value: "\(summary.selectedItemCount)개")
             LabeledContent("파일 (하위 포함)", value: "\(summary.fileCount)개")
             LabeledContent("폴더 (하위 포함)", value: "\(summary.folderCount)개")
@@ -238,13 +251,18 @@ struct BrowserInspectorView: View {
                 )
             } else {
                 LabeledContent("색인 기준 시각", value: "색인 정보 없음")
+                if summary.folderCount > 0 {
+                    Text("전체 이름을 모으는 중이라 하위 항목은 일부만 셌어요.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
     }
 
     private var kindDistributionSection: some View {
         Section("종류별 분포") {
-            ForEach(viewModel.selectionSummary.kindDistribution, id: \.kind) { entry in
+            ForEach(summary.kindDistribution, id: \.kind) { entry in
                 LabeledContent {
                     Text("\(entry.count)개")
                 } label: {

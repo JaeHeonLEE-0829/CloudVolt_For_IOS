@@ -37,29 +37,20 @@ public struct BrowserActions: Sendable {
     /// 실제 보관함 항목 전체 목록입니다. `nil`을 돌려주면 현재 목록을
     /// 유지합니다(실목록 원본이 없는 미리보기·테스트용).
     public var loadItems: @Sendable () async throws -> [VaultBrowserItem]?
-    /// 단계별 부분 목록을 먼저 전달하는 불러오기(선택)입니다.
-    ///
-    /// 전체 순회가 끝나기 전에 루트 폴더부터 화면에 보여 주기 위한
-    /// 경로로, 부분 목록은 누적 스냅샷입니다. 있으면
-    /// `refreshItems()`가 `loadItems`보다 이쪽을 씁니다.
-    public var loadItemsProgressively: (
-        @Sendable (
-            _ onPartial: @escaping @Sendable ([VaultBrowserItem]) async -> Void
-        ) async throws -> [VaultBrowserItem]?
-    )?
     /// 폴더 하나의 직속 항목만 바로 불러옵니다(선택).
     ///
-    /// 전체 순회가 끝나기 전에 사용자가 연 폴더를 먼저 보여 주기 위한
-    /// 경로입니다. `folderID`는 폴더 항목의 식별자이며 루트는 `nil`입니다.
-    /// 없으면 화면은 전체 목록이 그 폴더에 닿을 때까지 기다립니다.
+    /// 있으면 화면은 보관함 전체를 읽지 않고 연 폴더만 불러옵니다.
+    /// `folderID`는 폴더 항목의 식별자이며, 루트이거나 아직 모르면 `nil`입니다.
     public var loadFolderItems: (
         @Sendable (_ folderID: String?, _ path: String) async throws -> [VaultBrowserItem]
     )?
+    /// 아직 열지 않은 폴더의 미리보기 항목입니다(기기 색인에서 찾습니다).
+    public var folderPreviewItems: @Sendable (_ folderPath: String) async -> [VaultBrowserItem] = { _ in [] }
+    /// 고른 항목의 하위까지 더한 합계입니다(기기 색인에서 셉니다). 없으면 `nil`입니다.
+    public var selectionSummary: @Sendable (_ itemIDs: [String]) async -> BrowserSelectionSummary? = { _ in nil }
     /// 항목을 기기로 내려받는 전송을 시작합니다(선택). 없으면 메뉴를 숨깁니다.
-    /// `candidates`는 고른 폴더의 하위 항목을 찾을 전체 목록입니다.
-    public var download: (
-        @Sendable (_ roots: [VaultBrowserItem], _ candidates: [VaultBrowserItem]) async throws -> Void
-    )?
+    /// 저장 위치의 표시 이름을 돌려주고, 위치 선택을 취소했으면 `nil`을 돌려줍니다.
+    public var download: (@Sendable (_ items: [VaultBrowserItem]) async throws -> String?)?
     /// 실제 보관함에 연결된 액션인지 여부입니다.
     public var isLiveDataSource: Bool
     public var createFolder: @Sendable (_ name: String, _ parentPath: String) async throws -> VaultBrowserItem
@@ -79,11 +70,6 @@ public struct BrowserActions: Sendable {
 
     public init(
         loadItems: @escaping @Sendable () async throws -> [VaultBrowserItem]? = { nil },
-        loadItemsProgressively: (
-            @Sendable (
-                @escaping @Sendable ([VaultBrowserItem]) async -> Void
-            ) async throws -> [VaultBrowserItem]?
-        )? = nil,
         isLiveDataSource: Bool = false,
         createFolder: @escaping @Sendable (String, String) async throws -> VaultBrowserItem,
         rename: @escaping @Sendable (VaultBrowserItem, String) async throws -> VaultBrowserItem,
@@ -94,7 +80,6 @@ public struct BrowserActions: Sendable {
         openDownloadLocation: @escaping @Sendable (RecentDownloadRecord) async -> Bool = { _ in false }
     ) {
         self.loadItems = loadItems
-        self.loadItemsProgressively = loadItemsProgressively
         self.isLiveDataSource = isLiveDataSource
         self.createFolder = createFolder
         self.rename = rename
@@ -214,17 +199,14 @@ public final class BrowserViewModel {
     public internal(set) var errorMessage: String?
     /// 내려받기를 시작했다는 안내 문구입니다.
     public internal(set) var downloadNotice: String?
+    /// 내려받을 위치를 고르거나 폴더 안의 파일을 확인하는 중인지 여부입니다.
+    public internal(set) var isPreparingDownload = false
     /// 실제 보관함 목록을 불러오는 중인지 여부입니다.
     public internal(set) var isLoadingItems = false
     /// 실제 보관함 목록을 한 번이라도 성공적으로 불러왔는지 여부입니다.
     public internal(set) var hasLoadedLiveItems = false
-    /// 전체 목록을 끝까지 불러온 적이 있는지 여부입니다.
-    public internal(set) var hasCompleteLiveListing = false
     /// 폴더별 바로 불러오기 상태입니다(키는 폴더 경로).
     public internal(set) var folderLoadStates: [String: BrowserFolderLoadState] = [:]
-    /// 바로 불러온 폴더의 직속 항목입니다. 부분 목록에 다시 합칩니다.
-    @ObservationIgnored
-    var directFolderItems: [String: [VaultBrowserItem]] = [:]
     /// 로컬 이름 색인 기준 시각입니다. 속성 시트가 함께 표시합니다.
     public internal(set) var indexAsOf: Date?
     /// 항목별 최근 다운로드 위치 기록입니다. 기기 로컬 메타데이터입니다.

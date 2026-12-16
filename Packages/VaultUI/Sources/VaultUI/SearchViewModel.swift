@@ -10,6 +10,8 @@ public struct SearchActions: Sendable {
     public var search: @Sendable (_ query: String, _ scope: VaultSearchScope) async throws -> [VaultSearchResult]
     public var indexStatus: @Sendable () async -> NameIndexStatus
     public var rebuildIndex: @Sendable () async throws -> Void
+    /// 색인을 최신으로 맞춥니다. 처음이면 만들고, 그 뒤에는 바뀐 것만 받습니다.
+    public var syncIndex: @Sendable () async -> Void = {}
 
     public init(
         isLiveDataSource: Bool = false,
@@ -45,9 +47,9 @@ public struct SearchActions: Sendable {
     /// 실제 로컬 FTS5 색인 액션입니다.
     public static func live(
         index: VaultNameIndex,
-        rebuildItems: @escaping @Sendable () async throws -> [VaultBrowserItem]
+        synchronizer: VaultIndexSynchronizer
     ) -> SearchActions {
-        SearchActions(
+        var actions = SearchActions(
             isLiveDataSource: true,
             search: { query, scope in
                 try await index.search(query: query, scope: scope)
@@ -56,9 +58,11 @@ public struct SearchActions: Sendable {
                 await index.status
             },
             rebuildIndex: {
-                try await index.rebuild(items: rebuildItems())
+                try await synchronizer.sync(rebuild: true)
             }
         )
+        actions.syncIndex = { try? await synchronizer.sync() }
+        return actions
     }
 }
 
@@ -110,6 +114,17 @@ public final class SearchViewModel {
         indexStatus = await actions.indexStatus()
         recentQueries = await recentStore.queries
         recentSearchEnabled = await recentStore.isEnabled
+        let sync = Task { [actions] in await actions.syncIndex() }
+        // 처음 만드는 동안에도 상태가 바뀌면 화면에 반영합니다. 화면을 닫으면 멈춥니다.
+        while indexStatus != .ready, !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(2))
+            indexStatus = await actions.indexStatus()
+            if indexStatus == .failed {
+                break
+            }
+        }
+        await sync.value
+        indexStatus = await actions.indexStatus()
     }
 
     public func selectScope(_ newScope: VaultSearchScope) async {

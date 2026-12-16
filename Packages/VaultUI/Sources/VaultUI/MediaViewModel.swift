@@ -25,7 +25,8 @@ public struct MediaActions: Sendable {
     /// 사진·동영상을 사진 앱에 저장합니다.
     public var saveToPhotos: @Sendable (_ item: VaultBrowserItem) async throws -> Void
     /// 파일을 기기로 내려받는 전송을 시작합니다(선택). 없으면 버튼을 숨깁니다.
-    public var download: (@Sendable (_ item: VaultBrowserItem) async throws -> Void)?
+    /// 저장 위치의 표시 이름을 돌려주고, 취소했으면 `nil`을 돌려줍니다.
+    public var download: (@Sendable (_ item: VaultBrowserItem) async throws -> String?)?
     /// 공유 시트(`ShareLink`)와 QuickLook에 쓸 로컬 파일 URL을 돌려줍니다.
     ///
     /// `[Any]` 공유 항목은 `Sendable`이 아니라 경계에서 제외하고,
@@ -398,18 +399,17 @@ public final class MediaViewModel {
         actions.download != nil
     }
 
-    /// 현재 파일 내려받기를 시작합니다. 시작했을 때만 `true`입니다.
-    public func downloadCurrentItem() async -> Bool {
+    /// 현재 파일 내려받기를 시작합니다. 시작했을 때만 저장 위치를 돌려줍니다.
+    public func downloadCurrentItem() async -> String? {
         guard let item = currentItem, let download = actions.download else {
-            return false
+            return nil
         }
         do {
-            try await download(item)
-            return true
+            return try await download(item)
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription
                 ?? "내려받기를 시작하지 못했어요. 잠시 후 다시 시도해 주세요."
-            return false
+            return nil
         }
     }
 

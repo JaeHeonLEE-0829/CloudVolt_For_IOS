@@ -6,6 +6,13 @@ import VaultCore
 public extension TransferViewModel {
     // MARK: - 액션
 
+    /// 내려받은 폴더를 파일 앱에서 엽니다.
+    func openDestination(of batch: TransferBatch) async {
+        if await !actions.openDestination(batch) {
+            errorMessage = "폴더를 열지 못했어요. 폴더를 옮기거나 지웠는지 확인해 주세요."
+        }
+    }
+
     func pauseAll() async {
         await actions.pauseAll()
         await refresh()

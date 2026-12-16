@@ -293,6 +293,11 @@ public struct TransferBatch: Codable, Equatable, Identifiable, Sendable {
     public var conflictPolicy: TransferConflictPolicy?
     public var dateOnlyPolicy: TransferDateOnlyPolicy
     public var createdAt: Date
+    /// 내려받은 폴더의 표시 이름입니다. (예: `나의 iPhone › CloudVault`)
+    public var destinationDisplay: String?
+    /// 내려받은 폴더를 여는 경로입니다. 앱 문서 폴더 안이면 상대 경로입니다.
+    /// 화면이나 로그에 노출하지 마세요.
+    public var destinationPath: String?
 
     public init(
         id: String = UUID().uuidString,

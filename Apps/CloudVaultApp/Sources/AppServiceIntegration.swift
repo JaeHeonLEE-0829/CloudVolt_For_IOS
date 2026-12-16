@@ -93,6 +93,7 @@ final class AppServiceIntegration {
     private var folderPickerPresenter: FolderPickerPresenter?
     var cachedBrowserService: DriveVaultBrowserService?
     var cachedNameIndex: VaultNameIndex?
+    var cachedIndexSynchronizer: VaultIndexSynchronizer?
     var cachedTransferEngineBox: TransferEngineBox?
     /// 미디어 뷰어가 지금 쓰는 재생 프록시 서버입니다.
     var cachedStreamServer: LoopbackStreamServer?
@@ -189,8 +190,9 @@ final class AppServiceIntegration {
         cachedSubscriptionCoordinator = nil
         cachedBackupRunner = nil
         cachedBackupService = nil
-        cachedBrowserService = nil
-        cachedNameIndex = nil
+        // 화면이 앱 시작 때 받은 객체를 계속 쓰므로, 새로 만들지 않고 안을 비웁니다.
+        let browserService = cachedBrowserService
+        Task { await browserService?.reset() }
         invalidateMediaViewerState()
         // 전송 화면이 같은 상자를 계속 보므로 상자는 두고 엔진만 새로 만들게 합니다.
         let transferEngineBox = cachedTransferEngineBox
@@ -231,6 +233,9 @@ final class AppServiceIntegration {
                 }
             }
         }
+        // 색인에는 파일 이름이 들어 있으므로 기기에 남기지 않습니다.
+        await cachedIndexSynchronizer?.stop()
+        try? await nameIndex()?.clear()
         invalidateCaches()
         // 다음에 로그인하는 계정이 이전 보관함의 썸네일을 보지 않도록 지웁니다.
         await AppThumbnailCache.shared.removeAll()
@@ -567,7 +572,7 @@ extension AppServiceIntegration {
         let (runner, _) = try await backupRunner()
         let savedDestinationName = (try? runner.savedDestinationDisplayName()) ?? nil
         if savedDestinationName == nil {
-            let url = try await pickBackupDestinationFolder()
+            let url = try await pickDestinationFolder()
             let didStartAccess = url.startAccessingSecurityScopedResource()
             defer {
                 if didStartAccess {
@@ -587,12 +592,12 @@ extension AppServiceIntegration {
         await cachedBackupRunner?.cancel()
     }
 
-    /// 문서 피커로 백업 목적지 폴더를 고릅니다.
-    private func pickBackupDestinationFolder() async throws -> URL {
+    /// 문서 피커로 저장할 폴더를 고릅니다.
+    func pickDestinationFolder(startingAt directory: URL? = nil) async throws -> URL {
         let presenter = FolderPickerPresenter()
         folderPickerPresenter = presenter
         defer { folderPickerPresenter = nil }
-        return try await presenter.pickFolder()
+        return try await presenter.pickFolder(startingAt: directory)
     }
 }
 
@@ -627,7 +632,7 @@ actor VaultCryptCache {
 final class FolderPickerPresenter: NSObject {
     private var continuation: CheckedContinuation<URL, Error>?
 
-    func pickFolder() async throws -> URL {
+    func pickFolder(startingAt directory: URL?) async throws -> URL {
         guard continuation == nil,
               let presenter = Self.topViewController()
         else {
@@ -642,6 +647,7 @@ final class FolderPickerPresenter: NSObject {
             picker.delegate = self
             picker.allowsMultipleSelection = false
             picker.shouldShowFileExtensions = true
+            picker.directoryURL = directory
             presenter.present(picker, animated: true)
         }
     }

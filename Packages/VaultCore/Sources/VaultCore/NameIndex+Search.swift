@@ -50,7 +50,7 @@ public extension VaultNameIndex {
     ) throws -> [VaultBrowserItem] {
         var sql = """
         SELECT \(Self.itemColumnsPrefixed) FROM name_fts
-        JOIN items ON items.id = name_fts.item_id
+        JOIN items ON items.rowid = name_fts.rowid
         WHERE name_fts MATCH ?
         """
         var bindings: [SQLiteValue] = [.text(expression)]
@@ -59,6 +59,8 @@ public extension VaultNameIndex {
             bindings.append(.text(VaultPath.normalized(path)))
             bindings.append(.text(Self.likeEscaped(VaultPath.normalized(path)) + "/%"))
         }
+        // 흔한 글자로 찾아도 수십만 개를 메모리에 올리지 않게 합니다.
+        sql += " LIMIT 5000"
         let rows = try database.query(sql, bindings: bindings)
         return rows.compactMap(Self.item(from:))
     }
