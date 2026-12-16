@@ -110,7 +110,11 @@ elif [[ "$OS" == "Darwin" ]]; then
   echo "[macOS 모드]"
   check_core_apple_leak
   check_foundation_networking
-  run_core_swift_tests
+  if [[ "${SKIP_CORE_TESTS:-false}" == true ]]; then
+    echo "[안내] 코어 테스트는 Linux 작업에서 확인하므로 건너뜁니다."
+  else
+    run_core_swift_tests
+  fi
 
   if [[ -f "project.yml" ]]; then
     command -v xcodegen >/dev/null 2>&1 || { echo "오류: xcodegen 이 필요합니다 (brew install xcodegen)."; exit 1; }
@@ -169,6 +173,7 @@ print(names[-1] if names else "")
       -scheme "$SCHEME" \
       -destination "$DEST" \
       -derivedDataPath ./.derived-data \
+      COMPILER_INDEX_STORE_ENABLE=NO \
       CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$XCODE_LOG"
     XCODE_STATUS="${PIPESTATUS[0]}"
     set -e
