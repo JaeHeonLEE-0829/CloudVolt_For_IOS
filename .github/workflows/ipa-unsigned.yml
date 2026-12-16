@@ -30,6 +30,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Cache VLCKit
+        uses: actions/cache@v4
+        with:
+          path: vendor
+          key: vlckit-${{ hashFiles('scripts/fetch-vlckit.sh') }}
+
       - name: Install XcodeGen
         run: brew install xcodegen
 
