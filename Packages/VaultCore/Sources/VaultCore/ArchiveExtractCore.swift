@@ -230,6 +230,25 @@ public struct ArchiveExtractPlan: Codable, Equatable, Sendable {
     public var hasEncryptedEntries: Bool {
         entries.contains(where: \.isEncrypted)
     }
+
+    /// 새로 만들 폴더의 상대 경로입니다. 상위 폴더가 항상 먼저 옵니다.
+    public var folderPaths: [String] {
+        var paths: [String] = []
+        var seen: Set<String> = []
+        for entry in entries where entry.action != .skip {
+            var components = entry.outputPath.split(separator: "/")
+            if !entry.isDirectory {
+                components.removeLast()
+            }
+            for count in components.indices.map({ $0 + 1 }) {
+                let path = components.prefix(count).joined(separator: "/")
+                if seen.insert(path).inserted {
+                    paths.append(path)
+                }
+            }
+        }
+        return paths
+    }
 }
 
 /// 압축 해제 계획 오류입니다. 비밀번호 같은 민감정보를 담지 않습니다.
@@ -248,25 +267,28 @@ public enum ArchiveExtractError: Error, Equatable, Sendable, LocalizedError {
     case compressionRatioLimitExceeded
     case insufficientSpace(neededBytes: Int64, availableBytes: Int64)
     case invalidWrapName
+    /// 올릴 폴더나 사본이 준비되지 않은 파일이 있습니다.
+    case uploadNotPrepared
 
     public var koreanMessage: String {
         switch self {
-        case .emptyArchive: "압축 파일 안에 항목이 없습니다."
-        case .invalidArchiveName: "압축 파일 이름이 올바르지 않습니다."
+        case .emptyArchive: "압축 파일 안에 항목이 없어요."
+        case .invalidArchiveName: "압축 파일 이름으로는 폴더를 만들 수 없어요. 폴더 이름을 직접 정해 주세요."
         case let .unsafeEntryPath(path):
-            "안전하지 않은 경로가 포함되어 있어 중단했습니다: \(path)"
+            "안전하지 않은 경로가 들어 있어서 풀 수 없어요: \(path)"
         case let .symlinkBlocked(path):
-            "심볼릭 링크는 보안상 풀 수 없습니다: \(path)"
+            "링크가 들어 있는 압축 파일은 안전을 위해 풀 수 없어요: \(path)"
         case let .invalidEntryName(path):
-            "사용할 수 없는 이름이 포함되어 있습니다: \(path)"
+            "보관함에서 쓸 수 없는 이름이 들어 있어요: \(path)"
         case let .entryNameCollision(first, second):
-            "이름이 서로 겹치는 항목이 있어 중단했습니다: \(first) / \(second)"
+            "이름이 겹치는 항목이 있어서 풀 수 없어요. 파일명 인코딩을 바꿔 보세요: \(first) / \(second)"
         case let .existingNameConflict(name):
-            "같은 이름이 이미 있습니다. 처리 방법을 선택해 주세요: \(name)"
-        case .expandedSizeLimitExceeded: "풀었을 때 크기가 허용 상한을 넘어 중단했습니다."
-        case .compressionRatioLimitExceeded: "압축 비율이 비정상적으로 높아 중단했습니다."
-        case .insufficientSpace: "여유 공간이 부족해 압축을 풀 수 없습니다."
-        case .invalidWrapName: "감쌀 폴더 이름이 올바르지 않습니다."
+            "같은 이름이 이미 있어요. 처리 방법을 골라 주세요: \(name)"
+        case .expandedSizeLimitExceeded: "풀었을 때 너무 커서 이 기기에서는 풀 수 없어요."
+        case .compressionRatioLimitExceeded: "압축 비율이 비정상적으로 높아서 풀지 않았어요."
+        case .insufficientSpace: "기기 저장 공간이 부족해서 압축을 풀 수 없어요."
+        case .invalidWrapName: "만들 폴더 이름을 확인해 주세요. 비워 두거나 / \\ : * ? \" < > | 문자를 쓸 수 없어요."
+        case .uploadNotPrepared: "올릴 준비를 마치지 못했어요. 다시 시도해 주세요."
         }
     }
 
@@ -354,37 +376,46 @@ public enum ArchiveExtractPlanner {
         return .moveToTrash
     }
 
-    /// 해제 결과를 업로드 전송 배치로 변환합니다.
+    /// 풀어 둔 사본을 업로드 전송 배치로 바꿉니다.
     ///
-    /// 파일 항목만 포함하고 `relativePath`는 계획의 `outputPath`를 씁니다.
-    /// `sourceReference`(로컬 경로)는 어댑터가 채워야 합니다.
+    /// 폴더나 사본이 하나라도 빠졌으면 엉뚱한 곳에 올리지 않도록 오류를 던집니다.
+    /// - Parameters:
+    ///   - folderPath: 압축을 푸는 보관함 폴더입니다(표시용).
+    ///   - stagedFiles: `outputPath`별 사본입니다.
+    ///   - folderIDs: 상대 폴더 경로별 Drive ID입니다. 빈 문자열은 `folderPath`입니다.
     public static func makeUploadBatch(
         plan: ArchiveExtractPlan,
-        batchID: String = UUID().uuidString,
-        destinationParentID: String?
-    ) -> TransferBatch {
-        let items = plan.entries
+        folderPath: String,
+        stagedFiles: [String: StagedUploadFile],
+        folderIDs: [String: String]
+    ) throws -> TransferBatch {
+        var batch = TransferBatch(
+            direction: .upload,
+            title: plan.targetFolderName ?? archiveStem(plan.archiveName),
+            conflictPolicy: plan.conflictPolicy
+        )
+        batch.destinationDisplay = VaultUploadPlanner.destinationDisplay(of: folderPath)
+        batch.items = try plan.entries
             .filter { $0.action != .skip && !$0.isDirectory }
             .map { entry in
-                TransferItem(
-                    batchID: batchID,
+                let path = entry.outputPath as NSString
+                guard let file = stagedFiles[entry.outputPath],
+                      let parentID = folderIDs[path.deletingLastPathComponent]
+                else {
+                    throw ArchiveExtractError.uploadNotPrepared
+                }
+                return TransferItem(
+                    batchID: batch.id,
                     direction: .upload,
-                    name: entry.outputPath.split(separator: "/").last.map(String.init) ?? entry.outputPath,
+                    name: path.lastPathComponent,
                     relativePath: entry.outputPath,
-                    isDirectory: false,
-                    destinationParentID: destinationParentID,
-                    totalBytes: entry.uncompressedSize,
+                    sourceReference: file.reference,
+                    destinationParentID: parentID,
+                    totalBytes: file.byteCount,
                     resolvedConflictPolicy: plan.conflictPolicy
                 )
             }
-        return TransferBatch(
-            id: batchID,
-            direction: .upload,
-            title: plan.targetFolderName ?? archiveStem(plan.archiveName),
-            state: .waiting,
-            items: items,
-            conflictPolicy: plan.conflictPolicy
-        )
+        return batch
     }
 
     /// 확장자를 뗀 압축파일명입니다. `.tar.gz` 같은 이중 확장자도 처리합니다.
@@ -477,12 +508,8 @@ extension ArchiveExtractPlanner {
                 throw ArchiveExtractError.entryNameCollision(first: existingPath, second: path)
             }
             // 이미 본 항목이 이 경로 아래에 있으면 이 항목이 파일일 때 충돌입니다.
-            if !entry.isDirectory,
-               prefixByKey[key] != nil || validated.contains(where: {
-                   VaultNameValidator.nameKey($0.path).hasPrefix(key + "/")
-               })
-            {
-                throw ArchiveExtractError.entryNameCollision(first: path, second: prefixByKey[key] ?? path)
+            if !entry.isDirectory, let folderPath = prefixByKey[key] {
+                throw ArchiveExtractError.entryNameCollision(first: path, second: folderPath)
             }
             pathByKey[key] = path
             if !entry.isDirectory {

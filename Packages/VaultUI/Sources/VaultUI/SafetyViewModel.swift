@@ -7,7 +7,7 @@ import VaultCore
 ///
 /// 코어(`SafetyBackupStore`·`DiagnosticReportBuilder`·`SubscriptionMonitor`·
 /// `makeDecryptedBackupPlan(items:)`) API가 병렬 구현 중이라, 이 파일은 UI
-/// 표시 모델만으로 독립 동작합니다(M7 `ArchiveVerifyActions`와 같은 패턴).
+/// 표시 모델만으로 독립 동작합니다.
 /// 코디네이터가 실제 코어를 연결할 때 아래 매핑으로 클로저를 채우면 됩니다.
 ///
 /// - `loadSnapshots`/`createSnapshot`: App Group 컨테이너 하위 디렉터리로

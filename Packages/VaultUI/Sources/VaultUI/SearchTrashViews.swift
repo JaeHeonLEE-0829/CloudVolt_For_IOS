@@ -467,11 +467,6 @@ struct VaultMoreView: View {
                 }
             }
             Section {
-                NavigationLink {
-                    ArchiveExtractView()
-                } label: {
-                    Label("압축 해제", systemImage: "archivebox")
-                }
                 if let integrity = browserViewModel.integrity {
                     NavigationLink {
                         IntegrityVerifyView(viewModel: integrity, browserViewModel: browserViewModel)

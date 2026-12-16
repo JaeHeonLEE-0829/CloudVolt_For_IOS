@@ -223,6 +223,13 @@ extension BrowserContentView {
                 Label("무결성 검사…", systemImage: "checkmark.shield")
             }
         }
+        if item.kind == .archive, viewModel.actions.archiveExtract != nil {
+            Button {
+                archiveTarget = item
+            } label: {
+                Label("압축 풀기", systemImage: "archivebox")
+            }
+        }
         if let record = viewModel.recentDownload(for: item), record.canOpen {
             Button {
                 Task { await viewModel.openRecentDownload(for: item) }
