@@ -144,10 +144,7 @@ final class AppExtensionIntegration {
     // MARK: - App Group 파일
 
     private func sharedStateURL(fileName: String) -> URL {
-        let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: VaultCoreModule.appGroupIdentifier
-        ) ?? FileManager.default.temporaryDirectory
-        return containerURL
+        AppSharedStorage.container
             .appendingPathComponent("SharedState", isDirectory: true)
             .appendingPathComponent(fileName)
     }

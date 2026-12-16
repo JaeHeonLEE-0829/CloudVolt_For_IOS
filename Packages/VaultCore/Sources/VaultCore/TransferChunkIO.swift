@@ -1,3 +1,6 @@
+#if canImport(CryptoKit)
+    import CryptoKit
+#endif
 import DriveClient
 import Foundation
 
@@ -21,6 +24,8 @@ public enum TransferPipelineError: Error, Equatable, Sendable, LocalizedError {
     case invalidOffset
     /// 원본이 예상보다 짧거나 대상이 완성되지 않았습니다.
     case incompleteTransfer
+    /// Drive에 저장된 내용이 보낸 내용과 다릅니다.
+    case checksumMismatch
 
     public var errorDescription: String? {
         switch self {
@@ -30,6 +35,8 @@ public enum TransferPipelineError: Error, Equatable, Sendable, LocalizedError {
             "전송 위치가 올바르지 않습니다."
         case .incompleteTransfer:
             "전송이 끝나기 전에 데이터가 끊겼습니다. 다시 시도해 주세요."
+        case .checksumMismatch:
+            "올린 파일이 원본과 달라 휴지통으로 옮겼습니다. 다시 시도해 주세요."
         }
     }
 }
@@ -185,6 +192,10 @@ public actor DriveResumableChunkSink: TransferChunkSink {
     private let existingFileID: String?
     private var session: DriveResumableUploadSession?
     private var nextOffset: Int64 = 0
+    #if canImport(CryptoKit)
+        private var hasher = Insecure.MD5()
+    #endif
+    private var hashedBytes: Int64 = 0
     /// 업로드가 완료되면 생성/갱신된 파일 메타데이터입니다.
     public private(set) var completedFile: DriveFile?
 
@@ -203,6 +214,12 @@ public actor DriveResumableChunkSink: TransferChunkSink {
     }
 
     public func write(offset: Int64, data: Data) async throws {
+        if offset == hashedBytes {
+            #if canImport(CryptoKit)
+                hasher.update(data: data)
+            #endif
+            hashedBytes += Int64(data.count)
+        }
         var chunk = data
         var chunkOffset = offset
         if chunkOffset < nextOffset {
@@ -221,6 +238,31 @@ public actor DriveResumableChunkSink: TransferChunkSink {
     }
 
     public func finish() async throws {
+        try await completeUpload()
+        try await verifyChecksum()
+    }
+
+    /// Drive가 계산한 MD5와 보낸 내용을 비교합니다. 다르면 방금 만든 파일을 휴지통으로 옮깁니다.
+    private func verifyChecksum() async throws {
+        #if canImport(CryptoKit)
+            guard hashedBytes == totalBytes,
+                  let file = completedFile,
+                  let remote = file.md5Checksum?.lowercased()
+            else {
+                return
+            }
+            let local = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+            guard local != remote else {
+                return
+            }
+            if existingFileID == nil {
+                _ = try? await client.trash(fileID: file.id)
+            }
+            throw TransferPipelineError.checksumMismatch
+        #endif
+    }
+
+    private func completeUpload() async throws {
         if completedFile != nil {
             return
         }

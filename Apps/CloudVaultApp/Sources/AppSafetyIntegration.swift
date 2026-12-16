@@ -115,14 +115,9 @@ final class AppSafetyIntegration {
     }
 
     /// App Group 컨테이너 하위 안전 백업 저장소입니다.
-    private func backupStore() -> SafetyBackupStore? {
-        guard let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: VaultCoreModule.appGroupIdentifier
-        ) else {
-            return nil
-        }
-        return SafetyBackupStore(
-            directory: containerURL.appendingPathComponent(
+    private func backupStore() -> SafetyBackupStore {
+        SafetyBackupStore(
+            directory: AppSharedStorage.container.appendingPathComponent(
                 "SafetyBackups",
                 isDirectory: true
             )
@@ -130,8 +125,7 @@ final class AppSafetyIntegration {
     }
 
     private func loadSnapshots() throws -> [SafetySnapshot] {
-        guard let store = backupStore() else { return [] }
-        return try store.listSnapshots().map { metadata in
+        try backupStore().listSnapshots().map { metadata in
             SafetySnapshot(
                 id: metadata.id,
                 createdAt: metadata.createdAt,
@@ -144,9 +138,7 @@ final class AppSafetyIntegration {
     }
 
     private func createSnapshot() throws -> [SafetySnapshot] {
-        guard let store = backupStore() else {
-            throw AppSafetyError.backupUnavailable
-        }
+        let store = backupStore()
         // 실연동 지점: 즐겨찾기·전송 큐 등 로컬 상태 파일을 함께 넣으세요.
         let settingsData = try JSONSerialization.data(
             withJSONObject: [

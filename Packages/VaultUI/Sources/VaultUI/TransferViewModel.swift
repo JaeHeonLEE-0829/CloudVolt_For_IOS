@@ -287,6 +287,11 @@ public final class TransferViewModel {
         Self.etaText(for: etaSeconds)
     }
 
+    /// 끝난 올리기 수입니다. 늘어나면 보관함 목록을 새로 고칩니다.
+    public var finishedUploadCount: Int {
+        snapshot.batches.count { $0.direction == .upload && ($0.state == .done || $0.state == .failed) }
+    }
+
     public var summaryTitle: String {
         if !hasActiveTransfers {
             return "진행 중인 전송 없음"

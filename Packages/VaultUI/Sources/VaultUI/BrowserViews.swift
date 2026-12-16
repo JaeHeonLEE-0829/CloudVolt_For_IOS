@@ -63,6 +63,11 @@ public struct VaultBrowserRootView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: transferViewModel.miniBarState.isVisible)
+        .onChange(of: transferViewModel.finishedUploadCount) { old, new in
+            if new > old {
+                Task { await viewModel.refreshCurrentFolder() }
+            }
+        }
         .task {
             transferViewModel.startPolling()
         }

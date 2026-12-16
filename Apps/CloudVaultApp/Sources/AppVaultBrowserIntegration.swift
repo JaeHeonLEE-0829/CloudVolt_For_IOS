@@ -159,6 +159,9 @@ extension AppServiceIntegration {
         actions.download = { [weak self] items in
             try await self?.startDownload(items)
         }
+        actions.upload = { [weak self] source, path in
+            try await self?.startUpload(source, folderPath: path, service: service)
+        }
         return actions
     }
 
@@ -252,11 +255,19 @@ extension AppServiceIntegration {
                     secretStore: KeychainSecretStore()
                 )
                 let engine = TransferEngine(
-                    executor: VaultTransferExecutor(client: client, crypt: crypt),
+                    executor: VaultTransferExecutor(
+                        client: client,
+                        crypt: crypt,
+                        uploadStagingDirectory: AppSharedStorage.uploadStagingDirectory
+                    ),
                     store: JSONTransferQueueStore(fileURL: queueURL)
                 )
                 AppServiceIntegration.restoreDownloadFolderAccess()
                 await engine.restore()
+                await VaultUploadPlanner.removeUnusedCopies(
+                    in: AppSharedStorage.uploadStagingDirectory,
+                    batches: engine.snapshot().batches
+                )
                 return engine
             }
             cachedTransferEngineBox = box
@@ -303,6 +314,13 @@ actor TransferEngineBox {
     func reset() {
         cachedEngine = nil
         engineTask = nil
+    }
+
+    /// 엔진을 미리 만듭니다. 새 사본을 만들기 전에 남은 사본 정리를 끝내 둡니다.
+    func prepare() async throws {
+        guard await engine() != nil else {
+            throw AppServiceError.notConnected
+        }
     }
 
     /// 배치를 큐에 넣습니다. 연결 전이라 엔진이 없으면 오류를 던집니다.
