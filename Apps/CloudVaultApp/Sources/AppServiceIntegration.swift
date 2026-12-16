@@ -52,7 +52,7 @@ enum AppServiceError: Error, LocalizedError {
             "저장된 보관함 비밀번호를 찾지 못했어요. 초기 설정을 다시 진행해 주세요."
         case .vaultPasswordMismatch:
             "보관함은 찾았지만 저장된 비밀번호로 폴더 이름을 하나도 풀지 못했어요. "
-                + "이 보관함의 복구 키트가 맞는지 확인해 주세요. 보관함 파일은 그대로 있어요."
+                + "안전장치에서 로그아웃한 뒤 '복구 키트로 복원'으로 다시 설정해 주세요. 보관함 파일은 그대로 있어요."
         case .vaultFolderNotFound:
             "보관함에서 해당 폴더를 찾지 못했어요. 목록을 새로고침한 뒤 다시 시도해 주세요."
         case .destinationSelectionCancelled:
@@ -155,10 +155,25 @@ final class AppServiceIntegration {
     ///
     /// 키 이름은 File Provider 팩토리(`FileProviderKeychain`)와 같은
     /// `vault.password`/`vault.password2`입니다(`KeychainKey` 상수).
+    /// 이미 있는 보관함이 이 비밀번호로 열리지 않으면 저장하지 않습니다.
     func saveVaultPasswords(password: String, password2: String) async throws {
+        try await requireVaultOpens(with: VaultCrypt(password: password, password2: password2))
         try await secretStore.setSecret(password, forKey: KeychainKey.vaultPassword)
         try await secretStore.setSecret(password2, forKey: KeychainKey.vaultPassword2)
         invalidateCaches()
+    }
+
+    /// 보관함 맨 위 이름이 풀리는지 읽기만 해서 확인합니다.
+    /// 보관함 폴더가 없거나 비어 있으면 새 보관함이므로 통과합니다.
+    private func requireVaultOpens(with crypt: VaultCrypt) async throws {
+        let listing = try await DriveVaultListing(client: makeDriveClient(), crypt: crypt)
+        do {
+            _ = try await listing.directItems(folderID: listing.rootFolderID(), path: VaultPath.root)
+        } catch AppServiceError.vaultFolderNotFound {
+            return
+        } catch AppServiceError.vaultPasswordMismatch {
+            throw SetupActionError.vaultPasswordMismatch
+        }
     }
 
     /// 캐시된 서비스 객체를 비웁니다(설정 완료·로그아웃 시).

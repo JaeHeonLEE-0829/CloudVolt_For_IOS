@@ -116,6 +116,13 @@ public final class SetupViewModel {
             vaultPasswordsSaved = true
             errorMessage = nil
             return true
+        } catch SetupActionError.vaultPasswordMismatch {
+            // 같은 값으로 다시 시도해도 소용없으므로 입력 단계로 돌아갑니다.
+            state.step = .vaultChoice
+            state.recoveryKitSaved = false
+            recoveryKitImported = false
+            presentError(SetupActionError.vaultPasswordMismatch)
+            return false
         } catch {
             presentError(error)
             return false
