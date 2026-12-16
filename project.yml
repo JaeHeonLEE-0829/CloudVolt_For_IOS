@@ -81,6 +81,8 @@ targets:
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
         UILaunchScreen: {}
+        # Xcode 26으로 빌드해도 화면이 지금 디자인 그대로 보이게 합니다. 새 디자인은 따로 확인한 뒤 켭니다.
+        UIDesignRequiresCompatibility: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
@@ -188,6 +190,7 @@ targets:
       path: Apps/CloudVaultShare/Info.plist
       properties:
         CFBundleDisplayName: CloudVault에 올리기
+        UIDesignRequiresCompatibility: true
         CFBundleName: $(PRODUCT_NAME)
         CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)

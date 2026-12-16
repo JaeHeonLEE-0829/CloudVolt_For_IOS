@@ -50,7 +50,8 @@ jobs:
     name: macOS iOS/iPadOS Build & Guardrails
     # main 푸시는 이미 PR에서 검사했으므로 macOS 러너를 다시 쓰지 않습니다.
     if: github.event_name != 'push'
-    runs-on: macos-15
+    # macos-15는 자리가 없어 15분 뒤 취소되는 일이 잦았습니다(2026-12-17).
+    runs-on: macos-26
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -63,7 +64,7 @@ jobs:
 
       - name: Install XcodeGen, SwiftFormat, SwiftLint
         run: |
-          brew install xcodegen swiftformat swiftlint
+          bash scripts/install-tools.sh xcodegen swiftformat swiftlint
 
       - name: Install PyYAML
         run: python3 -m pip install --break-system-packages pyyaml
