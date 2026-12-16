@@ -147,9 +147,13 @@ public final class SetupViewModel {
         }
     }
 
-    /// 복구키트 모드에서 불러오기를 누르지 않고 넘어가도 비밀번호가 채워지게 합니다.
+    /// 복구키트 모드에서 넘어갈 때 비밀번호를 항상 복구키트 값으로 맞춥니다.
+    ///
+    /// 다른 방식에서 만들거나 입력한 비밀번호가 남아 있으면 예전에는 그
+    /// 값이 그대로 저장돼, 보관함 이름을 하나도 풀지 못하고 빈 목록이
+    /// 됐습니다(#12, 추정 원인 중 하나). 붙여넣은 복구키트를 기준으로 합니다.
     private func fillPasswordsFromRecoveryKitIfNeeded() {
-        guard state.step == .vaultChoice, state.mode == .recoveryKit, state.password.isEmpty,
+        guard state.step == .vaultChoice, state.mode == .recoveryKit,
               let kit = try? RecoveryKit.parse(state.recoveryKitText)
         else { return }
         state.password = kit.password

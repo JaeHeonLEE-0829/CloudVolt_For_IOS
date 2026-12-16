@@ -19,6 +19,8 @@ enum AppServiceError: Error, LocalizedError {
     case missingClientID
     /// 재서명 설치 등으로 Keychain의 보관함 비밀번호를 읽지 못한 경우입니다.
     case missingVaultPassword
+    /// 저장된 보관함 비밀번호로 보관함 이름을 하나도 풀지 못한 경우입니다(#12).
+    case vaultPasswordMismatch
 
     /// 진단 로그용 안정 식별자입니다(이슈 #28). 비밀값은 담지 않습니다.
     var diagnosticSummary: String {
@@ -35,6 +37,8 @@ enum AppServiceError: Error, LocalizedError {
             "missingClientID"
         case .missingVaultPassword:
             "missingVaultPassword"
+        case .vaultPasswordMismatch:
+            "vaultPasswordMismatch"
         }
     }
 
@@ -46,6 +50,9 @@ enum AppServiceError: Error, LocalizedError {
             "저장된 Google 로그인 정보를 찾지 못했어요. 초기 설정을 다시 진행해 주세요."
         case .missingVaultPassword:
             "저장된 보관함 비밀번호를 찾지 못했어요. 초기 설정을 다시 진행해 주세요."
+        case .vaultPasswordMismatch:
+            "보관함은 찾았지만 저장된 비밀번호로 폴더 이름을 하나도 풀지 못했어요. "
+                + "이 보관함의 복구 키트가 맞는지 확인해 주세요. 보관함 파일은 그대로 있어요."
         case .vaultFolderNotFound:
             "보관함에서 해당 폴더를 찾지 못했어요. 목록을 새로고침한 뒤 다시 시도해 주세요."
         case .destinationSelectionCancelled:

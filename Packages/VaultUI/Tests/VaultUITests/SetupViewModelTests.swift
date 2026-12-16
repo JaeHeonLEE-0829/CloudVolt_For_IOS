@@ -132,6 +132,18 @@ final class SetupViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.password2, "test-salt-123456")
     }
 
+    func testAdvanceFromRecoveryKitModeReplacesLeftoverPasswords() async {
+        let viewModel = await makeViewModelAtVaultChoice()
+        viewModel.password = "leftover-password-from-new-vault"
+        viewModel.password2 = "leftover-salt-from-new-vault"
+        viewModel.selectMode(.recoveryKit)
+        viewModel.recoveryKitText = Self.dummyRecoveryKitText
+        viewModel.advance()
+        XCTAssertTrue(viewModel.state.step == .recoveryKitSave)
+        XCTAssertEqual(viewModel.password, "test-password-1234")
+        XCTAssertEqual(viewModel.password2, "test-salt-123456")
+    }
+
     func testImportInvalidRecoveryKitShowsError() async {
         let viewModel = SetupViewModel(actions: .mock)
         viewModel.selectMode(.recoveryKit)

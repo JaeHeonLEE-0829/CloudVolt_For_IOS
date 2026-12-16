@@ -114,7 +114,7 @@ struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
 
     func allBackupEntries() async throws -> [DecryptedBackupEntry] {
         var entries: [DecryptedBackupEntry] = []
-        try await walk(folderID: rootFolderID(), pathPrefix: "") { file, path, _ in
+        let check = try await walk(folderID: rootFolderID(), pathPrefix: "") { file, path, _ in
             let cipherBytes = file.isFolder ? nil : file.size
             let plainBytes = cipherBytes.flatMap {
                 try? VaultCrypt.plainSize(cipherSize: Int($0))
@@ -130,6 +130,7 @@ struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
                 )
             )
         }
+        try Self.requireReadableNames(check)
         return entries
     }
 
@@ -146,7 +147,7 @@ struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
     ) async throws -> (rootFolderID: String, items: [VaultBrowserItem]) {
         let rootID = try await rootFolderID()
         var items: [VaultBrowserItem] = []
-        try await walk(
+        let check = try await walk(
             folderID: rootID,
             pathPrefix: "",
             onLevelComplete: {
@@ -171,7 +172,23 @@ struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
                 )
             }
         )
+        AppActivityLog.log(category: .browser, message: check.diagnosticText)
+        try Self.requireReadableNames(check)
         return (rootID, items)
+    }
+
+    /// 맨 위 항목이 하나도 해독되지 않으면 빈 목록 대신 오류를 냅니다(#12).
+    ///
+    /// 저장된 비밀번호가 이 보관함과 맞지 않을 때 아무 안내 없이 폴더가
+    /// 사라진 것처럼 보이지 않게 합니다. 로그에는 개수만 남깁니다.
+    static func requireReadableNames(_ check: VaultNameCheck) throws {
+        guard check.looksLikePasswordMismatch else { return }
+        AppActivityLog.log(
+            category: .browser,
+            level: .error,
+            message: "보관함 이름을 하나도 해독하지 못함: \(check.diagnosticText)"
+        )
+        throw AppServiceError.vaultPasswordMismatch
     }
 
     /// 폴더 하나의 직속 항목만 조회합니다(재귀하지 않습니다).
@@ -184,8 +201,11 @@ struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
             options: DriveListOptions(parentID: folderID, trashed: false)
         )
         let pathPrefix = path == VaultPath.root ? "" : path
-        return files.compactMap { file in
-            guard let name = try? crypt.decryptName(file.name) else {
+        var check = VaultNameCheck()
+        let items: [VaultBrowserItem] = files.compactMap { file in
+            let name = try? crypt.decryptName(file.name)
+            check.record(decrypted: name != nil)
+            guard let name else {
                 return nil
             }
             let itemPath = pathPrefix + "/" + name
@@ -202,6 +222,10 @@ struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
                 path: itemPath
             )
         }
+        if path == VaultPath.root {
+            try Self.requireReadableNames(check)
+        }
+        return items
     }
 
     /// 보관함 폴더 경로 목록입니다(루트 제외, `/사진/2026` 형태).
@@ -225,11 +249,18 @@ struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
                 nameEquals: vaultFolderName,
                 mimeType: DriveFile.folderMimeType,
                 trashed: false,
-                pageSize: 1
+                pageSize: 2
             )
         ).files
         guard let root = matches.first else {
             throw AppServiceError.vaultFolderNotFound
+        }
+        if matches.count > 1 {
+            AppActivityLog.log(
+                category: .browser,
+                level: .warning,
+                message: "Drive 맨 위에 보관함 폴더가 2개 이상 있어 첫 번째를 씁니다"
+            )
         }
         return root.id
     }
@@ -240,13 +271,17 @@ struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
     /// 폴더가 많은 보관함에서 순차 조회만으로는 첫 표시까지
     /// 몇 분이 걸릴 수 있기 때문입니다. 방문 순서는 조회 완료
     /// 순서와 무관하게 큐 순서를 유지합니다.
+    /// - Returns: 맨 위 폴더 항목의 이름 해독 결과입니다.
+    @discardableResult
     private func walk(
         folderID: String,
         pathPrefix: String,
         onLevelComplete: (() async -> Void)? = nil,
         visit: (DriveFile, String, String) -> Void
-    ) async throws {
+    ) async throws -> VaultNameCheck {
         var level: [(folderID: String, pathPrefix: String)] = [(folderID, pathPrefix)]
+        var rootCheck = VaultNameCheck()
+        var isRootLevel = true
         while !level.isEmpty {
             var nextLevel: [(folderID: String, pathPrefix: String)] = []
             var start = 0
@@ -255,7 +290,11 @@ struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
                 let listings = try await listBatch(batch)
                 for (current, files) in listings {
                     for file in files {
-                        guard let name = try? crypt.decryptName(file.name) else {
+                        let name = try? crypt.decryptName(file.name)
+                        if isRootLevel {
+                            rootCheck.record(decrypted: name != nil)
+                        }
+                        guard let name else {
                             continue
                         }
                         let path = current.pathPrefix + "/" + name
@@ -268,8 +307,10 @@ struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
                 start += batch.count
             }
             level = nextLevel
+            isRootLevel = false
             await onLevelComplete?()
         }
+        return rootCheck
     }
 
     /// 폴더 묶음의 자식 목록을 동시에 조회해 입력 순서로 돌려줍니다.
