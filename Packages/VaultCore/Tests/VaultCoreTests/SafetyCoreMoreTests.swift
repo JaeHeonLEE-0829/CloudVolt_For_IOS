@@ -1,5 +1,5 @@
 import Foundation
-import VaultCore
+@testable import VaultCore
 import XCTest
 
 /// M8 구독·잠금·공유 큐·파일 프로바이더 코어 테스트입니다.
@@ -173,13 +173,42 @@ final class SafetyCoreMoreTests: XCTestCase {
         XCTAssertEqual(first.byteCount, 10)
 
         XCTAssertEqual(try queue.pending().map(\.id), [first.id, second.id])
-        XCTAssertEqual(try queue.stagedData(for: first), Data("jpeg-bytes".utf8))
+        XCTAssertEqual(try Data(contentsOf: queue.stagedFileURL(for: first)), Data("jpeg-bytes".utf8))
 
         try queue.markHandedOff(id: first.id)
         XCTAssertEqual(try queue.pending().map(\.id), [second.id])
-        XCTAssertThrowsError(try queue.stagedData(for: first))
+        XCTAssertThrowsError(try queue.stagedFileURL(for: first))
         // 이미 가져간 항목을 다시 표시해도 오류가 나지 않습니다.
         try queue.markHandedOff(id: first.id)
+    }
+
+    func testShareQueueMovesFileWithoutReadingIt() throws {
+        let queue = ShareUploadQueue(directory: tempDirectory.appendingPathComponent("share", isDirectory: true))
+        let source = tempDirectory.appendingPathComponent("incoming.mov")
+        try Data("movie".utf8).write(to: source)
+        let record = try queue.enqueue(
+            movingFileAt: source,
+            fileName: "영상.mov",
+            targetFolderPath: "/",
+            now: Date()
+        )
+        XCTAssertEqual(record.byteCount, 5)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: source.path))
+        XCTAssertEqual(try Data(contentsOf: queue.stagedFileURL(for: record)), Data("movie".utf8))
+    }
+
+    func testAppGroupNameIsReadFromProfile() {
+        // 실제 프로파일처럼 앞뒤에 서명 자료가 붙어 있습니다.
+        let plist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <plist version="1.0"><dict><key>Entitlements</key><dict>
+        <key>com.apple.security.application-groups</key>
+        <array><string>group.local.cloudvault.TEAM123456</string></array>
+        </dict></dict></plist>
+        """
+        let profile = Data([0x30, 0x82, 0xFF]) + Data(plist.utf8) + Data([0xA0, 0x00])
+        XCTAssertEqual(AppGroup.identifiers(inProfile: profile), ["group.local.cloudvault.TEAM123456"])
+        XCTAssertEqual(AppGroup.identifiers(inProfile: Data("garbage".utf8)), [])
     }
 
     func testShareQueueRejectsBadFileName() {

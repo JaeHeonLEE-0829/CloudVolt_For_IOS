@@ -12,35 +12,66 @@ import VaultUI
 extension AppServiceIntegration {
     func startUpload(
         _ source: UploadSource,
-        folderPath: String,
-        service: DriveVaultBrowserService
+        folderPath: String
     ) async throws {
-        let box = transferEngineBox()
-        try await box.prepare()
+        try await transferEngineBox().prepare()
         let picked = try await UploadPickerPresenter(directory: AppSharedStorage.uploadStagingDirectory)
             .pick(source)
         if !picked.files.isEmpty {
-            do {
-                let destination = try await service.uploadDestination(path: folderPath)
-                try await box.enqueue(VaultUploadPlanner.batch(
-                    files: picked.files,
-                    folderPath: folderPath,
-                    folderID: destination.id,
-                    existingNames: destination.names
-                ))
-            } catch {
-                for file in picked.files {
-                    try? FileManager.default.removeItem(
-                        at: AppSharedStorage.uploadStagingDirectory.appendingPathComponent(file.reference)
-                    )
-                }
-                throw error
-            }
-            AppActivityLog.log(category: .transfer, message: "올리기 시작 (파일 \(picked.files.count)개)")
+            try await enqueueUpload(picked.files, folderPath: folderPath)
         }
         if picked.failedCount > 0 {
             throw AppServiceError.someUploadsUnavailable(picked.failedCount)
         }
+    }
+
+    /// 공유 시트로 받은 파일을 올리기 시작합니다. 전송 큐에 넣은 뒤에만 받은 사본을 지웁니다.
+    func uploadSharedItems(from queue: ShareUploadQueue) async throws {
+        try await transferEngineBox().prepare()
+        for (folder, records) in try Dictionary(grouping: queue.pending(), by: \.targetFolderPath) {
+            var folderPath = VaultPath.normalized(folder)
+            do {
+                _ = try await browserService().uploadDestination(path: folderPath)
+            } catch AppServiceError.vaultFolderNotFound where folderPath != VaultPath.root {
+                // 폴더가 없어졌거나 잘못 적었으면 파일이 갇히지 않게 맨 위에 올립니다. 전송 탭에 위치가 보입니다.
+                folderPath = VaultPath.root
+            }
+            let directory = AppSharedStorage.uploadStagingDirectory
+            var files: [StagedUploadFile] = []
+            do {
+                for record in records {
+                    // 본문이 사라진 기록은 올릴 것이 없으므로 아래에서 기록만 지웁니다.
+                    guard let url = try? queue.stagedFileURL(for: record) else { continue }
+                    try files.append(.stage(url, name: record.fileName, in: directory, move: false))
+                }
+            } catch {
+                StagedUploadFile.remove(files, in: directory)
+                throw error
+            }
+            if !files.isEmpty {
+                try await enqueueUpload(files, folderPath: folderPath)
+            }
+            for record in records {
+                try queue.markHandedOff(id: record.id)
+            }
+        }
+    }
+
+    /// 전송 큐에 넣습니다. 실패하면 사본을 지웁니다.
+    private func enqueueUpload(_ files: [StagedUploadFile], folderPath: String) async throws {
+        do {
+            let destination = try await browserService().uploadDestination(path: folderPath)
+            try await transferEngineBox().enqueue(VaultUploadPlanner.batch(
+                files: files,
+                folderPath: folderPath,
+                folderID: destination.id,
+                existingNames: destination.names
+            ))
+        } catch {
+            StagedUploadFile.remove(files, in: AppSharedStorage.uploadStagingDirectory)
+            throw error
+        }
+        AppActivityLog.log(category: .transfer, message: "올리기 시작 (파일 \(files.count)개)")
     }
 }
 

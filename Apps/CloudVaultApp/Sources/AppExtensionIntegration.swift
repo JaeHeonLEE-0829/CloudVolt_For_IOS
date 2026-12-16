@@ -53,6 +53,11 @@ final class AppExtensionIntegration {
             return
         }
         isAuthenticated = true
+        // 공유 익스텐션이 보는 공용 폴더에도 지금 상태를 둡니다.
+        publishAuthState(
+            isAuthenticated: true,
+            vaultFolderName: publishedAuthState()?.vaultFolderName ?? VaultCoreModule.defaultVaultFolderName
+        )
         try? await domainRegistrar.registerDomain()
     }
 
@@ -150,18 +155,22 @@ final class AppExtensionIntegration {
     }
 
     private func writeSharedState(_ value: some Encodable, fileName: String) {
-        let url = sharedStateURL(fileName: fileName)
-        do {
-            try FileManager.default.createDirectory(
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(value) else { return }
+        var urls = [sharedStateURL(fileName: fileName)]
+        // 앱 상태는 원래 자리에 두고, 익스텐션이 읽을 사본만 공용 폴더에 둡니다.
+        if let group = AppGroup.containerURL {
+            urls.append(group.appendingPathComponent("SharedState/\(fileName)"))
+        }
+        for url in urls {
+            // 게시 실패는 치명적이지 않습니다. 익스텐션은 이전 상태(또는
+            // 인증 전 상태)로 동작하고, 다음 인증 변화 때 다시 게시합니다.
+            try? FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(),
                 withIntermediateDirectories: true
             )
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys]
-            try encoder.encode(value).write(to: url, options: .atomic)
-        } catch {
-            // 게시 실패는 치명적이지 않습니다. 익스텐션은 이전 상태(또는
-            // 인증 전 상태)로 동작하고, 다음 인증 변화 때 다시 게시합니다.
+            try? data.write(to: url, options: .atomic)
         }
     }
 }

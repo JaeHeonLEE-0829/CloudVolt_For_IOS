@@ -56,9 +56,7 @@ enum AppDiagnosticsEnvironment {
         #else
             let isResigned = Bundle.main.bundleIdentifier != "local.cloudvault"
             let hasProfile = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision") != nil
-            let hasGroup = FileManager.default.containerURL(
-                forSecurityApplicationGroupIdentifier: VaultCoreModule.appGroupIdentifier
-            ) != nil
+            let hasGroup = AppGroup.containerURL != nil
             return (hasProfile ? "개인 서명" : "스토어 또는 서명 정보 없음")
                 + (isResigned ? ", 번들 ID 바뀜" : "")
                 + (hasGroup ? ", App Group 있음" : ", App Group 없음")

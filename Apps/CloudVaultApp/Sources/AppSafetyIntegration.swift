@@ -19,6 +19,7 @@ final class AppSafetyIntegration {
     private(set) var isAuthenticating = false
     /// Share Extension이 적재해 둔 업로드 대기 항목 수입니다.
     private(set) var pendingShareCount = 0
+    private(set) var isUploadingShares = false
 
     @ObservationIgnored
     private var lockMachine: AppLockStateMachine
@@ -207,27 +208,23 @@ final class AppSafetyIntegration {
         }
     }
 
-    /// Share 큐 인계 확인 경계입니다.
-    ///
-    /// 앱 실행·포그라운드 복귀 시 대기 항목 수를 확인합니다.
-    /// 실연동 지점: 코어 전송 엔진이 준비되면 여기서 `pending()`을
-    /// 꺼내 업로드 큐로 넘기고, 성공한 항목을 `markHandedOff(id:)`로
-    /// 제거하세요. 지금은 개수만 표시합니다.
+    /// 공유 시트로 받은 파일을 올립니다. 실패하면 받은 파일을 남겨 두고 다음에 다시 합니다.
     func checkShareQueueHandoff() async {
-        guard let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: VaultCoreModule.appGroupIdentifier
-        ) else {
-            pendingShareCount = 0
+        guard !isUploadingShares, let queue = AppSharedStorage.shareQueue else {
             return
         }
-        let queue = ShareUploadQueue(
-            directory: containerURL.appendingPathComponent(
-                "ShareUploadQueue",
-                isDirectory: true
-            )
-        )
-        let records = (try? queue.pending()) ?? []
-        pendingShareCount = records.count
+        isUploadingShares = true
+        defer { isUploadingShares = false }
+        pendingShareCount = (try? queue.pending().count) ?? 0
+        guard pendingShareCount > 0, extensionIntegration.isAuthenticated else {
+            return
+        }
+        do {
+            try await services.uploadSharedItems(from: queue)
+        } catch {
+            AppActivityLog.logFailure(category: .transfer, action: "공유로 받은 파일 올리기", error: error)
+        }
+        pendingShareCount = (try? queue.pending().count) ?? 0
     }
 
     func dismissPendingShareNotice() {
