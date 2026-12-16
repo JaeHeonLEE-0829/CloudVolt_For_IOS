@@ -302,13 +302,23 @@ struct BrowserContentView: View {
         } else {
             // 선택 모드에서 옆으로 끌면 드래그 사각형으로 범위를 고르고,
             // 위아래로 밀면 그대로 스크롤합니다.
-            ZStack(alignment: .topLeading) {
-                if viewModel.preferences.viewMode == .list {
-                    listContent
-                } else {
-                    gridContent
+            ScrollViewReader { proxy in
+                ZStack(alignment: .topLeading) {
+                    if viewModel.preferences.viewMode == .list {
+                        listContent
+                    } else {
+                        gridContent
+                    }
+                    dragSelectionOverlay
                 }
-                dragSelectionOverlay
+                .task {
+                    if let anchor = viewModel.scrollAnchorItemID {
+                        proxy.scrollTo(anchor, anchor: .center)
+                    }
+                }
+                // 폴더를 옮기면 맨 위나 돌아온 항목부터 보여 줍니다. 이전 폴더의 위치가 남으면
+                // 다른 항목을 누르기 쉽습니다.
+                .id(viewModel.currentPath)
             }
             .onPreferenceChange(BrowserItemFramePreferenceKey.self) { frames in
                 itemFrames.frames = frames
@@ -554,6 +564,7 @@ struct BrowserContentView: View {
                 } label: {
                     Label("삭제", systemImage: "trash")
                 }
+                .tint(.red)
             }
         }
         .accessibilityLabel("\(item.name), \(item.kind.koreanTitle)")

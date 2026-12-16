@@ -387,6 +387,10 @@ extension AppServiceIntegration {
     /// 뷰어 열기 실패를 종류와 오류 영역/코드만으로 기록합니다.
     /// 항목을 넘기다 취소된 경우는 실패로 남기지 않습니다.
     nonisolated static func logViewerFailed(_ item: VaultBrowserItem, error: Error) {
+        // MKV 등은 VLCKit이 재생하므로 대표 장면이 없는 것이 정상입니다.
+        if case PlaybackError.engineUnavailable = error {
+            return
+        }
         if error is CancellationError {
             return
         }

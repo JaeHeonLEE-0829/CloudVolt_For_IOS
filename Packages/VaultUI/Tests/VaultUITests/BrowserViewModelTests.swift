@@ -31,6 +31,18 @@ final class BrowserViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.currentPath, "/사진")
     }
 
+    func testScrollAnchorReturnsToOpenedFolder() throws {
+        let viewModel = BrowserViewModel()
+        let photoFolder = try XCTUnwrap(viewModel.currentItems.first { $0.name == "사진" })
+        viewModel.open(photoFolder)
+        XCTAssertNil(viewModel.scrollAnchorItemID)
+        viewModel.goBack()
+        XCTAssertEqual(viewModel.scrollAnchorItemID, photoFolder.id)
+        viewModel.goForward()
+        viewModel.goUp()
+        XCTAssertEqual(viewModel.scrollAnchorItemID, photoFolder.id)
+    }
+
     func testCreateFolderValidatesDuplicates() async {
         let viewModel = BrowserViewModel()
         await viewModel.createFolder(named: "새 폴더")
