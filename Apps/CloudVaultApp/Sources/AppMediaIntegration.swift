@@ -9,6 +9,8 @@ enum MediaViewerLimits {
     static let textByteCount: Int64 = 512 * 1_024
     /// PDF 뷰어가 메모리로 읽는 최대 바이트 수입니다.
     static let pdfByteCount: Int64 = 64 * 1_024 * 1_024
+    /// 사진 뷰어가 메모리로 읽는 원본의 최대 바이트 수입니다.
+    static let originalImageByteCount: Int64 = 64 * 1_024 * 1_024
     /// QuickLook 미리보기용 임시 파일의 최대 바이트 수입니다.
     static let previewFileByteCount: Int64 = 100 * 1_024 * 1_024
     /// 평문을 나눠 읽는 구간 크기입니다.
@@ -71,6 +73,9 @@ extension AppServiceIntegration {
                 )
             }
         )
+        actions.originalImageData = { [weak self] item in
+            try await self?.viewerOriginalImage(for: item)
+        }
         actions.download = { [weak self] item in
             try await self?.startDownload([item])
         }
@@ -98,6 +103,16 @@ extension AppServiceIntegration {
             Self.logViewerFailed(item, error: error)
             throw error
         }
+    }
+
+    /// 사진 원본입니다. 너무 크면 미리보기를 그대로 쓰도록 `nil`을 돌려줍니다.
+    func viewerOriginalImage(for item: VaultBrowserItem) async throws -> Data? {
+        let provider = try await mediaProvider()
+        let plainSize = try await provider.plainSize(itemID: item.id)
+        guard plainSize <= MediaViewerLimits.originalImageByteCount else {
+            return nil
+        }
+        return try await Self.readPlain(provider: provider, itemID: item.id, byteCount: plainSize)
     }
 
     /// 텍스트 뷰어 내용입니다. 큰 파일은 앞부분만 읽습니다.
@@ -158,9 +173,9 @@ extension AppServiceIntegration {
                 throw MediaActionUserError(message: "이 형식은 아직 앱 안에서 재생할 수 없어요.")
             }
             let service = try await thumbnailService()
-            cachedStreamServer?.stop()
+            cachedStreamServers[item.kind]?.stop()
             let server = LoopbackStreamServer(provider: service.blockCachingProvider)
-            cachedStreamServer = server
+            cachedStreamServers[item.kind] = server
             try server.start()
             let url = try await Self.waitForStreamURL(
                 server: server,
@@ -217,8 +232,8 @@ extension AppServiceIntegration {
 
     /// 재생 서버와 미리보기 임시 파일을 정리합니다(설정 완료·로그아웃 시).
     func invalidateMediaViewerState() {
-        cachedStreamServer?.stop()
-        cachedStreamServer = nil
+        cachedStreamServers.values.forEach { $0.stop() }
+        cachedStreamServers = [:]
         previewFileTask?.task.cancel()
         previewFileTask = nil
         Self.removePreviewFiles()

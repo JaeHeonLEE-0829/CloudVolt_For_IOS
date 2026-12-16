@@ -62,9 +62,11 @@ extension BrowserContentView {
                 item: item,
                 size: cellSize * 0.72
             )
+            .matchedTransitionSource(id: item.id, in: viewerTransition)
             .accessibilityHidden(true)
         } else {
             itemIcon(item, size: cellSize * 0.55)
+                .matchedTransitionSource(id: item.id, in: viewerTransition)
         }
     }
 
@@ -77,9 +79,11 @@ extension BrowserContentView {
     func rowLeadingIcon(_ item: VaultBrowserItem) -> some View {
         if !item.isDirectory, item.kind == .image || item.kind == .video {
             BrowserThumbnailView(viewModel: viewModel, item: item, size: 32)
+                .matchedTransitionSource(id: item.id, in: viewerTransition)
                 .accessibilityHidden(true)
         } else {
             itemIcon(item, size: 32)
+                .matchedTransitionSource(id: item.id, in: viewerTransition)
         }
     }
 
@@ -235,10 +239,13 @@ extension BrowserContentView {
             viewModel.toggleSelection(item)
         } else if item.isDirectory {
             viewModel.open(item)
+        } else if item.kind == .audio {
+            mediaViewModel.music.play(item, in: viewModel.currentItems)
+            onOpenMusic()
         } else {
             // 파일은 인앱 미디어 뷰어로 엽니다. 내용은 루트가 넘긴 뷰 모델의
             // MediaActions(앱에서는 실제 보관함 연동)로 불러옵니다.
-            mediaViewModel.open(item: item, in: viewModel.currentItems)
+            mediaViewModel.open(item: item, in: viewModel.currentItems.filter { $0.kind != .audio })
             showsMediaViewer = true
         }
     }

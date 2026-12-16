@@ -27,6 +27,8 @@ public struct MediaActions: Sendable {
     /// 파일을 기기로 내려받는 전송을 시작합니다(선택). 없으면 버튼을 숨깁니다.
     /// 저장 위치의 표시 이름을 돌려주고, 취소했으면 `nil`을 돌려줍니다.
     public var download: (@Sendable (_ item: VaultBrowserItem) async throws -> String?)?
+    /// 사진 원본 데이터입니다(선택). GIF 재생과 확대에 씁니다. 너무 크면 `nil`입니다.
+    public var originalImageData: (@Sendable (_ item: VaultBrowserItem) async throws -> Data?)?
     /// 공유 시트(`ShareLink`)와 QuickLook에 쓸 로컬 파일 URL을 돌려줍니다.
     ///
     /// `[Any]` 공유 항목은 `Sendable`이 아니라 경계에서 제외하고,
@@ -134,6 +136,8 @@ public final class MediaViewModel {
 
     @ObservationIgnored
     let actions: MediaActions
+    /// 음악은 뷰어를 닫아도 계속 재생하도록 따로 둡니다.
+    public let music: MusicPlayer
 
     public init(
         actions: MediaActions = .mock,
@@ -143,6 +147,7 @@ public final class MediaViewModel {
         audioOptions: [MediaTrackOption] = []
     ) {
         self.actions = actions
+        music = MusicPlayer(actions: actions)
         self.preferences = preferences
         self.resumeStore = resumeStore
         self.subtitleOptions = subtitleOptions
@@ -350,6 +355,11 @@ public final class MediaViewModel {
         renditionPixelSize: Int = ThumbnailRenditionSize.largePreview.pixelSize
     ) async -> Data? {
         try? await actions.thumbnailData(item, renditionPixelSize)
+    }
+
+    /// 사진 원본을 불러옵니다. 실패하면 이미 보이는 미리보기를 그대로 둡니다.
+    func originalImageData(for item: VaultBrowserItem) async -> Data? {
+        try? await actions.originalImageData?(item)
     }
 
     /// 공유 시트와 QuickLook에 쓸 로컬 파일 URL을 불러옵니다.

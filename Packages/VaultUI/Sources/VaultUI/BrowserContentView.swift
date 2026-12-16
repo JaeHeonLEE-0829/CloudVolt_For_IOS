@@ -25,6 +25,7 @@ struct BrowserContentView: View {
     @Bindable var mediaViewModel: MediaViewModel
     @Binding var showsInspector: Bool
     var onJump: (SearchJumpTarget) -> Void
+    var onOpenMusic: () -> Void
 
     @State var searchText = ""
     @State var newFolderName = ""
@@ -46,6 +47,7 @@ struct BrowserContentView: View {
     /// 손을 떼거나 시스템이 끊어도 저절로 `false`가 됩니다.
     @GestureState var isDragging = false
     @State var hoverTask: Task<Void, Never>?
+    @Namespace var viewerTransition
 
     @Environment(\.horizontalSizeClass) var horizontalSizeClass
 
@@ -57,6 +59,8 @@ struct BrowserContentView: View {
             breadcrumbBar
             Divider()
             content
+                // 마지막 줄이 재생 막대에 가리지 않게 합니다.
+                .contentMargins(.bottom, mediaViewModel.music.currentItem == nil ? 0 : 72, for: .scrollContent)
         }
         .navigationTitle(VaultPath.lastComponent(of: viewModel.currentPath))
         .task {
@@ -107,13 +111,20 @@ struct BrowserContentView: View {
             }
             .presentationDetents([.medium, .large])
         }
-        .fullScreenCover(isPresented: $showsMediaViewer) {
+        .onChange(of: mediaViewModel.isPlaying) { _, isPlaying in
+            if isPlaying {
+                mediaViewModel.music.pause()
+            }
+        }
+        .fullScreenCover(isPresented: $showsMediaViewer, onDismiss: { mediaViewModel.close() }, content: {
             NavigationStack {
                 MediaViewerView(viewModel: mediaViewModel) {
                     showsMediaViewer = false
                 }
             }
-        }
+            // 누른 썸네일에서 커지며 열리고, 아래로 쓸어내리면 그 자리로 닫힙니다.
+            .navigationTransition(.zoom(sourceID: mediaViewModel.currentItem?.id ?? "", in: viewerTransition))
+        })
         .sheet(isPresented: $showsSearch) {
             NavigationStack {
                 VaultSearchView(viewModel: searchViewModel, onJump: onJump)

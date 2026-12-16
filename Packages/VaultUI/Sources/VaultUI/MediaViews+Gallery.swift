@@ -1,29 +1,29 @@
+import ImageIO
 import SwiftUI
+import UIKit
 import VaultCore
-#if canImport(UIKit)
-    import UIKit
-#endif
 
-/// 사진 갤러리입니다. 페이지 스와이프로 넘기고, 핀치와 더블탭으로 확대합니다.
+/// 사진과 동영상을 함께 넘겨 보는 갤러리입니다.
 struct PhotoGalleryView: View {
     @Bindable var viewModel: MediaViewModel
+    /// 사진을 한 번 탭하면 위쪽 막대를 숨기거나 보여 줍니다.
+    @Binding var hidesBars: Bool
     @State private var showsInfo = false
 
-    private var photos: [VaultBrowserItem] {
-        viewModel.items.filter { $0.kind == .image }
+    private var pages: [VaultBrowserItem] {
+        viewModel.items.filter { $0.kind == .image || $0.kind == .video }
     }
 
     var body: some View {
         TabView(selection: selection) {
-            ForEach(photos) { photo in
-                ZoomablePhotoView(viewModel: viewModel, item: photo)
-                    .tag(photo.id)
+            ForEach(pages) { item in
+                page(item)
+                    .tag(item.id)
             }
         }
-        #if os(iOS)
-        .tabViewStyle(.page(indexDisplayMode: .automatic))
-        #endif
-        .background(Color.black)
+        .tabViewStyle(.page(indexDisplayMode: .never))
+        .ignoresSafeArea()
+        .background(Color.black.ignoresSafeArea())
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -31,7 +31,7 @@ struct PhotoGalleryView: View {
                 } label: {
                     Label("정보", systemImage: "info.circle")
                 }
-                .accessibilityLabel("사진 정보")
+                .accessibilityLabel("항목 정보")
             }
         }
         .sheet(isPresented: $showsInfo) {
@@ -40,98 +40,106 @@ struct PhotoGalleryView: View {
                     .presentationDetents([.medium, .large])
             }
         }
-        .accessibilityLabel("사진 갤러리")
-        .accessibilityHint("좌우로 쓸어 넘겨 다른 사진을 볼 수 있어요.")
+    }
+
+    @ViewBuilder
+    private func page(_ item: VaultBrowserItem) -> some View {
+        if item.kind == .video, item.id == viewModel.gallery.currentID {
+            VideoPlayerView(viewModel: viewModel)
+        } else {
+            ZoomablePhotoView(viewModel: viewModel, item: item) {
+                withAnimation { hidesBars.toggle() }
+            }
+        }
     }
 
     private var selection: Binding<String> {
         Binding(
-            get: { viewModel.gallery.currentID ?? photos.first?.id ?? "" },
+            get: { viewModel.gallery.currentID ?? pages.first?.id ?? "" },
             set: { viewModel.goTo(itemID: $0) }
         )
     }
 }
 
-/// 핀치 줌과 더블탭 줌 토글을 지원하는 사진 한 장입니다.
+/// 사진 한 장입니다. 동영상은 재생하기 전까지 대표 장면을 보여 줍니다.
 struct ZoomablePhotoView: View {
     @Bindable var viewModel: MediaViewModel
     let item: VaultBrowserItem
+    let onTap: () -> Void
 
-    @State private var scale: CGFloat = 1
-    @State private var gestureScale: CGFloat = 1
-    @State private var offset: CGSize = .zero
-    @State private var gestureOffset: CGSize = .zero
-    #if canImport(UIKit)
-        /// 확대·이동 중에 매번 풀지 않도록, 압축을 푼 이미지를 들고 있습니다.
-        @State private var image: UIImage?
-    #endif
+    @State private var image: UIImage?
+    @State private var animation: AnimatedImageSource?
+    @State private var needsOriginal = false
+    @State private var hasOriginal = false
+
+    private var isCurrent: Bool {
+        viewModel.gallery.currentID == item.id
+    }
+
+    private var isGIF: Bool {
+        (item.name as NSString).pathExtension.lowercased() == "gif"
+    }
 
     var body: some View {
-        GeometryReader { proxy in
-            photoContent
-                .frame(width: proxy.size.width, height: proxy.size.height)
-                .scaleEffect(scale * gestureScale)
-                .offset(
-                    x: offset.width + gestureOffset.width,
-                    y: offset.height + gestureOffset.height
-                )
-                .gesture(magnifyGesture)
-                .simultaneousGesture(dragGesture)
-                .onTapGesture(count: 2) {
-                    withAnimation(.easeInOut(duration: 0.25)) {
-                        if scale > 1 {
-                            scale = 1
-                            offset = .zero
-                        } else {
-                            scale = 2.5
-                        }
-                    }
-                }
-                .accessibilityLabel(item.name)
-                .accessibilityHint("두 번 탭하면 확대하거나 원래 크기로 돌아가요.")
-                .accessibilityAction(named: "확대 토글") {
-                    scale = scale > 1 ? 1 : 2.5
-                    if scale == 1 {
-                        offset = .zero
-                    }
-                }
-        }
-        .clipped()
-        .task(id: item.id) {
-            #if canImport(UIKit)
-                let data = await viewModel.thumbnailData(for: item)
-                guard !Task.isCancelled else {
-                    return
-                }
-                image = await data.flatMap(UIImage.init(data:))?.byPreparingForDisplay()
-            #endif
-        }
-        .onChange(of: viewModel.gallery.currentID) { _, _ in
-            scale = 1
-            gestureScale = 1
-            offset = .zero
-            gestureOffset = .zero
-        }
-    }
-
-    @ViewBuilder
-    private var photoContent: some View {
-        #if canImport(UIKit)
+        Group {
             if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
+                ZoomableImageView(
+                    name: item.name,
+                    image: image,
+                    animation: animation,
+                    isCurrent: isCurrent,
+                    onZoom: { needsOriginal = item.kind == .image },
+                    onTap: onTap
+                )
             } else {
-                photoPlaceholder
+                placeholder
             }
-        #else
-            photoPlaceholder
-        #endif
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: item.id) {
+            let data = await viewModel.thumbnailData(for: item)
+            let preview = await data.flatMap(UIImage.init(data:))?.byPreparingForDisplay()
+            // 원본이 먼저 왔으면 흐린 미리보기로 되돌리지 않습니다.
+            if !Task.isCancelled, image == nil {
+                image = preview
+            }
+        }
+        // 원본은 GIF를 보고 있거나 사진을 확대했을 때만 받아 데이터를 아낍니다.
+        .task(id: isCurrent && (isGIF || needsOriginal)) {
+            guard isCurrent, isGIF || needsOriginal, !hasOriginal,
+                  let data = await viewModel.originalImageData(for: item), !Task.isCancelled
+            else {
+                return
+            }
+            if let original = await Self.decode(data), !Task.isCancelled {
+                image = original
+                hasOriginal = true
+            }
+            if isGIF {
+                animation = AnimatedImageSource(data: data)
+            }
+        }
     }
 
-    private var photoPlaceholder: some View {
+    /// 화면보다 충분히 큰 4096px까지만 풀어 메모리를 지킵니다.
+    private nonisolated static func decode(_ data: Data) async -> UIImage? {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: 4_096,
+        ]
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        else {
+            return nil
+        }
+        return UIImage(cgImage: image)
+    }
+
+    private var placeholder: some View {
         VStack(spacing: 12) {
-            Image(systemName: "photo")
+            Image(systemName: item.kind.systemImage)
                 .font(.system(size: 64))
                 .foregroundStyle(.white.opacity(0.7))
                 .accessibilityHidden(true)
@@ -139,47 +147,10 @@ struct ZoomablePhotoView: View {
                 .font(.headline)
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)
-            Text("미리보기를 불러오면 여기에 사진이 표시돼요.")
-                .font(.footnote)
-                .foregroundStyle(.white.opacity(0.7))
-                .multilineTextAlignment(.center)
         }
         .padding(24)
-    }
-
-    private var magnifyGesture: some Gesture {
-        MagnifyGesture()
-            .onChanged { value in
-                gestureScale = value.magnification
-            }
-            .onEnded { value in
-                scale = min(5, max(1, scale * value.magnification))
-                gestureScale = 1
-                if scale == 1 {
-                    offset = .zero
-                }
-            }
-    }
-
-    private var dragGesture: some Gesture {
-        DragGesture()
-            .onChanged { value in
-                // 확대 중일 때만 끌어 옮기고, 평소에는 페이지 스와이프에 맡깁니다.
-                guard scale > 1 else {
-                    return
-                }
-                gestureOffset = value.translation
-            }
-            .onEnded { value in
-                guard scale > 1 else {
-                    return
-                }
-                offset = CGSize(
-                    width: offset.width + value.translation.width,
-                    height: offset.height + value.translation.height
-                )
-                gestureOffset = .zero
-            }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onTap)
     }
 }
 
