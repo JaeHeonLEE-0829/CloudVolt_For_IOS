@@ -200,12 +200,14 @@ targets:
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
-          NSExtensionActivationRule:
-            NSExtensionActivationSupportsFileWithMaxCount: 100
-            NSExtensionActivationSupportsImageWithMaxCount: 100
-            NSExtensionActivationSupportsMovieWithMaxCount: 100
-            NSExtensionActivationSupportsText: true
-            NSExtensionActivationSupportsWebURLWithMaxCount: 10
+          # 규칙이 NSExtensionAttributes 밖에 있으면 iOS가 공유 목록에 앱을 보여주지 않습니다.
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsFileWithMaxCount: 100
+              NSExtensionActivationSupportsImageWithMaxCount: 100
+              NSExtensionActivationSupportsMovieWithMaxCount: 100
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 10
     entitlements:
       path: Apps/CloudVaultShare/CloudVaultShare.entitlements
       properties:

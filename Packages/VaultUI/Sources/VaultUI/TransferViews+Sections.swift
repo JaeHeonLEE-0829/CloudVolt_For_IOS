@@ -20,28 +20,32 @@ extension TransferListView {
                     .accessibilityValue(
                         "\(Int((viewModel.overallProgress * 100).rounded()))퍼센트"
                     )
-                HStack(spacing: 12) {
-                    Label(viewModel.speedText, systemImage: "gauge.with.dots.needle.33percent")
-                    Label(viewModel.etaText, systemImage: "clock")
-                    Label("남은 \(viewModel.remainingItemCount)개", systemImage: "doc.on.doc")
+                if viewModel.hasActiveTransfers {
+                    HStack(spacing: 12) {
+                        Label(viewModel.speedText, systemImage: "gauge.with.dots.needle.33percent")
+                        Label(viewModel.etaText, systemImage: "clock")
+                        Label("남은 \(viewModel.remainingItemCount)개", systemImage: "doc.on.doc")
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
                 }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                HStack(spacing: 12) {
-                    if viewModel.snapshot.isPaused {
-                        Button {
-                            Task { await viewModel.resumeAll() }
-                        } label: {
-                            Label("모두 재개", systemImage: "play.fill")
+                if viewModel.hasActiveTransfers || viewModel.snapshot.isPaused {
+                    HStack(spacing: 12) {
+                        if viewModel.snapshot.isPaused {
+                            Button {
+                                Task { await viewModel.resumeAll() }
+                            } label: {
+                                Label("모두 재개", systemImage: "play.fill")
+                            }
+                            .buttonStyle(.borderedProminent)
+                        } else {
+                            Button {
+                                Task { await viewModel.pauseAll() }
+                            } label: {
+                                Label("모두 일시정지", systemImage: "pause.fill")
+                            }
+                            .buttonStyle(.bordered)
                         }
-                        .buttonStyle(.borderedProminent)
-                    } else {
-                        Button {
-                            Task { await viewModel.pauseAll() }
-                        } label: {
-                            Label("모두 일시정지", systemImage: "pause.fill")
-                        }
-                        .buttonStyle(.bordered)
                     }
                 }
             }

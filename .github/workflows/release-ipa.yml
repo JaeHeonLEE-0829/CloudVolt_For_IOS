@@ -154,6 +154,11 @@ jobs:
               exit 1
             fi
           done
+          if ! plutil -extract NSExtension.NSExtensionAttributes.NSExtensionActivationRule xml1 -o /dev/null \
+            "$APP/PlugIns/CloudVaultShare.appex/Info.plist"; then
+            echo "::error::공유 확장에 활성화 규칙이 없어 공유 목록에 나오지 않습니다."
+            exit 1
+          fi
 
           IPA_NAME="CloudVault-${APP_VERSION}.ipa"
           OUT="$RUNNER_TEMP/release"

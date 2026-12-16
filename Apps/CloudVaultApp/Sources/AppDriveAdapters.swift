@@ -82,13 +82,14 @@ actor DriveMediaDataProvider: MediaDataProvider {
     ) async throws -> (header: Data, segment: Data) {
         let headerByteCount = VaultCryptoModule.headerByteCount
         guard info.header == nil, range.lowerBound == headerByteCount else {
-            let header = try await header(itemID: itemID, info: info)
-            let segment = try await client.download(
+            // 요청마다 첫 응답에 1초쯤 걸리므로 헤더를 기다리지 않고 함께 받습니다.
+            async let fileHeader = header(itemID: itemID, info: info)
+            async let segment = client.download(
                 fileID: itemID,
                 offset: Int64(range.lowerBound),
                 length: Int64(range.count)
             )
-            return (header, segment)
+            return try await (fileHeader, segment)
         }
         // 처음부터 읽을 때는 바로 앞의 헤더까지 한 번에 받아 요청을 줄입니다.
         let combined = try await client.download(
