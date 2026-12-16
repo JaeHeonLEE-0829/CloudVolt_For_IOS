@@ -16,8 +16,9 @@ public extension BrowserViewModel {
             return
         }
         do {
-            try await download(items, allItems)
-            downloadNotice = "전송 탭에서 진행 상황을 볼 수 있어요. 파일 앱의 CloudVault 폴더에 저장돼요."
+            if let location = try await download(items, allItems) {
+                downloadNotice = "저장 위치: \(location)\n전송 탭에서 진행 상황을 보고 폴더를 열 수 있어요."
+            }
         } catch {
             presentError(error)
         }

@@ -197,7 +197,11 @@ extension AppServiceIntegration {
     /// 복원한 뒤 스케줄링을 재개합니다. 연결 전에는 빈 큐로
     /// 표시되며 샘플 배치는 만들지 않습니다.
     func makeTransferViewModel() -> TransferViewModel {
-        TransferViewModel(actions: transferEngineBox().makeActions())
+        var actions = transferEngineBox().makeActions()
+        actions.openDestination = { [weak self] batch in
+            await self?.openDownloadFolder(of: batch) ?? false
+        }
+        return TransferViewModel(actions: actions)
     }
 
     /// 전송 엔진 박스입니다(캐시됨).
@@ -219,6 +223,7 @@ extension AppServiceIntegration {
                     executor: VaultTransferExecutor(client: client, crypt: crypt),
                     store: JSONTransferQueueStore(fileURL: queueURL)
                 )
+                restoreDownloadFolderAccess()
                 await engine.restore()
                 return engine
             }

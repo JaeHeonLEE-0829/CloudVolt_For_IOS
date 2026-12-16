@@ -567,7 +567,7 @@ extension AppServiceIntegration {
         let (runner, _) = try await backupRunner()
         let savedDestinationName = (try? runner.savedDestinationDisplayName()) ?? nil
         if savedDestinationName == nil {
-            let url = try await pickBackupDestinationFolder()
+            let url = try await pickDestinationFolder()
             let didStartAccess = url.startAccessingSecurityScopedResource()
             defer {
                 if didStartAccess {
@@ -587,12 +587,12 @@ extension AppServiceIntegration {
         await cachedBackupRunner?.cancel()
     }
 
-    /// 문서 피커로 백업 목적지 폴더를 고릅니다.
-    private func pickBackupDestinationFolder() async throws -> URL {
+    /// 문서 피커로 저장할 폴더를 고릅니다.
+    func pickDestinationFolder(startingAt directory: URL? = nil) async throws -> URL {
         let presenter = FolderPickerPresenter()
         folderPickerPresenter = presenter
         defer { folderPickerPresenter = nil }
-        return try await presenter.pickFolder()
+        return try await presenter.pickFolder(startingAt: directory)
     }
 }
 
@@ -627,7 +627,7 @@ actor VaultCryptCache {
 final class FolderPickerPresenter: NSObject {
     private var continuation: CheckedContinuation<URL, Error>?
 
-    func pickFolder() async throws -> URL {
+    func pickFolder(startingAt directory: URL?) async throws -> URL {
         guard continuation == nil,
               let presenter = Self.topViewController()
         else {
@@ -642,6 +642,7 @@ final class FolderPickerPresenter: NSObject {
             picker.delegate = self
             picker.allowsMultipleSelection = false
             picker.shouldShowFileExtensions = true
+            picker.directoryURL = directory
             presenter.present(picker, animated: true)
         }
     }

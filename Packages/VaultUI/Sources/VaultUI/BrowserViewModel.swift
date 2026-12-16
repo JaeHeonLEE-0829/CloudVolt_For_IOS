@@ -56,9 +56,10 @@ public struct BrowserActions: Sendable {
         @Sendable (_ folderID: String?, _ path: String) async throws -> [VaultBrowserItem]
     )?
     /// 항목을 기기로 내려받는 전송을 시작합니다(선택). 없으면 메뉴를 숨깁니다.
-    /// `candidates`는 고른 폴더의 하위 항목을 찾을 전체 목록입니다.
+    /// `candidates`는 고른 폴더의 하위 항목을 찾을 전체 목록입니다. 저장 위치의
+    /// 표시 이름을 돌려주고, 위치 선택을 취소했으면 `nil`을 돌려줍니다.
     public var download: (
-        @Sendable (_ roots: [VaultBrowserItem], _ candidates: [VaultBrowserItem]) async throws -> Void
+        @Sendable (_ roots: [VaultBrowserItem], _ candidates: [VaultBrowserItem]) async throws -> String?
     )?
     /// 실제 보관함에 연결된 액션인지 여부입니다.
     public var isLiveDataSource: Bool

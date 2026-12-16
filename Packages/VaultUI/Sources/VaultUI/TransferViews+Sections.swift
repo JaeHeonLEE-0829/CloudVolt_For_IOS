@@ -142,8 +142,36 @@ extension TransferListView {
         value == value.rounded() ? String(Int(value)) : String(value)
     }
 
+    /// 저장 위치를 보여 주고, 누르면 파일 앱에서 그 폴더를 엽니다.
+    func downloadLocationRow(_ batch: TransferBatch) -> some View {
+        Button {
+            Task { await viewModel.openDestination(of: batch) }
+        } label: {
+            HStack {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("저장 위치")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        // 위치 기록이 없는 배치는 0.2.7이 앱 문서 폴더에 받은 것입니다.
+                        Text(batch.destinationDisplay ?? "나의 iPhone › CloudVault")
+                            .foregroundStyle(.primary)
+                    }
+                } icon: {
+                    Image(systemName: "folder")
+                }
+                Spacer()
+                Text("열기")
+            }
+        }
+        .accessibilityHint("파일 앱에서 폴더를 열어요")
+    }
+
     func batchSection(_ batch: TransferBatch) -> some View {
         Section {
+            if batch.direction == .download {
+                downloadLocationRow(batch)
+            }
             ForEach(batch.items) { item in
                 TransferItemRow(viewModel: viewModel, item: item)
             }

@@ -43,6 +43,28 @@ final class VaultDownloadPlannerTests: XCTestCase {
         XCTAssertEqual(plan.batch.items.map(\.name), ["a (2).txt", "a (3).txt"])
     }
 
+    func testLocationDisplay() {
+        let documents = "/var/mobile/Containers/Data/Application/A/Documents"
+        func location(_ path: String) -> [String] {
+            let result = VaultDownloadPlanner.location(of: path, documentsPath: documents)
+            return [result.display, result.path]
+        }
+        XCTAssertEqual(location(documents), ["나의 iPhone › CloudVault", ""])
+        XCTAssertEqual(location("/private" + documents + "/음악/"), ["나의 iPhone › CloudVault › 음악", "음악"])
+        let cloud = "/private/var/mobile/Library/Mobile Documents/com~apple~CloudDocs/받은 파일"
+        XCTAssertEqual(location(cloud), ["iCloud Drive › 받은 파일", cloud])
+        let local = "/private/var/mobile/Containers/Shared/AppGroup/B/File Provider Storage/Downloads"
+        XCTAssertEqual(location(local), ["나의 iPhone › Downloads", local])
+        let other = "/private/var/mobile/Containers/Data/Application/C/Documents"
+        XCTAssertEqual(location(other), ["Documents", other])
+    }
+
+    func testBatchSavedByOlderVersionStillLoads() throws {
+        let data = try JSONEncoder().encode(TransferBatch(direction: .download, title: "t"))
+        XCTAssertFalse(try XCTUnwrap(String(bytes: data, encoding: .utf8)).contains("destinationDisplay"))
+        XCTAssertNil(try JSONDecoder().decode(TransferBatch.self, from: data).destinationDisplay)
+    }
+
     func testUnsafeNamesAreSkipped() {
         let plan = VaultDownloadPlanner.plan(
             roots: [item("/f", isDirectory: true)],
