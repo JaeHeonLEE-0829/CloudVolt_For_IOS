@@ -11,6 +11,7 @@ public struct VaultBrowserRootView: View {
     @State private var safetyViewModel: SafetyViewModel
     @State private var selectedTab: BrowserTab = .vault
     @State private var showsInspector = false
+    @State private var showsMusic = false
 
     /// 재생 캐시 설정 화면에 넘길 실제 저장소 경계입니다.
     private let playbackCacheActions: PlaybackCacheSettingsActions?
@@ -52,17 +53,29 @@ public struct VaultBrowserRootView: View {
         }
         .tint(CloudVaultDesignTokens.primaryAccent(for: colorScheme))
         .overlay(alignment: .bottom) {
-            // 전송 탭 밖에서도 진행 상황을 볼 수 있는 미니 바입니다.
-            if selectedTab != .transfers, transferViewModel.miniBarState.isVisible {
-                MiniTransferBar(state: transferViewModel.miniBarState) {
-                    selectedTab = .transfers
+            VStack(spacing: 8) {
+                // 전송 탭 밖에서도 진행 상황을 볼 수 있는 미니 바입니다.
+                if selectedTab != .transfers, transferViewModel.miniBarState.isVisible {
+                    MiniTransferBar(state: transferViewModel.miniBarState) {
+                        selectedTab = .transfers
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, horizontalSizeClass == .compact ? 64 : 16)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                if mediaViewModel.music.currentItem != nil {
+                    MiniMusicBar(player: mediaViewModel.music) { showsMusic = true }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
+            .padding(.horizontal, 16)
+            .padding(.bottom, horizontalSizeClass == .compact ? 64 : 16)
+        }
+        .sheet(isPresented: $showsMusic) {
+            NowPlayingView(player: mediaViewModel.music)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
         }
         .animation(.easeInOut(duration: 0.2), value: transferViewModel.miniBarState.isVisible)
+        .animation(.easeInOut(duration: 0.2), value: mediaViewModel.music.currentItem == nil)
         .onChange(of: transferViewModel.finishedUploadCount) { old, new in
             if new > old {
                 Task { await viewModel.refreshCurrentFolder() }
@@ -81,7 +94,8 @@ public struct VaultBrowserRootView: View {
                     searchViewModel: searchViewModel,
                     mediaViewModel: mediaViewModel,
                     showsInspector: $showsInspector,
-                    onJump: handleJump
+                    onJump: handleJump,
+                    onOpenMusic: { showsMusic = true }
                 )
             }
             .tabItem {
@@ -160,7 +174,8 @@ public struct VaultBrowserRootView: View {
                     searchViewModel: searchViewModel,
                     mediaViewModel: mediaViewModel,
                     showsInspector: $showsInspector,
-                    onJump: handleJump
+                    onJump: handleJump,
+                    onOpenMusic: { showsMusic = true }
                 )
             case .favorites:
                 FavoritesView(viewModel: viewModel)

@@ -25,6 +25,7 @@ struct BrowserContentView: View {
     @Bindable var mediaViewModel: MediaViewModel
     @Binding var showsInspector: Bool
     var onJump: (SearchJumpTarget) -> Void
+    var onOpenMusic: () -> Void
 
     @State var searchText = ""
     @State var newFolderName = ""
@@ -58,6 +59,8 @@ struct BrowserContentView: View {
             breadcrumbBar
             Divider()
             content
+                // 마지막 줄이 재생 막대에 가리지 않게 합니다.
+                .contentMargins(.bottom, mediaViewModel.music.currentItem == nil ? 0 : 72, for: .scrollContent)
         }
         .navigationTitle(VaultPath.lastComponent(of: viewModel.currentPath))
         .task {
@@ -107,6 +110,11 @@ struct BrowserContentView: View {
                     }
             }
             .presentationDetents([.medium, .large])
+        }
+        .onChange(of: mediaViewModel.isPlaying) { _, isPlaying in
+            if isPlaying {
+                mediaViewModel.music.pause()
+            }
         }
         .fullScreenCover(isPresented: $showsMediaViewer, onDismiss: { mediaViewModel.close() }, content: {
             NavigationStack {

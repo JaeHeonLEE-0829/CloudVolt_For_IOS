@@ -173,9 +173,9 @@ extension AppServiceIntegration {
                 throw MediaActionUserError(message: "이 형식은 아직 앱 안에서 재생할 수 없어요.")
             }
             let service = try await thumbnailService()
-            cachedStreamServer?.stop()
+            cachedStreamServers[item.kind]?.stop()
             let server = LoopbackStreamServer(provider: service.blockCachingProvider)
-            cachedStreamServer = server
+            cachedStreamServers[item.kind] = server
             try server.start()
             let url = try await Self.waitForStreamURL(
                 server: server,
@@ -232,8 +232,8 @@ extension AppServiceIntegration {
 
     /// 재생 서버와 미리보기 임시 파일을 정리합니다(설정 완료·로그아웃 시).
     func invalidateMediaViewerState() {
-        cachedStreamServer?.stop()
-        cachedStreamServer = nil
+        cachedStreamServers.values.forEach { $0.stop() }
+        cachedStreamServers = [:]
         previewFileTask?.task.cancel()
         previewFileTask = nil
         Self.removePreviewFiles()

@@ -102,7 +102,8 @@ final class AppServiceIntegration {
     var cachedIndexSynchronizer: VaultIndexSynchronizer?
     var cachedTransferEngineBox: TransferEngineBox?
     /// 미디어 뷰어가 지금 쓰는 재생 프록시 서버입니다.
-    var cachedStreamServer: LoopbackStreamServer?
+    /// 동영상을 열어도 듣던 음악이 끊기지 않도록 종류별로 하나씩 둡니다.
+    var cachedStreamServers: [VaultFileKind: LoopbackStreamServer] = [:]
     /// 미디어 뷰어가 만들고 있는 QuickLook 임시 파일 작업입니다.
     var previewFileTask: (itemID: String, task: Task<URL, Error>)?
     /// 이번 실행에서 활동 로그에 남긴 썸네일 실패 건수입니다.

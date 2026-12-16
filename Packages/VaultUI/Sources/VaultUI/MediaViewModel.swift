@@ -136,6 +136,8 @@ public final class MediaViewModel {
 
     @ObservationIgnored
     let actions: MediaActions
+    /// 음악은 뷰어를 닫아도 계속 재생하도록 따로 둡니다.
+    public let music: MusicPlayer
 
     public init(
         actions: MediaActions = .mock,
@@ -145,6 +147,7 @@ public final class MediaViewModel {
         audioOptions: [MediaTrackOption] = []
     ) {
         self.actions = actions
+        music = MusicPlayer(actions: actions)
         self.preferences = preferences
         self.resumeStore = resumeStore
         self.subtitleOptions = subtitleOptions
