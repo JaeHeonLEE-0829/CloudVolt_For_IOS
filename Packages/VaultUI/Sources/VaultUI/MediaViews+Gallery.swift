@@ -9,6 +9,7 @@ struct PhotoGalleryView: View {
     /// 사진을 한 번 탭하면 위쪽 막대를 숨기거나 보여 줍니다.
     @Binding var hidesBars: Bool
     @State private var showsInfo = false
+    @Environment(\.fallbackVideoPlayer) private var fallbackVideoPlayer
 
     private var pages: [VaultBrowserItem] {
         viewModel.items.filter { $0.kind == .image || $0.kind == .video }
@@ -51,7 +52,11 @@ struct PhotoGalleryView: View {
             }
             .ignoresSafeArea()
             if item.kind == .video, item.id == viewModel.gallery.currentID {
-                VideoPlayerView(viewModel: viewModel)
+                if fallbackVideoPlayer.supports(item) {
+                    fallbackVideoPlayer.content(viewModel)
+                } else {
+                    VideoPlayerView(viewModel: viewModel)
+                }
             }
         }
     }

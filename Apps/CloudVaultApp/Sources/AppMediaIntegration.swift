@@ -164,14 +164,10 @@ extension AppServiceIntegration {
     /// 동영상·오디오 스트리밍 URL입니다.
     ///
     /// 열 때마다 프록시 서버를 새로 띄워 토큰과 포트가 바뀝니다. 이전
-    /// 서버는 닫습니다. AVFoundation이 못 여는 형식은 안내 문구로 거절합니다.
+    /// 서버는 닫습니다. MKV 등은 같은 URL을 VLCKit이 재생합니다(`VLCVideoPlayer.swift`).
     func viewerStreamURL(for item: VaultBrowserItem) async throws -> URL? {
         let started = Date()
         do {
-            let fileExtension = MediaContentTypes.fileExtension(ofFileName: item.name)
-            guard MediaPlaybackRouter.preferredEngineKind(fileExtension: fileExtension) != .vlcFallback else {
-                throw MediaActionUserError(message: "이 형식은 아직 앱 안에서 재생할 수 없어요.")
-            }
             let service = try await thumbnailService()
             cachedStreamServers[item.kind]?.stop()
             let server = LoopbackStreamServer(

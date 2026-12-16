@@ -134,8 +134,8 @@ CI 컴파일이 통과했더라도 실계정·실기기 검증이 필요한 항�
   실계정·실기기 검증(실로그인, Drive 실호출, Keychain 왕복)입니다.
   복구 키트 내보내기/가져오기는 데스크톱 원본 형식 대조까지
   완료돼 `[x]`입니다.
-- VLCKit 폴백, 7z/RAR/XZ 해제:
-  ZIP/TAR/GZ/BZ2 해제는 완료됐고, 분할 압축 세트 인식·완성도 안내와 ZIP 계열 결합 추출도 연결됐습니다. XZ/7z/RAR와 VLCKit은
+- 7z/RAR/XZ 해제, MKV 등의 VLCKit 썸네일:
+  ZIP/TAR/GZ/BZ2 해제는 완료됐고, 분할 압축 세트 인식·완성도 안내와 ZIP 계열 결합 추출도 연결됐습니다. MKV 등은 VLCKit으로 재생하지만 썸네일은 만들지 않습니다. XZ/7z/RAR는
   라이선스·규모를 검토해 **도입 보류로 결정 완료**된 상태라,
   결정 대기가 아니라 후속 도입 과제입니다.
 - BGProcessingTask·Live Activity, FileProvider 온디맨드 동작,

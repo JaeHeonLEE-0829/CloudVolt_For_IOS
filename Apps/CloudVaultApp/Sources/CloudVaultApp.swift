@@ -302,6 +302,7 @@ struct CloudVaultRootView: View {
                 safetyViewModel: safetyViewModel,
                 playbackCacheActions: services.makePlaybackCacheActions()
             )
+            .environment(\.fallbackVideoPlayer, .vlc)
             .overlay(alignment: .top) {
                 pendingShareBanner
             }

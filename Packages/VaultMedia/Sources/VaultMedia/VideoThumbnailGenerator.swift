@@ -35,9 +35,8 @@ public enum VideoThumbnailPosition {
     /// 자산은 보통 `VideoThumbnailService`가 루프백 프록시 URL로 만든
     /// `AVURLAsset`이며, Range 요청이 1MB 블록 캐시를 거쳐 공급되므로
     /// 전체를 내려받지 않고 필요한 구간만 읽어 썸네일을 만듭니다.
-    /// AVFoundation이 열지 못하는 형식(MKV/AVI/WMV/FLV 등)의 VLCKit
-    /// 폴백은 라이브러리 도입 결정 전까지 경계(`VLCPlaybackEngine`)만
-    /// 유지하고 여기서 처리하지 않습니다.
+    /// AVFoundation이 열지 못하는 형식(MKV/AVI/WMV/FLV 등)은 여기서
+    /// 처리하지 않습니다. VLCKit은 재생에만 씁니다.
     public enum VideoThumbnailGenerator {
         /// 자산 길이의 `atFraction` 지점(기본 10%) 프레임을 긴 변
         /// `maxPixelSize` 이하 JPEG로 반환합니다.

@@ -5,6 +5,8 @@ options:
     iOS: "18.0"
   createIntermediateGroups: true
   generateEmptyDirectories: true
+  # VLCKit 바이너리는 저장소에 넣지 않고 고정 버전을 받아 씁니다.
+  preGenCommand: bash scripts/fetch-vlckit.sh
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -124,6 +126,9 @@ targets:
         product: VaultArchive
       - package: VaultUI
         product: VaultUI
+      # LGPL이라 동적 프레임워크로 메인 앱에만 넣습니다. 익스텐션에는 넣지 마세요.
+      - framework: vendor/MobileVLCKit.xcframework
+        embed: true
       - target: CloudVaultFileProvider
         embed: true
       - target: CloudVaultShare
