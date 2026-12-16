@@ -287,6 +287,13 @@ public final class TransferViewModel {
         Self.etaText(for: etaSeconds)
     }
 
+    public var summaryTitle: String {
+        if !hasActiveTransfers {
+            return "진행 중인 전송 없음"
+        }
+        return snapshot.isPaused ? "전송 일시정지됨" : "전송 중"
+    }
+
     public var miniBarState: TransferMiniBarState {
         let representative = snapshot.batches.first { batch in
             switch batch.state {

@@ -16,7 +16,7 @@ public struct TransferMonitorView: View {
             Section("요약") {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text(viewModel.snapshot.isPaused ? "일시정지됨" : "전송 중")
+                        Text(viewModel.summaryTitle)
                             .font(.headline)
                         Spacer()
                         Text("\(Int((viewModel.overallProgress * 100).rounded()))%")

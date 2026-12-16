@@ -30,6 +30,7 @@ struct VaultSearchView: View {
             Task { await viewModel.search() }
         }
         .task { await viewModel.load() }
+        .task(id: viewModel.query) { await viewModel.searchAsTyped() }
         .alert("문제가 생겼어요", isPresented: errorPresented) {
             Button("확인") { viewModel.dismissError() }
         } message: {
@@ -152,6 +153,15 @@ struct VaultSearchView: View {
         }
     }
 
+    private func showInVault(_ result: VaultSearchResult) {
+        Task { await viewModel.recordQuery() }
+        viewModel.jump(to: result)
+        if let target = viewModel.consumeJump() {
+            onJump(target)
+        }
+        dismiss()
+    }
+
     private var resultsSection: some View {
         Section("검색 결과") {
             if viewModel.isSearching {
@@ -169,13 +179,16 @@ struct VaultSearchView: View {
             } else {
                 ForEach(viewModel.results) { result in
                     Button {
-                        viewModel.jump(to: result)
-                        if let target = viewModel.consumeJump() {
-                            onJump(target)
-                        }
-                        dismiss()
+                        showInVault(result)
                     } label: {
                         searchResultRow(result)
+                    }
+                    .contextMenu {
+                        Button {
+                            showInVault(result)
+                        } label: {
+                            Label("보관함으로 이동", systemImage: "folder")
+                        }
                     }
                     .accessibilityLabel(
                         "\(result.item.name), \(result.item.kind.koreanTitle), "

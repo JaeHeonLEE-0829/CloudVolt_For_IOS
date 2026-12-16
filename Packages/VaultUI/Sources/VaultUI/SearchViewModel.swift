@@ -134,6 +134,25 @@ public final class SearchViewModel {
         }
     }
 
+    /// 입력이 잠시 멈추면 검색합니다. 최근 검색어에는 남기지 않습니다.
+    public func searchAsTyped() async {
+        isSearching = !query.trimmingCharacters(in: .whitespaces).isEmpty
+        try? await Task.sleep(for: .milliseconds(300))
+        guard !Task.isCancelled else {
+            return
+        }
+        await search(recordRecent: false)
+    }
+
+    public func recordQuery() async {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return
+        }
+        try? await recentStore.record(trimmed)
+        recentQueries = await recentStore.queries
+    }
+
     public func search(recordRecent: Bool = true) async {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -143,7 +162,12 @@ public final class SearchViewModel {
         isSearching = true
         defer { isSearching = false }
         do {
-            results = try await actions.search(trimmed, scope)
+            let found = try await actions.search(trimmed, scope)
+            // 찾는 사이 검색어가 바뀌었으면 늦게 온 결과를 버립니다.
+            guard trimmed == query.trimmingCharacters(in: .whitespacesAndNewlines) else {
+                return
+            }
+            results = found
             errorMessage = nil
             if recordRecent {
                 try await recentStore.record(trimmed)
