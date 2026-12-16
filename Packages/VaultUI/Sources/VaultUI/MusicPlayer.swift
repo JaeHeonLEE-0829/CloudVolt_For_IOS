@@ -178,33 +178,39 @@ public final class MusicPlayer {
         }
     }
 
+    private struct Tags: Sendable {
+        var title: String?
+        var artist: String?
+        var artwork: Data?
+    }
+
     /// 파일 안의 제목·가수·앨범 그림입니다. 없으면 파일 이름을 그대로 씁니다.
     private func loadTags(of asset: AVURLAsset) async {
-        let tags = await (try? asset.load(.commonMetadata)) ?? []
-        for tag in tags {
-            switch tag.commonKey {
-            case .commonKeyTitle?:
-                let text = try? await tag.load(.stringValue)
-                if !Task.isCancelled, let text, !text.isEmpty {
-                    title = Self.repairedKorean(text)
-                }
-            case .commonKeyArtist?:
-                let text = try? await tag.load(.stringValue)
-                if !Task.isCancelled, let text, !text.isEmpty {
-                    artist = Self.repairedKorean(text)
-                }
-            case .commonKeyArtwork?:
-                let data = try? await tag.load(.dataValue)
-                if !Task.isCancelled, let data {
-                    artwork = UIImage(data: data)
-                }
-            default:
-                break
+        let tags = await Self.readTags(of: asset)
+        guard !Task.isCancelled else {
+            return
+        }
+        if let text = tags.title, !text.isEmpty {
+            title = Self.repairedKorean(text)
+        }
+        if let text = tags.artist, !text.isEmpty {
+            artist = Self.repairedKorean(text)
+        }
+        artwork = tags.artwork.flatMap(UIImage.init(data:))
+        updateNowPlaying()
+    }
+
+    private nonisolated static func readTags(of asset: AVURLAsset) async -> Tags {
+        var tags = Tags()
+        for entry in await (try? asset.load(.commonMetadata)) ?? [] {
+            switch entry.commonKey {
+            case .commonKeyTitle?: tags.title = try? await entry.load(.stringValue)
+            case .commonKeyArtist?: tags.artist = try? await entry.load(.stringValue)
+            case .commonKeyArtwork?: tags.artwork = try? await entry.load(.dataValue)
+            default: break
             }
         }
-        if !Task.isCancelled {
-            updateNowPlaying()
-        }
+        return tags
     }
 
     /// 예전 MP3의 한글 태그(CP949)는 서유럽 글자로 잘못 읽히므로 되돌립니다.
