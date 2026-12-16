@@ -359,47 +359,7 @@ extension BrowserContentView {
     @ToolbarContentBuilder
     var browsingToolbarContent: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            Menu {
-                Picker("보기", selection: $viewModel.preferences.viewMode) {
-                    ForEach(BrowserViewMode.allCases, id: \.self) { mode in
-                        Text(mode.koreanTitle).tag(mode)
-                    }
-                }
-                Picker("정렬", selection: $viewModel.preferences.sortField) {
-                    ForEach(BrowserSortField.allCases, id: \.self) { field in
-                        Text(field.koreanTitle).tag(field)
-                    }
-                }
-                Picker("방향", selection: $viewModel.preferences.sortDirection) {
-                    ForEach(BrowserSortDirection.allCases, id: \.self) { direction in
-                        Text(direction.koreanTitle).tag(direction)
-                    }
-                }
-                Picker("분류", selection: $viewModel.preferences.groupingField) {
-                    ForEach(BrowserGroupingField.allCases, id: \.self) { field in
-                        Text(field.koreanTitle).tag(field)
-                    }
-                }
-                Toggle("폴더 미리보기", isOn: $viewModel.preferences.folderPreviewsEnabled)
-                Section("호버 미리보기 크기") {
-                    Slider(
-                        value: $viewModel.hoverPreviewSize,
-                        in: 200 ... 1_000,
-                        step: 50
-                    ) {
-                        Text("호버 미리보기 크기")
-                    } minimumValueLabel: {
-                        Text("200")
-                    } maximumValueLabel: {
-                        Text("1000")
-                    }
-                    Text("\(Int(viewModel.hoverPreviewSize))px")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            } label: {
-                Label("보기 옵션", systemImage: "line.3.horizontal.decrease.circle")
-            }
+            viewOptionsMenu
 
             Button {
                 searchViewModel.currentFolderPath = viewModel.currentPath
