@@ -16,6 +16,7 @@ extension AppSafetyIntegration {
             : "연결됨"
         let logLines = await AppActivityLog.store.recentLines(limit: 200)
         var extraLines = ["기기: \(UIDevice.current.model)"]
+        extraLines.append(contentsOf: AppDiagnosticsEnvironment.reportLines())
         if logLines.isEmpty {
             extraLines.append("활동 로그: 아직 기록이 없어요")
         } else {
