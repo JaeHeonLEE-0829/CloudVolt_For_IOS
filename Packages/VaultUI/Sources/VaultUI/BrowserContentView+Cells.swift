@@ -67,16 +67,22 @@ extension BrowserContentView {
     func itemCell(_ item: VaultBrowserItem, cellSize: Double) -> some View {
         VStack(spacing: 8) {
             folderTileOrIcon(item, cellSize: cellSize)
+                // 선택 표시는 그림 위에 겹쳐, 고를 때 줄이 밀리지 않게 합니다.
+                .overlay(alignment: .topTrailing) {
+                    if viewModel.selection.isSelectionMode {
+                        Image(systemName: viewModel.selection.isSelected(item.id) ? "checkmark.circle.fill" : "circle")
+                            .font(.title2)
+                            .foregroundStyle(CloudVaultDesignTokens.primaryAccent)
+                            .background(.background, in: Circle())
+                            .padding(4)
+                            .accessibilityHidden(true)
+                    }
+                }
             Text(item.name)
                 .font(.caption)
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
             HStack(spacing: 4) {
-                if viewModel.selection.isSelected(item.id) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(CloudVaultDesignTokens.primaryAccent)
-                        .accessibilityLabel("선택됨")
-                }
                 if viewModel.recentDownload(for: item) != nil {
                     Image(systemName: "arrow.down.circle.fill")
                         .foregroundStyle(.secondary)
@@ -103,6 +109,7 @@ extension BrowserContentView {
         }
         .contextMenu { itemMenu(item) }
         .accessibilityLabel("\(item.name), \(item.kind.koreanTitle)")
+        .accessibilityAddTraits(viewModel.selection.isSelected(item.id) ? .isSelected : [])
     }
 
     @ViewBuilder
@@ -404,7 +411,7 @@ extension BrowserContentView {
 
             if viewModel.selection.isSelectionMode {
                 Menu {
-                    Text("끌어서 범위 선택할 수 있어요.")
+                    Text("옆으로 끌면 범위 선택, 위아래로 밀면 스크롤돼요.")
                     Button {
                         destinationRequest = MoveDestinationRequest(
                             operation: .move,

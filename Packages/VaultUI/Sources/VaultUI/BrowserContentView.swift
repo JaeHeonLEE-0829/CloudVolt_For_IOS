@@ -30,14 +30,16 @@ struct BrowserContentView: View {
     @State var showsMediaViewer = false
     @State var destinationRequest: MoveDestinationRequest?
     @State var itemFrames: [String: CGRect] = [:]
+    /// 드래그 범위 선택의 시작점과 현재점입니다(화면 전체 좌표).
     @State var dragStart: CGPoint?
     @State var dragCurrent: CGPoint?
+    /// 세로로 시작해 스크롤에 맡긴 드래그의 시작점입니다.
+    @State var scrollDragStart: CGPoint?
+    /// 손을 떼거나 시스템이 끊어도 저절로 `false`가 됩니다.
+    @GestureState var isDragging = false
     @State var hoverTask: Task<Void, Never>?
 
     @Environment(\.horizontalSizeClass) var horizontalSizeClass
-
-    /// 드래그 선택 좌표 공간 이름입니다.
-    static let contentCoordinateSpace = "browserContent"
 
     var body: some View {
         VStack(spacing: 0) {
@@ -227,8 +229,8 @@ struct BrowserContentView: View {
         if filteredGroups.allSatisfy(\.items.isEmpty) {
             emptyContent
         } else {
-            // 선택 모드에서는 스크롤을 잠그고 드래그 사각형으로
-            // 범위 선택합니다. 선택을 마치면 다시 스크롤할 수 있어요.
+            // 선택 모드에서 옆으로 끌면 드래그 사각형으로 범위를 고르고,
+            // 위아래로 밀면 그대로 스크롤합니다.
             ZStack(alignment: .topLeading) {
                 if viewModel.preferences.viewMode == .list {
                     listContent
@@ -237,11 +239,18 @@ struct BrowserContentView: View {
                 }
                 dragSelectionOverlay
             }
-            .coordinateSpace(name: Self.contentCoordinateSpace)
             .onPreferenceChange(BrowserItemFramePreferenceKey.self) { frames in
                 itemFrames = frames
             }
             .simultaneousGesture(dragSelectionGesture)
+            .onChange(of: isDragging) { _, dragging in
+                if !dragging {
+                    dragStart = nil
+                    dragCurrent = nil
+                    scrollDragStart = nil
+                    viewModel.endDragSelection()
+                }
+            }
         }
     }
 
@@ -254,29 +263,44 @@ struct BrowserContentView: View {
                 width: abs(dragCurrent.x - dragStart.x),
                 height: abs(dragCurrent.y - dragStart.y)
             )
-            RoundedRectangle(cornerRadius: 4)
-                .fill(CloudVaultDesignTokens.primaryAccent.opacity(0.15))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 4)
-                        .stroke(CloudVaultDesignTokens.primaryAccent, lineWidth: 1)
-                }
-                .frame(width: rect.width, height: rect.height)
-                .offset(x: rect.minX, y: rect.minY)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+            GeometryReader { proxy in
+                let origin = proxy.frame(in: .global).origin
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(CloudVaultDesignTokens.primaryAccent.opacity(0.15))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 4)
+                            .stroke(CloudVaultDesignTokens.primaryAccent, lineWidth: 1)
+                    }
+                    .frame(width: rect.width, height: rect.height)
+                    .offset(x: rect.minX - origin.x, y: rect.minY - origin.y)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
     }
 
     var dragSelectionGesture: some Gesture {
+        // 이슈 #24: List 행 안에서는 이름 붙인 좌표 공간을 찾지 못해 화면 전체
+        // 좌표가 나옵니다. 손가락과 행 위치를 모두 화면 전체 좌표로 맞춥니다.
         DragGesture(
             minimumDistance: 12,
-            coordinateSpace: .named(Self.contentCoordinateSpace)
+            coordinateSpace: .global
         )
+        .updating($isDragging) { _, state, _ in
+            state = true
+        }
         .onChanged { value in
             guard viewModel.selection.isSelectionMode else {
                 return
             }
-            if dragStart == nil {
+            if dragStart != value.startLocation {
+                guard scrollDragStart != value.startLocation else {
+                    return
+                }
+                guard abs(value.translation.width) > abs(value.translation.height) else {
+                    scrollDragStart = value.startLocation
+                    return
+                }
                 dragStart = value.startLocation
                 viewModel.beginDragSelection()
             }
@@ -302,14 +326,8 @@ struct BrowserContentView: View {
                 )
             )
         }
-        .onEnded { _ in
-            dragStart = nil
-            dragCurrent = nil
-            viewModel.endDragSelection()
-        }
     }
 
-    /// 항목 프레임을 드래그 선택 좌표 공간 기준으로 보고합니다.
     /// 삭제 확인 창 제목입니다(이슈 #24).
     var deleteConfirmationTitle: String {
         let count = viewModel.deleteConfirmationItems.count
@@ -330,11 +348,12 @@ struct BrowserContentView: View {
         )
     }
 
+    /// 항목 프레임을 화면 전체 좌표로 보고합니다.
     func frameReporter(for item: VaultBrowserItem) -> some View {
         GeometryReader { proxy in
             Color.clear.preference(
                 key: BrowserItemFramePreferenceKey.self,
-                value: [item.id: proxy.frame(in: .named(Self.contentCoordinateSpace))]
+                value: [item.id: proxy.frame(in: .global)]
             )
         }
     }
@@ -355,7 +374,7 @@ struct BrowserContentView: View {
         }
         .listStyle(.plain)
         .refreshable { await viewModel.refreshCurrentFolder() }
-        .scrollDisabled(viewModel.selection.isSelectionMode)
+        .scrollDisabled(dragStart != nil)
     }
 
     var gridContent: some View {
@@ -379,7 +398,7 @@ struct BrowserContentView: View {
             .padding()
         }
         .refreshable { await viewModel.refreshCurrentFolder() }
-        .scrollDisabled(viewModel.selection.isSelectionMode)
+        .scrollDisabled(dragStart != nil)
     }
 
     @ViewBuilder
@@ -465,6 +484,7 @@ struct BrowserContentView: View {
         }
         .accessibilityLabel("\(item.name), \(item.kind.koreanTitle)")
         .accessibilityHint(item.isDirectory ? "두 번 탭하면 폴더가 열려요" : "두 번 탭하면 선택돼요")
+        .accessibilityAddTraits(viewModel.selection.isSelected(item.id) ? .isSelected : [])
     }
 }
 
