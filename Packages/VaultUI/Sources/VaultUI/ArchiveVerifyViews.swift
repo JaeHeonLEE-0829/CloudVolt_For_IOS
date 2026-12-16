@@ -1,7 +1,7 @@
-// swiftlint:disable file_length type_body_length opening_brace
+// swiftlint:disable type_body_length
 import SwiftUI
 
-// M7 세 화면입니다. iPhone(compact)은 한 열 목록, iPad(regular)는 두 열로
+// M7 두 화면입니다. iPhone(compact)은 한 열 목록, iPad(regular)는 두 열로
 // 적응합니다. 기본 생성자는 목 데이터로 동작하고, 실연동은 코디네이터가
 // 액션을 채운 뷰 모델을 주입합니다.
 
@@ -49,9 +49,11 @@ public struct ArchiveExtractView: View {
             }
         }
         .navigationTitle("압축 해제")
+        // 실제 보관함에 연결하기 전까지는 샘플 결과임을 알립니다.
+        .safeAreaInset(edge: .top) { SampleDataBannerView() }
         .task {
             if usesMockSource, viewModel.source == nil {
-                viewModel.configure(source: ArchiveVerifyMegaMockData.archiveSource)
+                viewModel.configure(source: ArchiveVerifyMockData.archiveSource)
             }
             if viewModel.source != nil, !viewModel.previewLoaded {
                 await viewModel.loadPreview()
@@ -291,7 +293,7 @@ public struct IntegrityVerifyView: View {
     }
 
     public init() {
-        self.init(viewModel: ArchiveVerifyMegaMockData.integrityViewModel())
+        self.init(viewModel: ArchiveVerifyMockData.integrityViewModel())
     }
 
     public var body: some View {
@@ -318,6 +320,8 @@ public struct IntegrityVerifyView: View {
             }
         }
         .navigationTitle("무결성 검증")
+        // 실제 보관함에 연결하기 전까지는 샘플 결과임을 알립니다.
+        .safeAreaInset(edge: .top) { SampleDataBannerView() }
         .alert("문제가 생겼어요", isPresented: errorPresented) {
             Button("확인") { viewModel.dismissError() }
         } message: {
@@ -506,249 +510,6 @@ public struct IntegrityVerifyView: View {
     }
 }
 
-/// MEGA 마이그레이션 화면입니다. 연결·선택·옵션·일시정지/재개·할당량 대기·
-/// 실패 재시도를 담습니다.
-public struct MegaMigrationView: View {
-    @Bindable var viewModel: MegaMigrationViewModel
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-
-    public init(viewModel: MegaMigrationViewModel) {
-        self.viewModel = viewModel
-    }
-
-    public init() {
-        self.init(viewModel: ArchiveVerifyMegaMockData.megaViewModel())
-    }
-
-    public var body: some View {
-        Group {
-            if horizontalSizeClass == .compact {
-                List {
-                    connectionSection
-                    optionsSection
-                    itemsSection
-                    actionSection
-                }
-            } else {
-                HStack(alignment: .top, spacing: 0) {
-                    List {
-                        connectionSection
-                        optionsSection
-                        actionSection
-                    }
-                    .frame(maxWidth: 460)
-                    List {
-                        itemsSection
-                    }
-                }
-            }
-        }
-        .navigationTitle("MEGA 마이그레이션")
-        .task { await viewModel.refresh() }
-        .refreshable { await viewModel.refresh() }
-        .alert("문제가 생겼어요", isPresented: errorPresented) {
-            Button("확인") { viewModel.dismissError() }
-        } message: {
-            Text(viewModel.errorMessage ?? "")
-        }
-    }
-
-    private var errorPresented: Binding<Bool> {
-        Binding(
-            get: { viewModel.errorMessage != nil },
-            set: { if !$0 { viewModel.dismissError() } }
-        )
-    }
-
-    private var connectionSection: some View {
-        Section("MEGA 연결") {
-            HStack(spacing: 12) {
-                Image(
-                    systemName: viewModel.isConnected
-                        ? "checkmark.circle.fill" : "circle.dashed"
-                )
-                .foregroundStyle(
-                    viewModel.isConnected
-                        ? CloudVaultDesignTokens.success
-                        : Color.secondary
-                )
-                .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(viewModel.connection.koreanTitle)
-                        .font(.headline)
-                    if let accountLabel = viewModel.snapshot.accountLabel {
-                        Text(accountLabel)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Spacer()
-                if viewModel.isConnected {
-                    Button("연결 해제", role: .destructive) {
-                        Task { await viewModel.disconnect() }
-                    }
-                    .accessibilityLabel("MEGA 연결 해제")
-                } else {
-                    Button("연결하기") {
-                        Task { await viewModel.connect() }
-                    }
-                    .disabled(viewModel.isBusy || viewModel.connection == .connecting)
-                    .accessibilityLabel("MEGA 계정 연결하기")
-                }
-            }
-            if let quotaText = viewModel.quotaWaitText() {
-                Label(quotaText, systemImage: "hourglass")
-                    .font(.footnote)
-                    .foregroundStyle(CloudVaultDesignTokens.warning)
-                    .accessibilityLabel(quotaText)
-            }
-            if viewModel.isMigrating || viewModel.isPaused {
-                ProgressView(value: viewModel.overallProgress) {
-                    Text(viewModel.isPaused ? "일시정지됨" : "가져오는 중이에요…")
-                } currentValueLabel: {
-                    Text("\(Int(viewModel.overallProgress * 100))%")
-                }
-                .accessibilityLabel("마이그레이션 전체 진행률")
-                .accessibilityValue("\(Int(viewModel.overallProgress * 100))퍼센트")
-            }
-        }
-    }
-
-    private var optionsSection: some View {
-        Section {
-            Toggle("폴더만 보기", isOn: $viewModel.foldersOnly)
-                .accessibilityHint("켜면 폴더만 목록에 보여줘요")
-            Toggle("루트 파일만 보기", isOn: $viewModel.rootFilesOnly)
-                .accessibilityHint("켜면 루트 바로 아래 파일만 목록에 보여줘요")
-            HStack {
-                Button("보이는 항목 모두 선택") {
-                    viewModel.selectAllVisible()
-                }
-                .accessibilityLabel("보이는 MEGA 항목 모두 선택")
-                Spacer()
-                Button("선택 해제") {
-                    viewModel.clearSelection()
-                }
-                .disabled(viewModel.selectedIDs.isEmpty)
-                .accessibilityLabel("MEGA 항목 선택 모두 해제")
-            }
-            LabeledContent("선택한 항목", value: "\(viewModel.selectedIDs.count)개")
-        } header: {
-            Text("선택 옵션")
-        } footer: {
-            Text("두 옵션을 함께 켜면 폴더와 루트 파일을 함께 보여줘요.")
-        }
-    }
-
-    private var itemsSection: some View {
-        Section("MEGA 항목") {
-            if !viewModel.isConnected {
-                Text("MEGA를 연결하면 가져올 항목이 여기에 표시돼요.")
-                    .foregroundStyle(.secondary)
-            } else if viewModel.visibleItems.isEmpty {
-                Text("조건에 맞는 항목이 없어요. 옵션을 바꿔 보세요.")
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(viewModel.visibleItems) { item in
-                    itemRow(item)
-                }
-            }
-        }
-    }
-
-    private func itemRow(_ item: MegaMigrationItem) -> some View {
-        let isSelected = viewModel.selectedIDs.contains(item.id)
-        return HStack(spacing: 12) {
-            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(CloudVaultDesignTokens.primaryAccent)
-                .accessibilityHidden(true)
-            Image(systemName: item.isDirectory ? "folder.fill" : "doc.fill")
-                .foregroundStyle(CloudVaultDesignTokens.primaryAccent)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.name)
-                Text("\(item.path) · \(item.state.koreanTitle)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                if item.state == .running || item.state == .paused
-                    || item.state == .waitingQuota
-                {
-                    ProgressView(value: item.progress)
-                        .accessibilityLabel("\(item.name) 진행률")
-                        .accessibilityValue("\(Int(item.progress * 100))퍼센트")
-                }
-                if let errorMessage = item.errorMessage {
-                    Text(errorMessage)
-                        .font(.caption)
-                        .foregroundStyle(CloudVaultDesignTokens.danger)
-                }
-            }
-            Spacer()
-            if !item.isDirectory {
-                Text(
-                    ByteCountFormatter.string(fromByteCount: item.sizeBytes, countStyle: .file)
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
-            if item.state == .failed {
-                Button("다시 시도") {
-                    Task { await viewModel.retry(item: item) }
-                }
-                .font(.caption)
-                .accessibilityLabel("\(item.name) 다시 시도")
-            }
-        }
-        .contentShape(Rectangle())
-        .onTapGesture { viewModel.toggleSelection(item) }
-        .accessibilityLabel(
-            "\(item.name), \(item.isDirectory ? "폴더" : "파일"), \(item.state.koreanTitle)"
-        )
-        .accessibilityHint("두 번 탭하면 선택하거나 선택을 해제해요")
-        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-    }
-
-    private var actionSection: some View {
-        Section {
-            Button {
-                Task { await viewModel.startMigration() }
-            } label: {
-                Label("선택 항목 가져오기", systemImage: "arrow.down.circle")
-            }
-            .disabled(!viewModel.canStart)
-            .accessibilityLabel("선택한 MEGA 항목 가져오기 시작")
-            if viewModel.isPaused {
-                Button {
-                    Task { await viewModel.resume() }
-                } label: {
-                    Label("재개", systemImage: "play.circle")
-                }
-                .accessibilityLabel("마이그레이션 재개")
-            } else {
-                Button {
-                    Task { await viewModel.pause() }
-                } label: {
-                    Label("일시정지", systemImage: "pause.circle")
-                }
-                .disabled(!viewModel.isConnected || !viewModel.isMigrating)
-                .accessibilityLabel("마이그레이션 일시정지")
-            }
-            Button {
-                Task { await viewModel.retryFailed() }
-            } label: {
-                Label(
-                    "실패 항목 다시 시도 (\(viewModel.failedItems.count)개)",
-                    systemImage: "arrow.clockwise"
-                )
-            }
-            .disabled(!viewModel.isConnected || viewModel.failedItems.isEmpty)
-            .accessibilityLabel("실패한 MEGA 항목 모두 다시 시도")
-        } footer: {
-            Text("가져온 항목은 보관함에 암호화해 저장돼요. 할당량 대기는 자동으로 재개돼요.")
-        }
-    }
-}
-
 #Preview("압축 해제") {
     NavigationStack { ArchiveExtractView() }
 }
@@ -757,8 +518,4 @@ public struct MegaMigrationView: View {
     NavigationStack { IntegrityVerifyView() }
 }
 
-#Preview("MEGA 마이그레이션") {
-    NavigationStack { MegaMigrationView() }
-}
-
-// swiftlint:enable type_body_length opening_brace
+// swiftlint:enable type_body_length

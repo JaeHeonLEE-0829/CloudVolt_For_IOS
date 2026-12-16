@@ -71,7 +71,7 @@ final class SetupViewModelTests: XCTestCase {
         XCTAssertFalse(viewModel.isLoginInProgress)
     }
 
-    func testFullFlowWithGeneratedPasswordsAndSkipMega() async {
+    func testFullFlowWithGeneratedPasswords() async {
         let viewModel = await makeViewModelAtVaultChoice()
         viewModel.selectMode(.newVault)
         viewModel.generatePasswords()
@@ -82,8 +82,6 @@ final class SetupViewModelTests: XCTestCase {
         await viewModel.saveRecoveryKit()
         XCTAssertTrue(viewModel.recoveryKitSaved)
         viewModel.advance()
-        XCTAssertTrue(viewModel.state.step == .megaOptional)
-        viewModel.skipMega()
         XCTAssertTrue(viewModel.state.step == .completed)
         XCTAssertTrue(viewModel.isCompleted)
     }
@@ -161,16 +159,6 @@ final class SetupViewModelTests: XCTestCase {
         XCTAssertTrue(viewModel.recoveryKitExportText.contains("test-password-1234"))
     }
 
-    func testConnectMegaCompletesSetup() async {
-        let viewModel = await makeViewModelAtMegaStep()
-        viewModel.wantsMega = true
-        viewModel.megaEmail = "name@example.com"
-        viewModel.megaTwoFactorCode = "123456"
-        await viewModel.connectMega()
-        XCTAssertTrue(viewModel.state.step == .completed)
-        XCTAssertNil(viewModel.errorMessage)
-    }
-
     func testGeneratedPasswordsAreBase64URL() {
         let viewModel = SetupViewModel(actions: .mock)
         viewModel.generatePasswords()
@@ -214,16 +202,6 @@ final class SetupViewModelTests: XCTestCase {
         let viewModel = SetupViewModel(actions: .mock)
         viewModel.clientID = dummyClientID
         await viewModel.startLogin().value
-        viewModel.advance()
-        return viewModel
-    }
-
-    private func makeViewModelAtMegaStep() async -> SetupViewModel {
-        let viewModel = await makeViewModelAtVaultChoice()
-        viewModel.selectMode(.newVault)
-        viewModel.generatePasswords()
-        viewModel.advance()
-        await viewModel.saveRecoveryKit()
         viewModel.advance()
         return viewModel
     }

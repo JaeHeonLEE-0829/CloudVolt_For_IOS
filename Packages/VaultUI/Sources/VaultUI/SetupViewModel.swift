@@ -3,7 +3,7 @@ import Observation
 import VaultCore
 import VaultCrypto
 
-/// 4단계 초기 설정 온보딩의 뷰 모델입니다.
+/// 3단계 초기 설정 온보딩의 뷰 모델입니다.
 ///
 /// 단계 전이와 검증은 `VaultCore`의 `SetupStateMachine`이 담당하고, 이 모델은
 /// 화면 바인딩, 주입받은 액션 실행, 한국어 오류 표시를 맡습니다.
@@ -81,13 +81,6 @@ public final class SetupViewModel {
         _ = state.goBack()
     }
 
-    /// MEGA 연결을 건너뛰고 설정을 마칩니다.
-    public func skipMega() {
-        errorMessage = nil
-        state.skipMega()
-        finishMegaStepIfNeeded()
-    }
-
     /// 처음부터 다시 설정합니다. 프리뷰와 다시 보기 용도입니다.
     public func reset() {
         cancelLogin()
@@ -143,17 +136,6 @@ public final class SetupViewModel {
         }
     }
 
-    /// MEGA 단계에 머물러 있으면 완료 단계로 넘깁니다.
-    /// 검증에 걸려 머물면 검증 메시지를 보여줍니다.
-    func finishMegaStepIfNeeded() {
-        guard state.step == .megaOptional else { return }
-        if state.advance() {
-            showsValidationMessage = false
-        } else {
-            showsValidationMessage = true
-        }
-    }
-
     /// 복구키트 모드에서 넘어갈 때 비밀번호를 항상 복구키트 값으로 맞춥니다.
     ///
     /// 다른 방식에서 만들거나 입력한 비밀번호가 남아 있으면 예전에는 그
@@ -198,21 +180,6 @@ public extension SetupViewModel {
         set { state.recoveryKitText = newValue }
     }
 
-    var megaEmail: String {
-        get { state.megaEmail }
-        set { state.megaEmail = newValue }
-    }
-
-    var megaTwoFactorCode: String {
-        get { state.megaTwoFactorCode }
-        set { state.megaTwoFactorCode = newValue }
-    }
-
-    var wantsMega: Bool {
-        get { state.wantsMega }
-        set { state.wantsMega = newValue }
-    }
-
     /// 복구키트 저장 확인 체크입니다. 켜면 상태 머신에 저장 완료를 기록합니다.
     var recoveryKitSaved: Bool {
         get { state.recoveryKitSaved }
@@ -230,22 +197,20 @@ public extension SetupViewModel {
 
 @MainActor
 public extension SetupViewModel {
-    /// 진행 표시줄에 쓸 4단계 목록입니다.
+    /// 진행 표시줄에 쓸 3단계 목록입니다.
     static var progressSteps: [SetupStep] {
-        [.googleLogin, .vaultChoice, .recoveryKitSave, .megaOptional]
+        [.googleLogin, .vaultChoice, .recoveryKitSave]
     }
 
-    /// 현재 단계 번호(1~4)입니다. 완료 단계도 4로 표시합니다.
+    /// 현재 단계 번호(1~3)입니다. 완료 단계도 3으로 표시합니다.
     var currentStepNumber: Int {
         switch state.step {
         case .googleLogin:
             1
         case .vaultChoice:
             2
-        case .recoveryKitSave:
+        case .recoveryKitSave, .completed:
             3
-        case .megaOptional, .completed:
-            4
         }
     }
 
@@ -290,7 +255,7 @@ public extension SetupViewModel {
 
     /// 다음 버튼 제목입니다. 마지막 단계에서는 완료로 바뀝니다.
     var nextButtonTitle: String {
-        state.step == .megaOptional ? "설정 완료" : "다음"
+        state.step == .recoveryKitSave ? "설정 완료" : "다음"
     }
 
     /// 만료 배지에 쓸 제목입니다. 만료 정보가 없으면 배지를 숨깁니다.

@@ -2,18 +2,18 @@
 import Foundation
 import Observation
 
-/// M7(압축 해제·무결성 검증·MEGA 마이그레이션) 화면이 바깥 세상과 닿는
+/// M7(압축 해제·무결성 검증) 화면이 바깥 세상과 닿는
 /// 지점을 클로저로 주입받는 구조입니다.
 ///
-/// 코어(`VaultArchive`/검증/MEGA) API가 병렬 구현 중이라, 이 파일은 UI 자체
+/// 코어(`VaultArchive`/검증) API가 병렬 구현 중이라, 이 파일은 UI 자체
 /// 모델만으로 독립 동작합니다. 코디네이터가 실제 엔진을 어댑터로 연결할 때
-/// 이 클로저들을 채워 넣으면 됩니다. 기본값은 목 동작(`ArchiveVerifyMegaMock`)
+/// 이 클로저들을 채워 넣으면 됩니다. 기본값은 목 동작(`ArchiveVerifyMock`)
 /// 이라 실제 계정 없이도 화면 흐름을 확인할 수 있습니다.
 ///
 /// 보안: 압축 비밀번호는 `ArchiveExtractRequest.password`로만 전달되며,
 /// 오류 메시지·로그·내보내기 텍스트에 평문으로 넣지 마세요. 진행 콜백은
 /// `@MainActor`라 어댑터가 어느 큐에서든 `await`로 호출하면 됩니다.
-public struct ArchiveVerifyMegaActions: Sendable {
+public struct ArchiveVerifyActions: Sendable {
     /// 압축 파일 내부 항목 미리보기를 불러옵니다.
     public var loadArchivePreview: @Sendable (_ source: ArchiveExtractSource) async throws -> [ArchivePreviewEntry]
     /// 압축 해제를 실행합니다. 단계·진행률은 콜백으로 보고합니다.
@@ -26,22 +26,6 @@ public struct ArchiveVerifyMegaActions: Sendable {
         _ level: IntegrityVerifyLevel,
         _ progress: @escaping @MainActor @Sendable (IntegrityVerifyProgress) -> Void
     ) async throws -> [IntegrityResultEntry]
-    /// MEGA 연결·항목 스냅샷을 불러옵니다.
-    public var megaSnapshot: @Sendable () async -> MegaMigrationSnapshot
-    /// MEGA 계정을 연결합니다(자격 증명 입력은 어댑터/연결 화면 몫입니다).
-    public var connectMega: @Sendable () async throws -> Void
-    /// MEGA 연결을 해제합니다.
-    public var disconnectMega: @Sendable () async -> Void
-    /// 선택한 MEGA 항목 마이그레이션을 시작합니다.
-    public var startMegaMigration: @Sendable (_ itemIDs: [String]) async -> Void
-    /// 진행 중인 마이그레이션을 일시정지합니다.
-    public var pauseMegaMigration: @Sendable () async -> Void
-    /// 일시정지한 마이그레이션을 재개합니다.
-    public var resumeMegaMigration: @Sendable () async -> Void
-    /// 실패한 항목 하나를 다시 시도합니다.
-    public var retryMegaItem: @Sendable (_ itemID: String) async -> Void
-    /// 실패한 항목을 모두 다시 시도합니다.
-    public var retryFailedMegaItems: @Sendable () async -> Void
 
     public init(
         loadArchivePreview: @escaping @Sendable (ArchiveExtractSource) async throws -> [ArchivePreviewEntry] = { _ in [] },
@@ -52,27 +36,11 @@ public struct ArchiveVerifyMegaActions: Sendable {
         runVerification: @escaping @Sendable (
             IntegrityVerifyLevel,
             @escaping @MainActor @Sendable (IntegrityVerifyProgress) -> Void
-        ) async throws -> [IntegrityResultEntry] = { _, _ in [] },
-        megaSnapshot: @escaping @Sendable () async -> MegaMigrationSnapshot = { MegaMigrationSnapshot() },
-        connectMega: @escaping @Sendable () async throws -> Void = {},
-        disconnectMega: @escaping @Sendable () async -> Void = {},
-        startMegaMigration: @escaping @Sendable ([String]) async -> Void = { _ in },
-        pauseMegaMigration: @escaping @Sendable () async -> Void = {},
-        resumeMegaMigration: @escaping @Sendable () async -> Void = {},
-        retryMegaItem: @escaping @Sendable (String) async -> Void = { _ in },
-        retryFailedMegaItems: @escaping @Sendable () async -> Void = {}
+        ) async throws -> [IntegrityResultEntry] = { _, _ in [] }
     ) {
         self.loadArchivePreview = loadArchivePreview
         self.startExtraction = startExtraction
         self.runVerification = runVerification
-        self.megaSnapshot = megaSnapshot
-        self.connectMega = connectMega
-        self.disconnectMega = disconnectMega
-        self.startMegaMigration = startMegaMigration
-        self.pauseMegaMigration = pauseMegaMigration
-        self.resumeMegaMigration = resumeMegaMigration
-        self.retryMegaItem = retryMegaItem
-        self.retryFailedMegaItems = retryFailedMegaItems
     }
 }
 
@@ -408,111 +376,6 @@ public struct IntegrityVerifySummary: Equatable, Sendable {
     public var problemCount: Int { missingCount + mismatchCount + errorCount }
 }
 
-// MARK: - MEGA 마이그레이션 모델
-
-/// MEGA 연결 상태입니다.
-public enum MegaConnectionState: String, Equatable, Sendable {
-    case disconnected
-    case connecting
-    case connected
-
-    public var koreanTitle: String {
-        switch self {
-        case .disconnected: "연결 안 됨"
-        case .connecting: "연결 중"
-        case .connected: "연결됨"
-        }
-    }
-}
-
-/// 마이그레이션 항목 상태입니다.
-public enum MegaMigrationItemState: String, Equatable, Sendable {
-    case waiting
-    case running
-    case paused
-    case waitingQuota
-    case failed
-    case completed
-    case skipped
-
-    public var koreanTitle: String {
-        switch self {
-        case .waiting: "대기 중"
-        case .running: "가져오는 중"
-        case .paused: "일시정지"
-        case .waitingQuota: "할당량 대기"
-        case .failed: "실패"
-        case .completed: "완료"
-        case .skipped: "건너뜀"
-        }
-    }
-}
-
-/// MEGA 쪽 항목 한 줄입니다.
-public struct MegaMigrationItem: Equatable, Identifiable, Sendable {
-    public var id: String
-    public var name: String
-    /// MEGA 안에서의 경로입니다. 루트 항목은 `/이름` 형태입니다.
-    public var path: String
-    public var isDirectory: Bool
-    public var sizeBytes: Int64
-    public var state: MegaMigrationItemState
-    /// 항목 진행률(0...1)입니다.
-    public var progress: Double
-    /// 사용자에게 보여줄 수 있는 한국어 오류입니다(식별자·토큰 금지).
-    public var errorMessage: String?
-
-    public init(
-        id: String,
-        name: String,
-        path: String,
-        isDirectory: Bool = false,
-        sizeBytes: Int64 = 0,
-        state: MegaMigrationItemState = .waiting,
-        progress: Double = 0,
-        errorMessage: String? = nil
-    ) {
-        self.id = id
-        self.name = name
-        self.path = path
-        self.isDirectory = isDirectory
-        self.sizeBytes = sizeBytes
-        self.state = state
-        self.progress = min(1, max(0, progress))
-        self.errorMessage = errorMessage
-    }
-
-    /// 루트 바로 아래 항목인지 여부입니다.
-    public var isRootLevel: Bool {
-        path.split(separator: "/").count <= 1
-    }
-}
-
-/// MEGA 스냅샷입니다. 어댑터가 엔진 상태를 이 형태로 바꿔 돌려줍니다.
-public struct MegaMigrationSnapshot: Equatable, Sendable {
-    public var connection: MegaConnectionState
-    /// 표시용 계정 이름입니다. 이메일 전체를 넣지 말고 가린 값을 쓰세요.
-    public var accountLabel: String?
-    public var items: [MegaMigrationItem]
-    public var isPaused: Bool
-    /// 할당량 대기 해제 예정 시각입니다. 대기 중이 아니면 `nil`입니다.
-    public var quotaWaitUntil: Date?
-
-    public init(
-        connection: MegaConnectionState = .disconnected,
-        accountLabel: String? = nil,
-        items: [MegaMigrationItem] = [],
-        isPaused: Bool = false,
-        quotaWaitUntil: Date? = nil
-    ) {
-        self.connection = connection
-        self.accountLabel = accountLabel
-        self.items = items
-        self.isPaused = isPaused
-        self.quotaWaitUntil = quotaWaitUntil
-    }
-}
-
 // MARK: - 압축 해제 뷰 모델
 
 /// 압축 해제 화면 뷰 모델입니다. SwiftUI를 import하지 않습니다.
@@ -543,12 +406,12 @@ public final class ArchiveExtractViewModel {
     public var savePasswordToVault = false
 
     @ObservationIgnored
-    let actions: ArchiveVerifyMegaActions
+    let actions: ArchiveVerifyActions
     @ObservationIgnored
     private var runningTask: Task<Void, Never>?
 
     /// 대상 압축 파일은 생성 후 `configure(source:)`로 지정합니다.
-    public init(actions: ArchiveVerifyMegaActions = .mock) {
+    public init(actions: ArchiveVerifyActions = .mock) {
         self.actions = actions
     }
 
@@ -793,11 +656,11 @@ public final class IntegrityVerifyViewModel {
     public private(set) var errorMessage: String?
 
     @ObservationIgnored
-    let actions: ArchiveVerifyMegaActions
+    let actions: ArchiveVerifyActions
     @ObservationIgnored
     private var runningTask: Task<Void, Never>?
 
-    public init(actions: ArchiveVerifyMegaActions = .mock) {
+    public init(actions: ArchiveVerifyActions = .mock) {
         self.actions = actions
     }
 
@@ -899,178 +762,5 @@ public final class IntegrityVerifyViewModel {
             }
         }
         return lines.joined(separator: "\n")
-    }
-}
-
-// MARK: - MEGA 마이그레이션 뷰 모델
-
-/// MEGA 마이그레이션 화면 뷰 모델입니다. SwiftUI를 import하지 않습니다.
-@MainActor
-@Observable
-public final class MegaMigrationViewModel {
-    public private(set) var snapshot = MegaMigrationSnapshot()
-    public private(set) var selectedIDs: Set<String> = []
-    public private(set) var isBusy = false
-    public private(set) var errorMessage: String?
-
-    /// 폴더만 보여줍니다.
-    public var foldersOnly = false
-    /// 루트 바로 아래 파일만 보여줍니다.
-    public var rootFilesOnly = false
-
-    @ObservationIgnored
-    let actions: ArchiveVerifyMegaActions
-
-    public init(actions: ArchiveVerifyMegaActions = .mock) {
-        self.actions = actions
-    }
-
-    public var connection: MegaConnectionState { snapshot.connection }
-    public var isConnected: Bool { connection == .connected }
-    public var isPaused: Bool { snapshot.isPaused }
-
-    /// 옵션 필터를 적용한 목록입니다. 두 옵션을 함께 켜면 합집합을 보여줍니다.
-    public var visibleItems: [MegaMigrationItem] {
-        guard foldersOnly || rootFilesOnly else { return snapshot.items }
-        return snapshot.items.filter { item in
-            (foldersOnly && item.isDirectory)
-                || (rootFilesOnly && !item.isDirectory && item.isRootLevel)
-        }
-    }
-
-    public var selectedItems: [MegaMigrationItem] {
-        snapshot.items.filter { selectedIDs.contains($0.id) }
-    }
-
-    public var failedItems: [MegaMigrationItem] {
-        snapshot.items.filter { $0.state == .failed }
-    }
-
-    public var isMigrating: Bool {
-        snapshot.items.contains { $0.state == .running || $0.state == .waitingQuota }
-    }
-
-    public var canStart: Bool {
-        isConnected && !selectedIDs.isEmpty && !isBusy
-    }
-
-    /// 선택 항목 바이트 가중 진행률입니다. 크기를 모르면 항목 수로 계산합니다.
-    public var overallProgress: Double {
-        let items = selectedItems.isEmpty ? snapshot.items : selectedItems
-        guard !items.isEmpty else { return 0 }
-        let totalBytes = items.reduce(Int64(0)) { $0 + $1.sizeBytes }
-        if totalBytes > 0 {
-            let done = items.reduce(Double(0)) { $0 + Double($1.sizeBytes) * $1.progress }
-            return min(1, done / Double(totalBytes))
-        }
-        return items.reduce(Double(0)) { $0 + $1.progress } / Double(items.count)
-    }
-
-    /// 할당량 대기 중인지 여부입니다.
-    public var isWaitingQuota: Bool {
-        snapshot.quotaWaitUntil != nil
-            || snapshot.items.contains { $0.state == .waitingQuota }
-    }
-
-    /// 할당량 대기 안내 문구입니다. 대기 중이 아니면 `nil`입니다.
-    public func quotaWaitText(now: Date = Date()) -> String? {
-        guard isWaitingQuota else { return nil }
-        guard let until = snapshot.quotaWaitUntil else {
-            return "MEGA 할당량 제한으로 잠시 기다리고 있어요. 자동으로 다시 시작해요."
-        }
-        let seconds = max(0, Int(until.timeIntervalSince(now).rounded()))
-        if seconds == 0 {
-            return "할당량 대기가 끝나 곧 자동으로 다시 시작해요."
-        }
-        if seconds < 60 {
-            return "MEGA 할당량 제한으로 약 \(seconds)초 뒤 자동으로 다시 시작해요."
-        }
-        return "MEGA 할당량 제한으로 약 \(seconds / 60)분 뒤 자동으로 다시 시작해요."
-    }
-
-    /// 스냅샷을 다시 불러오고 사라진 선택을 정리합니다.
-    public func refresh() async {
-        snapshot = await actions.megaSnapshot()
-        let existing = Set(snapshot.items.map(\.id))
-        selectedIDs.formIntersection(existing)
-    }
-
-    public func connect() async {
-        guard !isBusy, connection != .connected else { return }
-        isBusy = true
-        errorMessage = nil
-        defer { isBusy = false }
-        do {
-            try await actions.connectMega()
-        } catch is CancellationError {
-            return
-        } catch {
-            errorMessage = "MEGA에 연결하지 못했어요. 계정 정보를 확인해 주세요."
-        }
-        await refresh()
-    }
-
-    public func disconnect() async {
-        guard !isBusy else { return }
-        isBusy = true
-        defer { isBusy = false }
-        await actions.disconnectMega()
-        selectedIDs = []
-        await refresh()
-    }
-
-    public func toggleSelection(_ item: MegaMigrationItem) {
-        if selectedIDs.contains(item.id) {
-            selectedIDs.remove(item.id)
-        } else {
-            selectedIDs.insert(item.id)
-        }
-    }
-
-    /// 보이는 항목을 모두 선택합니다.
-    public func selectAllVisible() {
-        selectedIDs.formUnion(visibleItems.map(\.id))
-    }
-
-    public func clearSelection() {
-        selectedIDs = []
-    }
-
-    /// 선택한 항목 마이그레이션을 시작합니다.
-    public func startMigration() async {
-        guard canStart else { return }
-        isBusy = true
-        defer { isBusy = false }
-        // 스냅샷 순서를 유지해 어댑터에 넘깁니다.
-        await actions.startMegaMigration(selectedItems.map(\.id))
-        await refresh()
-    }
-
-    public func pause() async {
-        guard isConnected, !isPaused else { return }
-        await actions.pauseMegaMigration()
-        await refresh()
-    }
-
-    public func resume() async {
-        guard isConnected, isPaused else { return }
-        await actions.resumeMegaMigration()
-        await refresh()
-    }
-
-    public func retry(item: MegaMigrationItem) async {
-        guard item.state == .failed else { return }
-        await actions.retryMegaItem(item.id)
-        await refresh()
-    }
-
-    public func retryFailed() async {
-        guard isConnected, !failedItems.isEmpty else { return }
-        await actions.retryFailedMegaItems()
-        await refresh()
-    }
-
-    public func dismissError() {
-        errorMessage = nil
     }
 }

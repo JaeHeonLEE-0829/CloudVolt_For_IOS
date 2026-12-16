@@ -111,28 +111,4 @@ extension View {
             self
         #endif
     }
-
-    /// 이메일 입력에 씁니다.
-    func setupEmailInput() -> some View {
-        #if os(iOS)
-            textInputAutocapitalization(.never)
-                .autocorrectionDisabled(true)
-                .keyboardType(.emailAddress)
-                .textContentType(.emailAddress)
-        #else
-            self
-        #endif
-    }
-
-    /// 2단계 인증 코드 입력에 씁니다.
-    func setupOneTimeCodeInput() -> some View {
-        #if os(iOS)
-            textInputAutocapitalization(.never)
-                .autocorrectionDisabled(true)
-                .keyboardType(.numberPad)
-                .textContentType(.oneTimeCode)
-        #else
-            self
-        #endif
-    }
 }
