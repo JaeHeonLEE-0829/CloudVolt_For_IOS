@@ -9,7 +9,9 @@ name: Release unsigned IPA (v* tag)
 #   고정 주소: https://github.com/<저장소>/releases/latest/download/sidestore-source.json
 #   AltStore 소스 형식(v2)에 SideStore 구버전이 요구하는 앱 최상위 version·downloadURL
 #   필드를 함께 넣습니다(SideStore 이슈 #735).
-# - 이 파일을 고치는 PR에서는 릴리즈 없이 빌드와 JSON 생성만 해 봅니다(dry run).
+# - 코드를 고치는 PR에서는 다음 버전 번호로 설치 파일을 미리 만들어 둡니다. 태그를 올리면
+#   소스가 똑같은 PR 파일을 그대로 배포하고, 없을 때만 새로 빌드합니다. macOS 러너를
+#   한 번 덜 기다립니다.
 # - 기존 ci.yml과 ipa-unsigned.yml은 건드리지 않습니다.
 
 on:
@@ -20,24 +22,71 @@ on:
     branches: [main]
     paths:
       - .github/workflows/release-ipa.yml
+      - Apps/**
+      - Packages/**
+      - scripts/**
+      - project.yml
 
 permissions:
   contents: read
 
 concurrency:
   group: release-ipa-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  reuse:
+    name: Reuse the .ipa built by the PR
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      found: ${{ steps.find.outputs.found }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Find a PR build of the same source and version
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TREE="$(git rev-parse 'HEAD^{tree}')"
+          # 포크의 PR은 저장소 밖 사람이 만든 파일이므로 쓰지 않습니다.
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release-ipa.yml/runs?event=pull_request&status=success&per_page=10" \
+            --jq ".workflow_runs[] | select(.head_repository.full_name == \"$GITHUB_REPOSITORY\") | .id" >runs.txt
+          while read -r RUN_ID; do
+            rm -rf release
+            gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name CloudVault-release-files --dir release </dev/null || continue
+            if [[ "$(cat release/source-tree.txt 2>/dev/null)" == "$TREE" \
+              && -f "release/CloudVault-${GITHUB_REF_NAME#v}.ipa" ]]; then
+              echo "실행 $RUN_ID 의 설치 파일을 그대로 배포합니다." >>"$GITHUB_STEP_SUMMARY"
+              echo "found=true" >>"$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done <runs.txt
+          echo "소스와 버전이 같은 PR 빌드가 없어 새로 빌드합니다." >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Upload build output
+        if: steps.find.outputs.found == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: CloudVault-release-files
+          path: release/
+          if-no-files-found: error
+          retention-days: 14
+
   build:
     name: Build versioned unsigned .ipa
+    needs: reuse
+    # 다시 쓸 파일이 없거나 찾다가 실패하면 빌드합니다. PR에서는 reuse를 건너뛰고 빌드합니다.
+    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' }}
     # macos-15는 자리가 없어 15분 뒤 취소되는 일이 잦았습니다(2026-12-17).
     runs-on: macos-26
     timeout-minutes: 45
-    outputs:
-      tag: ${{ steps.version.outputs.tag }}
-      version: ${{ steps.version.outputs.version }}
-      ipa_name: ${{ steps.package.outputs.ipa_name }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -58,8 +107,11 @@ jobs:
               exit 1
             fi
           else
-            TAG="dry-run"
-            VERSION="0.0.0"
+            # 마지막 태그의 끝자리에 1을 더한 다음 버전입니다.
+            LAST="$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/v||' \
+              | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"
+            VERSION="${LAST%.*}.$((${LAST##*.} + 1))"
+            TAG="v$VERSION"
           fi
           {
             echo "tag=$TAG"
@@ -83,6 +135,8 @@ jobs:
         env:
           APP_VERSION: ${{ steps.version.outputs.version }}
           APP_BUILD: ${{ steps.version.outputs.build }}
+          # PR에서 GITHUB_SHA는 임시 병합 커밋이라 저장소에 남지 않습니다.
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           ARCHIVE="$RUNNER_TEMP/CloudVault.xcarchive"
           LOG="$RUNNER_TEMP/archive.log"
@@ -96,7 +150,7 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/derived-data" \
             MARKETING_VERSION="$APP_VERSION" \
             CURRENT_PROJECT_VERSION="$APP_BUILD" \
-            CLOUDVAULT_GIT_COMMIT="${GITHUB_SHA::7}" \
+            CLOUDVAULT_GIT_COMMIT="${SOURCE_SHA::7}" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" >"$LOG" 2>&1
@@ -112,11 +166,11 @@ jobs:
           fi
 
       - name: Package .ipa and SideStore source
-        id: package
         env:
           APP_VERSION: ${{ steps.version.outputs.version }}
           APP_BUILD: ${{ steps.version.outputs.build }}
           RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           APP="$RUNNER_TEMP/CloudVault.xcarchive/Products/Applications/CloudVaultApp.app"
           if [[ ! -d "$APP" ]]; then
@@ -166,12 +220,13 @@ jobs:
           cp -R "$APP" "$OUT/Payload/"
           (cd "$OUT" && zip -qry "$IPA_NAME" Payload)
           rm -rf "$OUT/Payload"
+          git rev-parse 'HEAD^{tree}' >"$OUT/source-tree.txt"
 
           # 아이콘 파일이 저장소에 있으면 그 주소를 씁니다(없으면 빈 값과 경고).
           ICON_PATH="docs/altstore/icon.png"
           ICON_URL=""
           if [[ -f "$ICON_PATH" ]]; then
-            ICON_URL="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/${ICON_PATH}"
+            ICON_URL="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${RELEASE_TAG}/${ICON_PATH}"
           else
             echo "::warning::$ICON_PATH 가 없어 SideStore 소스의 iconURL이 비어 있습니다."
           fi
@@ -303,7 +358,7 @@ jobs:
             echo ""
             echo "- 파일: \`${IPA_NAME}\`"
             echo "- SHA-256: \`${SHA256}\`"
-            echo "- 커밋: \`${GITHUB_SHA}\`"
+            echo "- 커밋: \`${SOURCE_SHA}\`"
             echo "- 서명: 없음. 설치할 때 본인 Apple ID로 서명해야 합니다(SideStore 권장)."
             echo "- SideStore 소스 주소(항상 최신): https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/sidestore-source.json"
           } > "$OUT/release-notes.md"
@@ -317,7 +372,6 @@ jobs:
             echo "- 포함된 익스텐션: $(ls "$APP/PlugIns" 2>/dev/null | tr '\n' ' ')"
           } >> "$GITHUB_STEP_SUMMARY"
 
-          echo "ipa_name=$IPA_NAME" >> "$GITHUB_OUTPUT"
           echo "OUT_DIR=$OUT" >> "$GITHUB_ENV"
 
       - name: Upload build output
@@ -328,14 +382,15 @@ jobs:
             ${{ env.OUT_DIR }}/*.ipa
             ${{ env.OUT_DIR }}/sidestore-source.json
             ${{ env.OUT_DIR }}/release-notes.md
+            ${{ env.OUT_DIR }}/source-tree.txt
           if-no-files-found: error
           retention-days: 14
 
   publish:
     name: Publish GitHub Release
     # 태그를 올렸을 때만 릴리즈를 만듭니다. PR에서는 건너뜁니다.
-    if: github.event_name == 'push'
-    needs: build
+    if: ${{ !cancelled() && github.event_name == 'push' && (needs.reuse.outputs.found == 'true' || needs.build.result == 'success') }}
+    needs: [reuse, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -350,10 +405,10 @@ jobs:
       - name: Create or update the release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.build.outputs.tag }}
-          APP_VERSION: ${{ needs.build.outputs.version }}
-          IPA_NAME: ${{ needs.build.outputs.ipa_name }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
+          APP_VERSION="${RELEASE_TAG#v}"
+          IPA_NAME="CloudVault-$APP_VERSION.ipa"
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" \
               "release/$IPA_NAME" release/sidestore-source.json \
