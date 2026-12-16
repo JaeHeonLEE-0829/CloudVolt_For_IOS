@@ -240,6 +240,7 @@ extension AppServiceIntegration {
         previewFileTask = nil
         Self.removePreviewFiles()
         Self.removePhotoExportFiles()
+        Self.removeArchiveFiles()
     }
 }
 

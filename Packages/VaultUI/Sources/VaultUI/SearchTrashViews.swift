@@ -467,11 +467,6 @@ struct VaultMoreView: View {
             }
             Section {
                 NavigationLink {
-                    ArchiveExtractView()
-                } label: {
-                    Label("압축 해제", systemImage: "archivebox")
-                }
-                NavigationLink {
                     IntegrityVerifyView()
                 } label: {
                     Label("무결성 검증", systemImage: "checkmark.shield")

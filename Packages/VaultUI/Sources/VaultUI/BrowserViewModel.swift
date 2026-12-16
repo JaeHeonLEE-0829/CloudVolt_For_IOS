@@ -53,6 +53,8 @@ public struct BrowserActions: Sendable {
     public var download: (@Sendable (_ items: [VaultBrowserItem]) async throws -> String?)?
     /// 기기의 파일이나 사진을 골라 보관함 폴더로 올립니다(선택). 없으면 메뉴를 숨깁니다.
     public var upload: (@Sendable (_ source: UploadSource, _ folderPath: String) async throws -> Void)?
+    /// 압축 파일을 풀어 같은 폴더에 올립니다(선택). 없으면 메뉴를 숨깁니다.
+    public var archiveExtract: ArchiveExtractActions?
     /// 실제 보관함에 연결된 액션인지 여부입니다.
     public var isLiveDataSource: Bool
     public var createFolder: @Sendable (_ name: String, _ parentPath: String) async throws -> VaultBrowserItem

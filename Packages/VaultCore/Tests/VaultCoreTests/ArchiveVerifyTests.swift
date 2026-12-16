@@ -284,22 +284,42 @@ final class ArchiveExtractPlannerTests: XCTestCase {
             entries: [
                 entry("앨범", isDirectory: true, size: 0, compressed: 0),
                 entry("앨범/a.jpg", size: 300),
-                entry("앨범/b.jpg", size: 200),
-            ]
+                entry("앨범/여름/b.jpg", size: 200),
+                entry("앨범/빈 폴더/", isDirectory: true, size: 0, compressed: 0),
+            ],
+            options: ArchiveExtractOptions(conflictPolicy: .keepBoth),
+            existingNames: ["앨범"]
         )
-        let batch = ArchiveExtractPlanner.makeUploadBatch(
+        XCTAssertEqual(plan.folderPaths, ["앨범 (1)", "앨범 (1)/여름", "앨범 (1)/빈 폴더"])
+
+        let staged = [
+            "앨범 (1)/a.jpg": StagedUploadFile(name: "a.jpg", reference: "ref-a", byteCount: 300),
+            "앨범 (1)/여름/b.jpg": StagedUploadFile(name: "b.jpg", reference: "ref-b", byteCount: 200),
+        ]
+        let batch = try ArchiveExtractPlanner.makeUploadBatch(
             plan: plan,
-            batchID: "batch-1",
-            destinationParentID: "parent-1"
+            folderPath: "/여행",
+            stagedFiles: staged,
+            folderIDs: ["": "root", "앨범 (1)": "album", "앨범 (1)/여름": "summer"]
         )
-        XCTAssertEqual(batch.id, "batch-1")
         XCTAssertEqual(batch.direction, .upload)
-        XCTAssertEqual(batch.items.count, 2)
-        XCTAssertEqual(batch.items.first?.relativePath, "앨범/a.jpg")
-        XCTAssertEqual(batch.items.first?.name, "a.jpg")
-        XCTAssertEqual(batch.items.first?.totalBytes, 300)
-        XCTAssertEqual(batch.items.first?.destinationParentID, "parent-1")
-        XCTAssertTrue(batch.items.allSatisfy { !$0.isDirectory })
+        XCTAssertEqual(batch.destinationDisplay, "보관함 › 여행")
+        XCTAssertEqual(batch.items.map(\.name), ["a.jpg", "b.jpg"])
+        XCTAssertEqual(batch.items.map(\.sourceReference), ["ref-a", "ref-b"])
+        XCTAssertEqual(batch.items.map(\.destinationParentID), ["album", "summer"])
+        XCTAssertEqual(batch.items.map(\.totalBytes), [300, 200])
+
+        // 폴더를 못 만든 파일을 Drive 맨 위에 올리면 안 됩니다.
+        XCTAssertThrowsError(
+            try ArchiveExtractPlanner.makeUploadBatch(
+                plan: plan,
+                folderPath: "/여행",
+                stagedFiles: staged,
+                folderIDs: ["": "root", "앨범 (1)": "album"]
+            )
+        ) { error in
+            XCTAssertEqual(error as? ArchiveExtractError, .uploadNotPrepared)
+        }
     }
 
     func testEncryptedEntriesWarn() throws {

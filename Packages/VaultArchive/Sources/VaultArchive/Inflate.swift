@@ -14,43 +14,44 @@ public enum Inflate {
         _ data: Data,
         maxOutputBytes: Int = defaultMaxOutputBytes
     ) throws -> Data {
-        try Data(decompress(bytes: [UInt8](data), maxOutputBytes: maxOutputBytes).output)
+        var output = Data()
+        _ = try decompress(data, maxOutputBytes: maxOutputBytes) { output.append(contentsOf: $0) }
+        return output
     }
 
-    /// 해제 결과와 소비한 입력 바이트 수(바이트 경계로 올림).
-    /// GZIP처럼 DEFLATE 스트림 뒤에 트레일러가 붙는 포맷에서 쓴다.
+    /// 푼 내용을 조각으로 나눠 `sink`에 넘기고, 소비한 입력 바이트 수(바이트 경계로 올림)를 돌려준다.
+    /// 입력이 mmap된 파일이면 항목이 커도 메모리는 몇 MiB만 쓴다.
     static func decompress(
-        bytes: [UInt8],
-        maxOutputBytes: Int
-    ) throws -> (output: [UInt8], consumedBytes: Int) {
-        var decoder = Decoder(bytes: bytes, maxOutputBytes: maxOutputBytes)
-        let output = try decoder.run()
-        return (output, decoder.consumedBytes)
+        _ data: Data,
+        maxOutputBytes: Int,
+        sink: @escaping ([UInt8]) throws -> Void
+    ) throws -> Int {
+        var decoder = Decoder(data: data, maxOutputBytes: maxOutputBytes, sink: sink)
+        try decoder.run()
+        return decoder.consumedBytes
     }
 }
 
 private struct BitReader {
-    let bytes: [UInt8]
-    private(set) var byteIndex = 0
+    private var input: ChunkedByteReader
     private var bitBuffer: UInt32 = 0
     private var bitCount = 0
 
-    init(bytes: [UInt8]) {
-        self.bytes = bytes
+    init(data: Data) {
+        input = ChunkedByteReader(data: data)
     }
 
     /// 지금까지 소비한 바이트 수(읽다 만 바이트 포함, 버퍼에 남은 비트 제외).
     var consumedBytes: Int {
-        byteIndex - bitCount / 8
+        input.offset - bitCount / 8
     }
 
     mutating func readBits(_ count: Int) throws -> Int {
         while bitCount < count {
-            guard byteIndex < bytes.count else {
+            guard let byte = input.next() else {
                 throw ArchiveError.truncated("DEFLATE 스트림이 중간에 끝났습니다.")
             }
-            bitBuffer |= UInt32(bytes[byteIndex]) << UInt32(bitCount)
-            byteIndex += 1
+            bitBuffer |= UInt32(byte) << UInt32(bitCount)
             bitCount += 8
         }
         let value = Int(bitBuffer & ((1 << UInt32(count)) - 1))
@@ -73,11 +74,10 @@ private struct BitReader {
             bitCount -= 8
             return value
         }
-        guard byteIndex < bytes.count else {
+        guard let byte = input.next() else {
             throw ArchiveError.truncated("DEFLATE stored 블록이 중간에 끝났습니다.")
         }
-        defer { byteIndex += 1 }
-        return bytes[byteIndex]
+        return byte
     }
 }
 
@@ -152,18 +152,36 @@ private struct HuffmanDecoder {
 }
 
 private struct Decoder {
+    /// DEFLATE가 되돌아볼 수 있는 최대 거리(32KiB). 이만큼은 넘기지 않고 남겨 둔다.
+    private static let windowByteCount = 32_768
+    private static let flushByteCount = 1_024 * 1_024
+
     var reader: BitReader
     let maxOutputBytes: Int
-    var output: [UInt8] = []
+    let sink: ([UInt8]) throws -> Void
+    /// 아직 넘기지 않은 출력. 앞부분은 창 참조에 쓴다.
+    private var output: [UInt8] = []
+    private var flushedByteCount = 0
 
-    init(bytes: [UInt8], maxOutputBytes: Int) {
-        reader = BitReader(bytes: bytes)
+    init(data: Data, maxOutputBytes: Int, sink: @escaping ([UInt8]) throws -> Void) {
+        reader = BitReader(data: data)
         self.maxOutputBytes = maxOutputBytes
+        self.sink = sink
     }
 
     var consumedBytes: Int { reader.consumedBytes }
 
-    mutating func run() throws -> [UInt8] {
+    private var totalByteCount: Int { flushedByteCount + output.count }
+
+    private mutating func flushIfNeeded() throws {
+        guard output.count >= Self.flushByteCount else { return }
+        let count = output.count - Self.windowByteCount
+        try sink(Array(output[..<count]))
+        output.removeFirst(count)
+        flushedByteCount += count
+    }
+
+    mutating func run() throws {
         while true {
             let isFinal = try reader.readBits(1) == 1
             let blockType = try reader.readBits(2)
@@ -179,15 +197,19 @@ private struct Decoder {
             default:
                 throw ArchiveError.corrupt("예약된 DEFLATE 블록 형식을 만났습니다.")
             }
-            if isFinal { return output }
+            if isFinal {
+                try sink(output)
+                return
+            }
         }
     }
 
     private mutating func appendByte(_ byte: UInt8) throws {
-        guard output.count < maxOutputBytes else {
+        guard totalByteCount < maxOutputBytes else {
             throw ArchiveError.outputTooLarge(limitBytes: maxOutputBytes)
         }
         output.append(byte)
+        try flushIfNeeded()
     }
 
     private mutating func decodeStoredBlock() throws {
@@ -201,12 +223,13 @@ private struct Decoder {
         guard length == (complement ^ 0xFFFF) else {
             throw ArchiveError.corrupt("stored 블록 길이 검사가 실패했습니다.")
         }
-        guard output.count + length <= maxOutputBytes else {
+        guard totalByteCount + length <= maxOutputBytes else {
             throw ArchiveError.outputTooLarge(limitBytes: maxOutputBytes)
         }
         for _ in 0 ..< length {
             try output.append(reader.readAlignedByte())
         }
+        try flushIfNeeded()
     }
 
     private static func fixedDecoders() throws -> (HuffmanDecoder, HuffmanDecoder) {
@@ -338,7 +361,7 @@ private struct Decoder {
                 guard distanceValue <= output.count else {
                     throw ArchiveError.corrupt("창 참조가 출력 시작보다 앞을 가리킵니다.")
                 }
-                guard output.count + length <= maxOutputBytes else {
+                guard totalByteCount + length <= maxOutputBytes else {
                     throw ArchiveError.outputTooLarge(limitBytes: maxOutputBytes)
                 }
                 var sourceIndex = output.count - distanceValue
@@ -346,6 +369,7 @@ private struct Decoder {
                     output.append(output[sourceIndex])
                     sourceIndex += 1
                 }
+                try flushIfNeeded()
             default:
                 throw ArchiveError.corrupt("리터럴/길이 심볼이 범위를 벗어났습니다.")
             }

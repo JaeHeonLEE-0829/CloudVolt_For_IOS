@@ -162,6 +162,7 @@ extension AppServiceIntegration {
         actions.upload = { [weak self] source, path in
             try await self?.startUpload(source, folderPath: path, service: service)
         }
+        actions.archiveExtract = makeArchiveExtractActions(service: service)
         return actions
     }
 

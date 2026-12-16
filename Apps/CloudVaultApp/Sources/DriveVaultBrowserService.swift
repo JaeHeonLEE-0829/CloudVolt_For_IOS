@@ -112,6 +112,43 @@ actor DriveVaultBrowserService {
         return item
     }
 
+    /// 압축 파일 안의 폴더 구조를 새로 만들고, 상대 경로별 Drive ID를 돌려줍니다.
+    ///
+    /// `paths`는 상위 폴더가 먼저 와야 합니다. 빈 문자열은 `parentID` 폴더입니다.
+    /// 방금 만든 폴더는 목록 조회에 늦게 나올 수 있어 경로 대신 ID로 이어 만듭니다.
+    func createFolders(
+        _ paths: [String],
+        parentID: String,
+        parentPath: String,
+        onCreated: @Sendable (Int) async -> Void
+    ) async throws -> [String: String] {
+        let client = try await makeClient()
+        let crypt = try await makeCrypt()
+        var folderIDs = ["": parentID]
+        for (index, path) in paths.enumerated() {
+            try Task.checkCancellation()
+            let name = (path as NSString).lastPathComponent
+            guard let folderID = folderIDs[(path as NSString).deletingLastPathComponent] else {
+                throw AppServiceError.vaultFolderNotFound
+            }
+            let created = try await client.createFolder(
+                name: crypt.encryptName(name.precomposedStringWithCanonicalMapping),
+                parentID: folderID
+            )
+            folderIDs[path] = created.id
+            cachedItems.append(VaultBrowserItem(
+                id: created.id,
+                name: name,
+                isDirectory: true,
+                modifiedAt: created.modifiedTime,
+                parentID: folderID,
+                path: VaultPath.normalized(parentPath + "/" + path)
+            ))
+            await onCreated(index + 1)
+        }
+        return folderIDs
+    }
+
     func rename(item: VaultBrowserItem, newName: String) async throws -> VaultBrowserItem {
         let client = try await makeClient()
         let crypt = try await makeCrypt()

@@ -16,11 +16,22 @@ public enum BZip2 {
         _ data: Data,
         maxOutputBytes: Int = defaultMaxOutputBytes
     ) throws -> Data {
+        var output = Data()
+        try decompress(data, maxOutputBytes: maxOutputBytes) { output.append(contentsOf: $0) }
+        return output
+    }
+
+    /// 푼 내용을 블록마다 `sink`에 넘긴다.
+    static func decompress(
+        _ data: Data,
+        maxOutputBytes: Int,
+        sink: ([UInt8]) throws -> Void
+    ) throws {
         guard maxOutputBytes >= 0 else {
             throw ArchiveError.outputTooLarge(limitBytes: maxOutputBytes)
         }
-        var decoder = Decoder(bytes: [UInt8](data), maxOutputBytes: maxOutputBytes)
-        return try Data(decoder.run())
+        var decoder = Decoder(bytes: data.zeroBased, maxOutputBytes: maxOutputBytes)
+        try decoder.run(sink: sink)
     }
 
     /// BZIP2 전용 CRC-32(다항식 0x04C11DB7, MSB 우선, 반전 없음).
@@ -47,28 +58,25 @@ public enum BZip2 {
 
 /// MSB 우선 비트 리더. BZIP2 비트 스트림은 최상위 비트부터 읽는다.
 private struct BitReader {
-    let bytes: [UInt8]
-    private(set) var byteIndex: Int
+    private var input: ChunkedByteReader
     private var bitBuffer: UInt64 = 0
     private var bitCount = 0
 
-    init(bytes: [UInt8], startIndex: Int) {
-        self.bytes = bytes
-        byteIndex = startIndex
+    init(data: Data, startIndex: Int) {
+        input = ChunkedByteReader(data: data, offset: startIndex)
     }
 
     /// 바이트 경계 정렬 후 다음 스트림이 시작되는 바이트 인덱스.
     var nextByteIndex: Int {
-        byteIndex - bitCount / 8
+        input.offset - bitCount / 8
     }
 
     mutating func readBits(_ count: Int) throws -> UInt64 {
         while bitCount < count {
-            guard byteIndex < bytes.count else {
+            guard let byte = input.next() else {
                 throw ArchiveError.truncated("BZIP2 스트림이 중간에 끝났습니다.")
             }
-            bitBuffer = (bitBuffer << 8) | UInt64(bytes[byteIndex])
-            byteIndex += 1
+            bitBuffer = (bitBuffer << 8) | UInt64(byte)
             bitCount += 8
         }
         let shift = bitCount - count
@@ -183,14 +191,14 @@ private struct SymbolSource {
 }
 
 private struct Decoder {
-    let bytes: [UInt8]
+    let bytes: Data
     let maxOutputBytes: Int
-    var output: [UInt8] = []
+    var outputByteCount = 0
 
     private static let blockMagic: UInt64 = 0x3141_5926_5359
     private static let endMagic: UInt64 = 0x1772_4538_5090
 
-    mutating func run() throws -> [UInt8] {
+    mutating func run(sink: ([UInt8]) throws -> Void) throws {
         var offset = 0
         while true {
             guard bytes.count - offset >= 4 else {
@@ -206,7 +214,7 @@ private struct Decoder {
                 throw ArchiveError.corrupt("BZIP2 블록 크기 숫자가 올바르지 않습니다.")
             }
             let blockSize = Int(level - 0x30) * 100_000
-            var reader = BitReader(bytes: bytes, startIndex: offset + 4)
+            var reader = BitReader(data: bytes, startIndex: offset + 4)
             var combinedCRC: UInt32 = 0
             while true {
                 let magic = try reader.readBits(48)
@@ -232,12 +240,13 @@ private struct Decoder {
                     )
                 }
                 combinedCRC = ((combinedCRC << 1) | (combinedCRC >> 31)) ^ blockCRC
-                output.append(contentsOf: blockOutput)
+                outputByteCount += blockOutput.count
+                try sink(blockOutput)
             }
             reader.alignToByteBoundary()
             offset = reader.nextByteIndex
             if offset >= bytes.count {
-                return output
+                return
             }
             // 뒤에 데이터가 남으면 연결된 다음 스트림으로 본다.
             // 헤더 검사를 통과하지 못하면 손상으로 처리한다.
@@ -389,7 +398,7 @@ private struct Decoder {
             nextPosition[Int(byte)] += 1
         }
 
-        let remainingLimit = maxOutputBytes - output.count
+        let remainingLimit = maxOutputBytes - outputByteCount
         var result: [UInt8] = []
         var lastByte: UInt8?
         var runCount = 0

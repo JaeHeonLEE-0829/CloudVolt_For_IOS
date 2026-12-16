@@ -36,6 +36,8 @@ struct BrowserContentView: View {
     @State var showsSearch = false
     @State var showsMediaViewer = false
     @State var destinationRequest: MoveDestinationRequest?
+    /// 압축 풀기 시트를 연 압축 파일입니다.
+    @State var archiveTarget: VaultBrowserItem?
     /// 화면에 보이는 항목 위치입니다. 스크롤마다 바뀌므로 화면을 다시
     /// 그리지 않도록 참조 상자에 담습니다(이슈 #12).
     @State var itemFrames = BrowserItemFrameBox()
@@ -61,6 +63,11 @@ struct BrowserContentView: View {
             content
                 // 마지막 줄이 재생 막대에 가리지 않게 합니다.
                 .contentMargins(.bottom, mediaViewModel.music.currentItem == nil ? 0 : 72, for: .scrollContent)
+                .sheet(item: $archiveTarget, onDismiss: refreshAfterExtract) { item in
+                    if let actions = viewModel.actions.archiveExtract {
+                        ArchiveExtractView(item: item, actions: actions)
+                    }
+                }
         }
         .navigationTitle(VaultPath.lastComponent(of: viewModel.currentPath))
         .task {
@@ -174,6 +181,11 @@ struct BrowserContentView: View {
         } message: {
             Text(viewModel.downloadNotice ?? "")
         }
+    }
+
+    /// 압축을 풀며 만든 새 폴더가 바로 보이게 합니다.
+    func refreshAfterExtract() {
+        Task { await viewModel.refreshCurrentFolder() }
     }
 
     var downloadNoticePresented: Binding<Bool> {

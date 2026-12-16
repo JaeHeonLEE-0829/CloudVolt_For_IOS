@@ -1,4 +1,4 @@
-// swiftlint:disable file_length cyclomatic_complexity function_body_length large_tuple optional_data_string_conversion opening_brace
+// swiftlint:disable file_length cyclomatic_complexity function_body_length optional_data_string_conversion opening_brace
 import Foundation
 
 /// ZIP/TAR/GZIP/TAR.GZ/BZIP2/TAR.BZ2 목록·추출을 담당하는 자체 엔진.
@@ -9,6 +9,12 @@ import Foundation
 /// `ArchiveError.passwordRequired`로 알리고, 비밀번호 평문이
 /// 오류·로그에 남을 경로 자체를 만들지 않는다.
 public struct ArchiveReader: ArchiveEngineProviding {
+    /// 목록과 업로드 큐가 감당할 수 있는 항목 수의 상한.
+    static let maxEntryCount = 10_000
+    static let tooManyEntries = ArchiveError.unsupportedFeature(
+        "항목이 \(maxEntryCount)개를 넘는 압축 파일"
+    )
+
     /// 항목 하나(또는 GZIP 전체)를 풀 때 허용하는 최대 출력 바이트.
     public var maxOutputBytes: Int
 
@@ -178,22 +184,22 @@ public struct ArchiveReader: ArchiveEngineProviding {
         case .tar:
             return try TarParser.parse(data: data, nameEncoding: nameEncoding)
         case .gzip:
-            let gzip = try GzipParser.parse(
-                data: data, maxOutputBytes: maxOutputBytes
-            )
-            let entryName = gzip.fileName ?? Self.gzipEntryName(fileName: fileName)
+            var contents = Data()
+            let gzip = try GzipParser.decompress(
+                data, maxOutputBytes: maxOutputBytes
+            ) { contents.append(contentsOf: $0) }
             let entry = ArchiveEntry(
-                path: entryName,
-                size: UInt64(gzip.uncompressedSizeHint),
+                path: gzip.fileName ?? Self.gzipEntryName(fileName: fileName),
+                size: UInt64(contents.count),
                 compressedSize: UInt64(data.count),
                 crc32: gzip.crc32
             )
-            return [ParsedEntry(entry: entry, payload: .gzip(gzip))]
+            return [ParsedEntry(entry: entry, payload: .inline(contents))]
         case .tarGzip:
-            let gzip = try GzipParser.parse(
-                data: data, maxOutputBytes: maxOutputBytes
-            )
-            let tarData = try gzip.decompress(maxOutputBytes: maxOutputBytes)
+            var tarData = Data()
+            _ = try GzipParser.decompress(
+                data, maxOutputBytes: maxOutputBytes
+            ) { tarData.append(contentsOf: $0) }
             return try Self.tarEntries(
                 tarData: tarData, nameEncoding: nameEncoding
             )
@@ -238,13 +244,13 @@ public struct ArchiveReader: ArchiveEngineProviding {
             }
     }
 
-    private static func gzipEntryName(fileName: String) -> String {
+    static func gzipEntryName(fileName: String) -> String {
         singleFileEntryName(
             fileName: fileName, suffixes: [".gz", ".gzip", ".tgz"]
         )
     }
 
-    private static func singleFileEntryName(
+    static func singleFileEntryName(
         fileName: String,
         suffixes: [String]
     ) -> String {
@@ -259,15 +265,15 @@ public struct ArchiveReader: ArchiveEngineProviding {
     private func extract(_ parsed: ParsedEntry, from data: Data) throws -> Data {
         switch parsed.payload {
         case let .zip(zip):
-            return try ZipParser.extract(
+            var output = Data()
+            try ZipParser.extract(
                 zip, entry: parsed.entry, from: data, maxOutputBytes: maxOutputBytes
-            )
+            ) { output.append(contentsOf: $0) }
+            return output
         case let .tar(range):
             return try TarParser.entryData(
                 ParsedEntry(entry: parsed.entry, payload: .tar(range)), from: data
             )
-        case let .gzip(gzip):
-            return try gzip.decompress(maxOutputBytes: maxOutputBytes)
         case let .inline(contents):
             if parsed.entry.isSymlink || parsed.entry.isHardLink {
                 throw ArchiveError.linkBlocked(entryPath: parsed.entry.path)
@@ -285,7 +291,6 @@ struct ParsedEntry {
     enum Payload {
         case zip(ZipEntryInfo)
         case tar(Range<Int>)
-        case gzip(GzipArchive)
         case inline(Data?)
     }
 
@@ -304,17 +309,18 @@ struct ZipEntryInfo {
 // MARK: - 바이트 읽기 도우미
 
 struct ByteReader {
-    let bytes: [UInt8]
+    /// 첫 인덱스가 0이어야 한다.
+    let bytes: Data
 
     func u16(at offset: Int) throws -> UInt16 {
-        guard offset >= 0, offset + 2 <= bytes.count else {
+        guard offset >= 0, offset <= bytes.count - 2 else {
             throw ArchiveError.truncated("헤더가 중간에 잘렸습니다.")
         }
         return UInt16(bytes[offset]) | (UInt16(bytes[offset + 1]) << 8)
     }
 
     func u32(at offset: Int) throws -> UInt32 {
-        guard offset >= 0, offset + 4 <= bytes.count else {
+        guard offset >= 0, offset <= bytes.count - 4 else {
             throw ArchiveError.truncated("헤더가 중간에 잘렸습니다.")
         }
         return UInt32(bytes[offset])
@@ -330,7 +336,7 @@ struct ByteReader {
     }
 
     func slice(at offset: Int, count: Int) throws -> [UInt8] {
-        guard offset >= 0, count >= 0, offset + count <= bytes.count else {
+        guard offset >= 0, count >= 0, offset <= bytes.count - count else {
             throw ArchiveError.truncated("데이터가 중간에 잘렸습니다.")
         }
         return Array(bytes[offset ..< (offset + count)])
@@ -344,9 +350,11 @@ enum ZipParser {
         data: Data,
         nameEncoding: ArchiveNameEncodingChoice
     ) throws -> [ParsedEntry] {
-        let bytes = [UInt8](data)
-        let reader = ByteReader(bytes: bytes)
+        let reader = ByteReader(bytes: data.zeroBased)
         let directory = try locateCentralDirectory(reader: reader)
+        guard directory.count <= ArchiveReader.maxEntryCount else {
+            throw ArchiveReader.tooManyEntries
+        }
 
         var entries: [ParsedEntry] = []
         var offset = directory.offset
@@ -374,7 +382,7 @@ enum ZipParser {
             // ZIP64 extra(0x0001): 0xFFFFFFFF인 필드만 순서대로 채운다.
             var isAES = false
             var extraOffset = 0
-            let extraReader = ByteReader(bytes: extra)
+            let extraReader = ByteReader(bytes: Data(extra))
             while extraOffset + 4 <= extra.count {
                 let tag = try extraReader.u16(at: extraOffset)
                 let length = try Int(extraReader.u16(at: extraOffset + 2))
@@ -524,8 +532,9 @@ enum ZipParser {
         _ info: ZipEntryInfo,
         entry: ArchiveEntry,
         from data: Data,
-        maxOutputBytes: Int
-    ) throws -> Data {
+        maxOutputBytes: Int,
+        sink: @escaping ([UInt8]) throws -> Void
+    ) throws {
         if entry.isSymlink || entry.isHardLink {
             throw ArchiveError.linkBlocked(entryPath: entry.path)
         }
@@ -533,12 +542,12 @@ enum ZipParser {
             throw ArchiveError.passwordRequired(entryPath: entry.path)
         }
         if entry.isDirectory {
-            return Data()
+            return
         }
         guard entry.size <= UInt64(maxOutputBytes) else {
             throw ArchiveError.outputTooLarge(limitBytes: maxOutputBytes)
         }
-        let bytes = [UInt8](data)
+        let bytes = data.zeroBased
         let reader = ByteReader(bytes: bytes)
         guard info.localHeaderOffset <= UInt64(Int.max) else {
             throw ArchiveError.corrupt("로컬 헤더 오프셋이 범위를 벗어났습니다.")
@@ -552,48 +561,52 @@ enum ZipParser {
         let dataStart = local + 30 + localNameLength + localExtraLength
         // 데이터 디스크립터 플래그(bit 3)가 있어도 중앙 디렉터리의
         // 압축 크기가 권위 있는 값이므로 그대로 슬라이스한다.
-        guard info.compressedSize <= UInt64(Int.max) else {
-            throw ArchiveError.corrupt("압축 크기가 범위를 벗어났습니다.")
+        guard dataStart <= bytes.count, info.compressedSize <= UInt64(bytes.count - dataStart) else {
+            throw ArchiveError.truncated("데이터가 중간에 잘렸습니다.")
         }
-        let compressed = try reader.slice(
-            at: dataStart, count: Int(info.compressedSize)
-        )
+        let range = dataStart ..< dataStart + Int(info.compressedSize)
 
-        let output: [UInt8]
+        var byteCount: UInt64 = 0
+        var crc: UInt32 = 0xFFFF_FFFF
+        let checkedSink: ([UInt8]) throws -> Void = { chunk in
+            byteCount += UInt64(chunk.count)
+            crc = ArchiveCRC32.update(crc, with: chunk)
+            try sink(chunk)
+        }
         switch info.method {
         case 0:
-            output = compressed
+            try bytes.forEachChunk(in: range, checkedSink)
         case 8:
-            output = try Inflate.decompress(
-                bytes: compressed, maxOutputBytes: Int(entry.size)
-            ).output
+            _ = try Inflate.decompress(
+                bytes[range], maxOutputBytes: Int(entry.size), sink: checkedSink
+            )
         default:
             throw ArchiveError.unsupportedCompressionMethod(
                 method: info.method, entryPath: entry.path
             )
         }
-        guard UInt64(output.count) == entry.size else {
+        guard byteCount == entry.size else {
             throw ArchiveError.corrupt(
                 "'\(entry.path)' 항목의 해제 크기가 헤더와 다릅니다."
             )
         }
-        if let expectedCRC = entry.crc32,
-           ArchiveCRC32.checksum(output) != expectedCRC
-        {
+        if let expectedCRC = entry.crc32, crc ^ 0xFFFF_FFFF != expectedCRC {
             throw ArchiveError.crcMismatch(entryPath: entry.path)
         }
-        return Data(output)
     }
 }
 
 // MARK: - TAR
 
 enum TarParser {
+    /// 긴 이름·pax 헤더의 상한. 조작된 크기로 메모리를 크게 잡지 않게 한다.
+    private static let maxMetadataBytes: UInt64 = 1_024 * 1_024
+
     static func parse(
         data: Data,
         nameEncoding: ArchiveNameEncodingChoice
     ) throws -> [ParsedEntry] {
-        let bytes = [UInt8](data)
+        let bytes = data.zeroBased
         var entries: [ParsedEntry] = []
         var offset = 0
         var pendingLongName: [UInt8]?
@@ -644,6 +657,10 @@ enum TarParser {
                 throw ArchiveError.truncated("TAR 항목 데이터가 잘렸습니다.")
             }
             let contentRange = dataStart ..< (dataStart + Int(size))
+            let isMetadata = [UInt8(ascii: "L"), UInt8(ascii: "K"), UInt8(ascii: "x")].contains(typeFlag)
+            guard !isMetadata || size <= maxMetadataBytes else {
+                throw ArchiveError.corrupt("TAR 확장 헤더가 너무 큽니다.")
+            }
 
             switch typeFlag {
             case UInt8(ascii: "L"):
@@ -692,6 +709,9 @@ enum TarParser {
                     linkTarget: linkTarget
                 )
                 entries.append(ParsedEntry(entry: entry, payload: .tar(contentRange)))
+                guard entries.count <= ArchiveReader.maxEntryCount else {
+                    throw ArchiveReader.tooManyEntries
+                }
                 pendingLongName = nil
                 pendingLongLink = nil
                 pendingPaxPath = nil
@@ -713,7 +733,7 @@ enum TarParser {
         guard case let .tar(range) = parsed.payload else {
             throw ArchiveError.corrupt("TAR 항목 데이터가 없습니다.")
         }
-        let bytes = [UInt8](data)
+        let bytes = data.zeroBased
         guard range.upperBound <= bytes.count else {
             throw ArchiveError.truncated("TAR 항목 데이터가 잘렸습니다.")
         }
@@ -767,7 +787,7 @@ enum TarParser {
                   let length = Int(String(
                       decoding: bytes[index ..< space], as: UTF8.self
                   )),
-                  length > 0, index + length <= bytes.count
+                  length <= bytes.count - index, index + length > space
             else { break }
             let record = Array(bytes[(space + 1) ..< (index + length)])
             // 끝의 개행을 뗀다.
@@ -785,45 +805,18 @@ enum TarParser {
 
 // MARK: - GZIP
 
-struct GzipArchive {
-    var fileName: String?
-    var crc32: UInt32
-    /// ISIZE(해제 크기의 하위 32비트). 목록 표시용 힌트다.
-    var uncompressedSizeHint: UInt32
-    /// 멤버별 (DEFLATE 스트림, CRC, ISIZE).
-    var members: [(stream: [UInt8], crc32: UInt32, isize: UInt32)]
-
-    func decompress(maxOutputBytes: Int) throws -> Data {
-        var output: [UInt8] = []
-        for member in members {
-            let remaining = maxOutputBytes - output.count
-            guard remaining >= 0 else {
-                throw ArchiveError.outputTooLarge(limitBytes: maxOutputBytes)
-            }
-            let memberOutput = try Inflate.decompress(
-                bytes: member.stream, maxOutputBytes: remaining
-            ).output
-            guard ArchiveCRC32.checksum(memberOutput) == member.crc32 else {
-                throw ArchiveError.crcMismatch(entryPath: fileName ?? "GZIP 데이터")
-            }
-            guard UInt32(truncatingIfNeeded: memberOutput.count) == member.isize else {
-                throw ArchiveError.corrupt("GZIP 해제 크기가 ISIZE와 다릅니다.")
-            }
-            output.append(contentsOf: memberOutput)
-        }
-        return Data(output)
-    }
-}
-
 enum GzipParser {
-    /// 헤더와 트레일러를 파싱한다. 실제 해제는 `GzipArchive.decompress`에서
-    /// CRC/ISIZE 검증과 함께 수행한다. 다중 멤버를 지원한다.
-    static func parse(data: Data, maxOutputBytes: Int) throws -> GzipArchive {
-        let bytes = [UInt8](data)
+    /// 멤버를 차례로 풀어 `sink`에 넘기며 CRC/ISIZE를 확인한다.
+    /// 첫 멤버의 파일명과 마지막 멤버의 CRC를 돌려준다.
+    static func decompress(
+        _ data: Data,
+        maxOutputBytes: Int,
+        sink: @escaping ([UInt8]) throws -> Void
+    ) throws -> (fileName: String?, crc32: UInt32) {
+        let bytes = data.zeroBased
         var offset = 0
         var fileName: String?
-        var members: [(stream: [UInt8], crc32: UInt32, isize: UInt32)] = []
-        var totalHint: UInt64 = 0
+        var totalByteCount = 0
         var lastCRC: UInt32 = 0
 
         while offset < bytes.count {
@@ -885,40 +878,37 @@ enum GzipParser {
 
             // DEFLATE 스트림을 실제로 풀어 소비 바이트를 알아야
             // 트레일러 위치와 다음 멤버를 찾을 수 있다.
-            let remaining = maxOutputBytes
-            let result = try Inflate.decompress(
-                bytes: Array(bytes[cursor...]), maxOutputBytes: remaining
-            )
-            let trailer = cursor + result.consumedBytes
+            var memberByteCount = 0
+            var memberCRC: UInt32 = 0xFFFF_FFFF
+            let consumedBytes = try Inflate.decompress(
+                bytes[cursor...], maxOutputBytes: maxOutputBytes - totalByteCount
+            ) { chunk in
+                memberByteCount += chunk.count
+                memberCRC = ArchiveCRC32.update(memberCRC, with: chunk)
+                try sink(chunk)
+            }
+            let trailer = cursor + consumedBytes
             guard trailer + 8 <= bytes.count else {
                 throw ArchiveError.truncated("GZIP 트레일러가 잘렸습니다.")
             }
             let reader = ByteReader(bytes: bytes)
             let crc = try reader.u32(at: trailer)
             let isize = try reader.u32(at: trailer + 4)
-            guard ArchiveCRC32.checksum(result.output) == crc else {
+            guard memberCRC ^ 0xFFFF_FFFF == crc else {
                 throw ArchiveError.crcMismatch(entryPath: fileName ?? "GZIP 데이터")
             }
-            guard UInt32(truncatingIfNeeded: result.output.count) == isize else {
+            guard UInt32(truncatingIfNeeded: memberByteCount) == isize else {
                 throw ArchiveError.corrupt("GZIP 해제 크기가 ISIZE와 다릅니다.")
             }
-            members.append((
-                stream: Array(bytes[cursor ..< trailer]), crc32: crc, isize: isize
-            ))
-            totalHint += UInt64(isize)
+            totalByteCount += memberByteCount
             lastCRC = crc
             offset = trailer + 8
         }
-        guard !members.isEmpty else {
+        guard offset > 0 else {
             throw ArchiveError.truncated("GZIP 데이터가 비어 있습니다.")
         }
-        return GzipArchive(
-            fileName: fileName,
-            crc32: lastCRC,
-            uncompressedSizeHint: UInt32(truncatingIfNeeded: totalHint),
-            members: members
-        )
+        return (fileName, lastCRC)
     }
 }
 
-// swiftlint:enable cyclomatic_complexity function_body_length large_tuple optional_data_string_conversion opening_brace
+// swiftlint:enable cyclomatic_complexity function_body_length optional_data_string_conversion opening_brace
