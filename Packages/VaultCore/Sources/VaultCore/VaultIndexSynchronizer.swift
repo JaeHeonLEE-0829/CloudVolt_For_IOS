@@ -34,6 +34,11 @@ public actor VaultIndexSynchronizer {
     private let makeSource: @Sendable () async throws -> any VaultIndexSource
     private var task: Task<Void, any Error>?
 
+    /// 지금 색인을 맞추고 있는지입니다(진단 리포트용).
+    public var isSyncing: Bool {
+        task != nil
+    }
+
     public init(
         index: VaultNameIndex,
         makeSource: @escaping @Sendable () async throws -> any VaultIndexSource

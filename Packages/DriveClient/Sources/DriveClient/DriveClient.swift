@@ -133,6 +133,8 @@ public struct DriveClient: Sendable {
     let transport: any DriveHTTPTransport
     /// 재시도 대기 실행기입니다. 테스트에서는 기록용으로 교체합니다.
     let sleep: @Sendable (TimeInterval) async throws -> Void
+    /// 최종 실패를 진단 로그에 남길 때 씁니다.
+    let onFailure: (@Sendable (DriveRequestFailure) -> Void)?
 
     public init(
         configuration: DriveClientConfiguration = DriveClientConfiguration(),
@@ -140,12 +142,14 @@ public struct DriveClient: Sendable {
         transport: any DriveHTTPTransport = URLSessionDriveHTTPTransport(),
         sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { seconds in
             try await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
-        }
+        },
+        onFailure: (@Sendable (DriveRequestFailure) -> Void)? = nil
     ) {
         self.configuration = configuration
         self.tokenProvider = tokenProvider
         self.transport = transport
         self.sleep = sleep
+        self.onFailure = onFailure
     }
 
     // MARK: - 목록/메타데이터
@@ -464,9 +468,13 @@ extension DriveClient {
                     body: body,
                     allowedStatusCodes: allowedStatusCodes
                 )
-            } catch let error as DriveError {
-                guard error.isRetryable, attempt < maxAttempts else {
-                    throw error
+            } catch let failure as DriveAttemptFailure {
+                guard let error = failure.error as? DriveError, error.isRetryable, attempt < maxAttempts else {
+                    let kind = failure.kind ?? DriveRequestKind(method: method, url: url)
+                    onFailure?(
+                        DriveRequestFailure(kind: kind, attempts: attempt, error: failure.error, detail: failure.detail)
+                    )
+                    throw failure.error
                 }
                 try await sleep(policy.delay(afterAttempt: attempt, error: error))
             }
@@ -480,7 +488,12 @@ extension DriveClient {
         body: Data?,
         allowedStatusCodes: Set<Int>
     ) async throws -> DriveHTTPResponse {
-        let token = try await tokenProvider.accessToken()
+        let token: String
+        do {
+            token = try await tokenProvider.accessToken()
+        } catch let error where !(error is CancellationError) {
+            throw DriveAttemptFailure(error: error, kind: .token)
+        }
         var allHeaders = headers
         allHeaders["Authorization"] = "Bearer \(token)"
         if allHeaders["Accept"] == nil {
@@ -493,15 +506,21 @@ extension DriveClient {
         } catch is CancellationError {
             throw CancellationError()
         } catch let error as DriveError {
-            throw error
+            throw DriveAttemptFailure(error: error)
         } catch let error as URLError where error.code == .cancelled {
             throw CancellationError()
         } catch {
             // 전송 오류 원문에는 주소 등이 섞일 수 있어 분류만 노출합니다.
-            throw DriveError.classify(transportError: error)
+            throw DriveAttemptFailure(
+                error: DriveError.classify(transportError: error),
+                detail: DriveError.diagnosticDetail(ofTransportError: error)
+            )
         }
         guard allowedStatusCodes.contains(response.statusCode) else {
-            throw DriveError.classify(response: response)
+            throw DriveAttemptFailure(
+                error: DriveError.classify(response: response),
+                detail: DriveError.diagnosticDetail(of: response)
+            )
         }
         return response
     }

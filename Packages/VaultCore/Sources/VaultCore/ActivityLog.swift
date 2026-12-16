@@ -41,16 +41,14 @@ public struct ActivityLogEntry: Codable, Sendable, Equatable {
 
     /// 진단 리포트에 넣는 한 줄 표현입니다.
     public var formattedLine: String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        return "\(formatter.string(from: timestamp)) "
+        "\(timestamp.formatted(.iso8601)) "
             + "[\(category.rawValue)/\(level.rawValue)] \(message)"
     }
 }
 
 /// 크기 상한이 있는 순환 활동 로그 저장소입니다.
 ///
-/// - 앱 컨테이너 안 파일에 JSON으로 남겨 앱을 다시 켜도 유지됩니다.
+/// - 앱 컨테이너 안 파일에 한 줄에 하나씩 JSON으로 덧붙여, 앱을 다시 켜도 유지됩니다.
 ///   App Group이 없어도(재서명 설치 등) 본 앱 로그는 동작하도록
 ///   호출 쪽이 앱 전용 디렉터리 경로를 넘기는 것을 전제합니다.
 /// - 기록 시점에 한 번, 내보낼 때 한 번 더 마스킹합니다.
@@ -63,6 +61,8 @@ public actor ActivityLogStore {
     public static let defaultMaxEntries = 2_000
     /// 기본 보관 바이트 상한입니다(약 1MB).
     public static let defaultMaxBytes = 1_048_576
+    /// 진단 리포트에 넣는 줄 수 상한입니다.
+    public static let reportLineLimit = 1_000
     /// 한 줄 메시지 길이 상한입니다.
     public static let maxMessageLength = 500
 
@@ -71,6 +71,14 @@ public actor ActivityLogStore {
     private let maxBytes: Int
     private let builder = DiagnosticReportBuilder()
     private var entries: [ActivityLogEntry]
+    private var totalBytes: Int
+    /// 파일에 적힌 줄 수와 바이트입니다. `nil`이면 다음 기록 때 파일을 새로 씁니다.
+    private var fileUsage: FileUsage?
+
+    private struct FileUsage {
+        var lines: Int
+        var bytes: Int
+    }
 
     public init(
         fileURL: URL,
@@ -80,7 +88,8 @@ public actor ActivityLogStore {
         self.fileURL = fileURL
         self.maxEntries = max(1, maxEntries)
         self.maxBytes = max(1, maxBytes)
-        entries = Self.loadEntries(from: fileURL)
+        (entries, fileUsage) = Self.load(from: fileURL)
+        totalBytes = entries.reduce(0) { $0 + Self.byteCount(of: $1) }
     }
 
     /// 마스킹을 거쳐 한 줄을 기록하고 파일에 남깁니다.
@@ -99,16 +108,16 @@ public actor ActivityLogStore {
             .replacingOccurrences(of: "\r", with: " ")
         let masked = builder.maskedText(singleLine, secrets: secrets)
         let trimmed = String(masked.prefix(Self.maxMessageLength))
-        entries.append(
-            ActivityLogEntry(
-                timestamp: now,
-                category: category,
-                level: level,
-                message: trimmed
-            )
+        let entry = ActivityLogEntry(
+            timestamp: now,
+            category: category,
+            level: level,
+            message: trimmed
         )
+        entries.append(entry)
+        totalBytes += Self.byteCount(of: entry)
         trimToLimits()
-        persist()
+        persist(entry)
     }
 
     /// 보관 중인 항목 전체를 오래된 순으로 돌려줍니다.
@@ -132,39 +141,82 @@ public actor ActivityLogStore {
     /// 로그를 모두 지웁니다(파일 포함).
     public func clear() {
         entries = []
+        totalBytes = 0
+        fileUsage = nil
         try? FileManager.default.removeItem(at: fileURL)
     }
 
     // MARK: - 내부
 
     private func trimToLimits() {
-        if entries.count > maxEntries {
-            entries.removeFirst(entries.count - maxEntries)
-        }
-        var totalBytes = entries.reduce(0) { $0 + $1.formattedLine.utf8.count + 1 }
-        while totalBytes > maxBytes, entries.count > 1 {
-            totalBytes -= entries[0].formattedLine.utf8.count + 1
-            entries.removeFirst()
+        while entries.count > maxEntries || (totalBytes > maxBytes && entries.count > 1) {
+            totalBytes -= Self.byteCount(of: entries.removeFirst())
         }
     }
 
-    private func persist() {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(entries) else { return }
+    private static func byteCount(of entry: ActivityLogEntry) -> Int {
+        entry.formattedLine.utf8.count + 1
+    }
+
+    /// 새 줄만 덧붙입니다. 파일이 상한의 두 배로 커졌을 때만 전체를 다시 씁니다.
+    ///
+    /// 기록마다 전체를 다시 쓰면 로그가 찼을 때 한 줄에 1MB씩 쓰게 됩니다.
+    private func persist(_ entry: ActivityLogEntry) {
+        let hasRoom = fileUsage.map { $0.lines < maxEntries * 2 && $0.bytes < maxBytes * 2 } ?? false
+        if hasRoom, let line = Self.encoded([entry]), append(line) {
+            fileUsage?.lines += 1
+            fileUsage?.bytes += line.count
+            return
+        }
+        fileUsage = nil
+        guard let data = Self.encoded(entries) else { return }
         let directory = fileURL.deletingLastPathComponent()
         try? FileManager.default.createDirectory(
             at: directory,
             withIntermediateDirectories: true
         )
-        try? data.write(to: fileURL, options: [.atomic])
+        if (try? data.write(to: fileURL, options: [.atomic])) != nil {
+            fileUsage = FileUsage(lines: entries.count, bytes: data.count)
+        }
     }
 
-    private static func loadEntries(from fileURL: URL) -> [ActivityLogEntry] {
-        guard let data = try? Data(contentsOf: fileURL) else { return [] }
+    private func append(_ data: Data) -> Bool {
+        guard let handle = try? FileHandle(forWritingTo: fileURL) else { return false }
+        defer { try? handle.close() }
+        do {
+            try handle.seekToEnd()
+            try handle.write(contentsOf: data)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private static func encoded(_ entries: [ActivityLogEntry]) -> Data? {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys]
+        var data = Data()
+        for entry in entries {
+            guard let line = try? encoder.encode(entry) else { return nil }
+            data.append(line)
+            data.append(UInt8(ascii: "\n"))
+        }
+        return data
+    }
+
+    private static func load(from fileURL: URL) -> ([ActivityLogEntry], FileUsage?) {
+        guard let data = try? Data(contentsOf: fileURL) else { return ([], nil) }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return (try? decoder.decode([ActivityLogEntry].self, from: data)) ?? []
+        // 예전 버전은 배열 하나로 저장했습니다. 다음 기록 때 새 형식으로 바꿉니다.
+        if let entries = try? decoder.decode([ActivityLogEntry].self, from: data) {
+            return (entries, nil)
+        }
+        let lines = data.split(separator: UInt8(ascii: "\n"))
+        let entries = lines.compactMap { try? decoder.decode(ActivityLogEntry.self, from: $0) }
+        // 쓰다가 앱이 꺼져 잘린 줄이 있으면 이어 붙이지 않고 새로 씁니다.
+        let isIntact = entries.count == lines.count && data.last == UInt8(ascii: "\n")
+        return (entries, isIntact ? FileUsage(lines: lines.count, bytes: data.count) : nil)
     }
 }
