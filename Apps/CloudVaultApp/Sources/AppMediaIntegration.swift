@@ -85,11 +85,16 @@ extension AppServiceIntegration {
     // MARK: - 종류별 불러오기
 
     /// 사진 큰 미리보기입니다. 기존 썸네일 경로를 쓰고 결과만 기록합니다.
+    ///
+    /// 갤러리는 옆 장도 미리 그리므로, 동영상이면 재생에 필요한 앞과 끝을 이때 받아 둡니다.
     func viewerImageData(
         for item: VaultBrowserItem,
         renditionPixelSize: Int
     ) async throws -> Data? {
         let started = Date()
+        if item.kind == .video {
+            prewarmStream(for: item)
+        }
         do {
             let data = try await thumbnailData(
                 for: item,
@@ -161,6 +166,13 @@ extension AppServiceIntegration {
         }
     }
 
+    /// 실패해도 재생할 때 다시 받으므로 결과를 기다리거나 알리지 않습니다.
+    private func prewarmStream(for item: VaultBrowserItem) {
+        Task {
+            try? await thumbnailService().blockCachingProvider.prewarm(itemID: item.id)
+        }
+    }
+
     /// 동영상·오디오 스트리밍 URL입니다.
     ///
     /// 열 때마다 프록시 서버를 새로 띄워 토큰과 포트가 바뀝니다. 이전
@@ -169,6 +181,7 @@ extension AppServiceIntegration {
         let started = Date()
         do {
             let service = try await thumbnailService()
+            prewarmStream(for: item)
             cachedStreamServers[item.kind]?.stop()
             let server = LoopbackStreamServer(
                 provider: ReadAheadMediaDataProvider(cache: service.blockCachingProvider)

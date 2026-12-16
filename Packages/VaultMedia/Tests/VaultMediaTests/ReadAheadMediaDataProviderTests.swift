@@ -62,4 +62,18 @@ final class ReadAheadMediaDataProviderTests: XCTestCase {
             (0 ..< Int64(6)).map { $0 * mib }
         )
     }
+
+    func testPrewarmReadsHeadAndTailTogetherAndOnlyOnce() async throws {
+        let base = GatedProvider(fileSize: 6 * mib)
+        let cache = BlockCachingMediaDataProvider(base: base)
+        // 앞 두 블록과 끝 블록이 함께 도착해야 응답합니다.
+        await base.setGate(3)
+
+        try await cache.prewarm(itemID: "item")
+        _ = try await cache.readPlainRange(itemID: "item", range: 0 ..< 2)
+        _ = try await cache.readPlainRange(itemID: "item", range: 5 * mib ..< 5 * mib + 2)
+
+        let reads = await base.readRanges
+        XCTAssertEqual(reads.map(\.lowerBound).sorted(), [0, mib, 5 * mib])
+    }
 }
