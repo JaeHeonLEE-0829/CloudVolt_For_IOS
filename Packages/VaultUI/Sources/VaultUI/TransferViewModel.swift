@@ -328,15 +328,26 @@ public final class TransferViewModel {
         if let lastTransferredBytes, let lastRefreshDate {
             let elapsed = now.timeIntervalSince(lastRefreshDate)
             if elapsed > 0.05, transferred >= lastTransferredBytes {
-                measuredBytesPerSecond = Double(transferred - lastTransferredBytes) / elapsed
+                update(\.measuredBytesPerSecond, to: Double(transferred - lastTransferredBytes) / elapsed)
             }
         }
         lastTransferredBytes = transferred
         lastRefreshDate = now
-        snapshot = newSnapshot
-        statistics = await actions.statistics()
-        etaSeconds = await actions.etaSeconds()
+        update(\.snapshot, to: newSnapshot)
+        await update(\.statistics, to: actions.statistics())
+        await update(\.etaSeconds, to: actions.etaSeconds())
         updateConflictPresentation()
+    }
+
+    /// 값이 바뀔 때만 대입합니다. 폴링이 0.5초마다 돌아, 같은 값을 다시 넣으면
+    /// 전송이 없어도 화면 전체가 계속 다시 그려집니다(이슈 #12).
+    private func update<Value: Equatable>(
+        _ keyPath: ReferenceWritableKeyPath<TransferViewModel, Value>,
+        to value: Value
+    ) {
+        if self[keyPath: keyPath] != value {
+            self[keyPath: keyPath] = value
+        }
     }
 
     /// 0.5초 간격 폴링을 시작합니다. 이미 돌고 있으면 무시합니다.

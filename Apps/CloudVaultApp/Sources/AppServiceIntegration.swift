@@ -148,7 +148,7 @@ final class AppServiceIntegration {
         let password2 = try await secretStore.secret(
             forKey: KeychainKey.vaultPassword2
         ) ?? ""
-        return VaultCrypt(password: password, password2: password2)
+        return await VaultCryptCache.shared.crypt(password: password, password2: password2)
     }
 
     /// 설정 완료 시 보관함 비밀번호를 공유 Keychain에 저장합니다.
@@ -187,6 +187,7 @@ final class AppServiceIntegration {
         cachedNameIndex = nil
         cachedTransferEngineBox = nil
         invalidateMediaViewerState()
+        Task { await VaultCryptCache.shared.clear() }
     }
 
     /// App Group `SharedState` 디렉터리입니다.
@@ -583,16 +584,31 @@ extension AppServiceIntegration {
         defer { folderPickerPresenter = nil }
         return try await presenter.pickFolder()
     }
+}
 
-    /// 보관함 폴더 경로 목록을 Drive에서 조회합니다.
-    ///
-    /// Share 폴더 피커 스냅샷 게시용입니다. 폴더만 재귀 조회합니다.
-    func fetchVaultFolderPaths() async throws -> [String] {
-        let listing = try await DriveVaultListing(
-            client: makeDriveClient(),
-            crypt: makeCrypt()
-        )
-        return try await listing.folderPaths()
+/// 마지막으로 만든 암복호화 코어를 다시 씁니다.
+///
+/// 키 파생(scrypt)은 일부러 무거운 계산이라, 폴더를 열 때마다 되풀이하면
+/// 느려지고 발열이 생깁니다(이슈 #12). 비밀번호가 바뀌면 새로 만듭니다.
+actor VaultCryptCache {
+    static let shared = VaultCryptCache()
+
+    private var cachedPasswords: [String] = []
+    private var cachedCrypt: VaultCrypt?
+
+    func crypt(password: String, password2: String) -> VaultCrypt {
+        if let cachedCrypt, cachedPasswords == [password, password2] {
+            return cachedCrypt
+        }
+        let crypt = VaultCrypt(password: password, password2: password2)
+        cachedPasswords = [password, password2]
+        cachedCrypt = crypt
+        return crypt
+    }
+
+    func clear() {
+        cachedPasswords = []
+        cachedCrypt = nil
     }
 }
 

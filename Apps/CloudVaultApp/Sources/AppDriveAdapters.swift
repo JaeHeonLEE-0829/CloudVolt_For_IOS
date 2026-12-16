@@ -40,16 +40,15 @@ actor DriveMediaDataProvider: MediaDataProvider {
         guard !clamped.isEmpty else {
             return Data()
         }
-        let header = try await header(itemID: itemID, info: info)
         let cipherRange = try VaultCrypt.cipherRange(
             plainOffset: Int(clamped.lowerBound),
             plainLength: Int(clamped.count),
             cipherSize: Int(info.cipherBytes)
         )
-        let segment = try await client.download(
-            fileID: itemID,
-            offset: Int64(cipherRange.lowerBound),
-            length: Int64(cipherRange.count)
+        let (header, segment) = try await downloadCipher(
+            itemID: itemID,
+            range: cipherRange,
+            info: info
         )
         let firstBlock = Int(clamped.lowerBound)
             / VaultCryptoModule.plainChunkByteCount
@@ -73,6 +72,36 @@ actor DriveMediaDataProvider: MediaDataProvider {
         let available = plain.count - inBlockOffset
         let length = min(Int(clamped.count), max(available, 0))
         return plain.subdata(in: inBlockOffset ..< inBlockOffset + length)
+    }
+
+    /// 파일 헤더와 암호문 구간을 내려받습니다.
+    private func downloadCipher(
+        itemID: String,
+        range: Range<Int>,
+        info: ItemInfo
+    ) async throws -> (header: Data, segment: Data) {
+        let headerByteCount = VaultCryptoModule.headerByteCount
+        guard info.header == nil, range.lowerBound == headerByteCount else {
+            let header = try await header(itemID: itemID, info: info)
+            let segment = try await client.download(
+                fileID: itemID,
+                offset: Int64(range.lowerBound),
+                length: Int64(range.count)
+            )
+            return (header, segment)
+        }
+        // 처음부터 읽을 때는 바로 앞의 헤더까지 한 번에 받아 요청을 줄입니다.
+        let combined = try await client.download(
+            fileID: itemID,
+            offset: 0,
+            length: Int64(range.upperBound)
+        )
+        guard combined.count > headerByteCount else {
+            throw DriveError.invalidResponse
+        }
+        let header = combined.subdata(in: 0 ..< headerByteCount)
+        itemInfoCache[itemID]?.header = header
+        return (header, combined.subdata(in: headerByteCount ..< combined.count))
     }
 
     private func itemInfo(itemID: String) async throws -> ItemInfo {
@@ -104,8 +133,8 @@ actor DriveMediaDataProvider: MediaDataProvider {
 
 /// Drive 보관함을 재귀 열거하는 어댑터입니다.
 ///
-/// 전체 복호화 백업 열거(`DecryptedBackupListingProviding`)와 Share
-/// 폴더 피커 스냅샷용 폴더 경로 조회를 함께 맡습니다. 이름이
+/// 전체 복호화 백업 열거(`DecryptedBackupListingProviding`)와 탐색기
+/// 목록 조회를 함께 맡습니다. 이름이
 /// 복호화되지 않는 항목은 보관함 항목이 아니라고 보고 제외합니다.
 struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
     let client: DriveClient
@@ -228,17 +257,6 @@ struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
         return items
     }
 
-    /// 보관함 폴더 경로 목록입니다(루트 제외, `/사진/2026` 형태).
-    func folderPaths() async throws -> [String] {
-        var paths: [String] = []
-        try await walkFolders(folderID: rootFolderID(), pathPrefix: "") { path in
-            paths.append(path)
-        }
-        return paths.sorted {
-            $0.localizedStandardCompare($1) == .orderedAscending
-        }
-    }
-
     // MARK: - 재귀 조회
 
     /// Drive 루트에서 보관함 폴더 ID를 찾습니다.
@@ -338,33 +356,6 @@ struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
             }
             return batch.enumerated().map { index, current in
                 (current, byIndex[index] ?? [])
-            }
-        }
-    }
-
-    /// 폴더만 재귀 순회합니다(파일 목록은 받지 않습니다).
-    private func walkFolders(
-        folderID: String,
-        pathPrefix: String,
-        visit: (String) -> Void
-    ) async throws {
-        var queue: [(folderID: String, pathPrefix: String)] = [(folderID, pathPrefix)]
-        while !queue.isEmpty {
-            let current = queue.removeFirst()
-            let folders = try await client.listAllFiles(
-                options: DriveListOptions(
-                    parentID: current.folderID,
-                    mimeType: DriveFile.folderMimeType,
-                    trashed: false
-                )
-            )
-            for folder in folders {
-                guard let name = try? crypt.decryptName(folder.name) else {
-                    continue
-                }
-                let path = current.pathPrefix + "/" + name
-                visit(path)
-                queue.append((folder.id, path))
             }
         }
     }

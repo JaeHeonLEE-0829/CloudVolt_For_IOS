@@ -288,7 +288,7 @@ enum SecretBox {
     static func seal(message: [UInt8], key: [UInt8], nonce: [UInt8]) -> [UInt8] {
         let stream = Salsa.xsalsa20Stream(key: key, nonce24: nonce, length: 32 + message.count)
         let polyKey = Array(stream[0 ..< 32])
-        let ciphertext = zip(message, stream[32...]).map { $0 ^ $1 }
+        let ciphertext = xor(message, keystream: stream)
         let tag = Poly1305.tag(message: ciphertext, key: polyKey)
         return tag + ciphertext
     }
@@ -303,6 +303,21 @@ enum SecretBox {
         var difference: UInt8 = 0
         for index in 0 ..< 16 { difference |= tag[index] ^ expectedTag[index] }
         guard difference == 0 else { throw VaultCryptoError.authenticationFailed }
-        return zip(body, stream[32...]).map { $0 ^ $1 }
+        return xor(body, keystream: stream)
+    }
+
+    /// 앞 32바이트(Poly1305 키)를 건너뛴 키스트림과 XOR합니다.
+    private static func xor(_ input: [UInt8], keystream: [UInt8]) -> [UInt8] {
+        precondition(keystream.count == input.count + 32)
+        return Array(unsafeUninitializedCapacity: input.count) { output, initializedCount in
+            input.withUnsafeBufferPointer { input in
+                keystream.withUnsafeBufferPointer { keystream in
+                    for index in 0 ..< input.count {
+                        output[index] = input[index] ^ keystream[index + 32]
+                    }
+                }
+            }
+            initializedCount = input.count
+        }
     }
 }

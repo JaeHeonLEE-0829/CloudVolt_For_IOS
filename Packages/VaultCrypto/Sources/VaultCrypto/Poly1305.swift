@@ -1,4 +1,4 @@
-// swiftlint:disable identifier_name function_body_length cyclomatic_complexity
+// swiftlint:disable identifier_name function_body_length
 // Poly1305 표준 표기(r, s, h, g)와 단일 패스 구조를 그대로 사용합니다.
 /// Poly1305 일회용 인증자 (radix 2^26, SecretBox 전용 내부 구현).
 enum Poly1305 {
@@ -14,28 +14,9 @@ enum Poly1305 {
         rBytes[8] &= 252
         rBytes[12] &= 252
         let r = limbs(from: rBytes)
-        let s = r.map { $0 &* 5 }
-        var accumulator = [UInt64](repeating: 0, count: 5)
-
-        var offset = 0
-        while offset < message.count {
-            let blockLength = min(16, message.count - offset)
-            var block = Array(message[offset ..< offset + blockLength])
-            block.append(1)
-            while block.count < 17 { block.append(0) }
-            let blockLimbs = limbs(from: Array(block[0 ..< 16]))
-            for index in 0 ..< 5 { accumulator[index] &+= blockLimbs[index] }
-            // 17번째 바이트의 1 비트는 2^128 자리이며, 블록 길이가 16일 때만 hibit로 더해집니다.
-            if blockLength == 16 {
-                accumulator[4] &+= 1 << 24
-            }
-            // 짧은 블록은 데이터 뒤에 붙인 1 바이트가 limbs에 이미 반영되어 있습니다.
-            accumulator = multiply(accumulator, r: r, s: s)
-            offset += blockLength
-        }
 
         // 완전 축소 후 (acc + pad) mod 2^128
-        var h = accumulator
+        var h = absorb(message, r: r)
         for _ in 0 ..< 2 {
             var carry: UInt64 = 0
             for index in 0 ..< 5 {
@@ -108,25 +89,60 @@ enum Poly1305 {
         ]
     }
 
-    private static func multiply(_ h: [UInt64], r: [UInt64], s: [UInt64]) -> [UInt64] {
-        var d = [UInt64](repeating: 0, count: 5)
-        d[0] = h[0] &* r[0] &+ h[1] &* s[4] &+ h[2] &* s[3] &+ h[3] &* s[2] &+ h[4] &* s[1]
-        d[1] = h[0] &* r[1] &+ h[1] &* r[0] &+ h[2] &* s[4] &+ h[3] &* s[3] &+ h[4] &* s[2]
-        d[2] = h[0] &* r[2] &+ h[1] &* r[1] &+ h[2] &* r[0] &+ h[3] &* s[4] &+ h[4] &* s[3]
-        d[3] = h[0] &* r[3] &+ h[1] &* r[2] &+ h[2] &* r[1] &+ h[3] &* r[0] &+ h[4] &* s[4]
-        d[4] = h[0] &* r[4] &+ h[1] &* r[3] &+ h[2] &* r[2] &+ h[3] &* r[1] &+ h[4] &* r[0]
-        var carry: UInt64 = 0
-        for index in 0 ..< 5 {
-            d[index] &+= carry
-            carry = d[index] >> 26
-            d[index] &= 0x3FFFFFF
+    /// 메시지를 16바이트 블록마다 누적기에 더하고 r을 곱합니다.
+    private static func absorb(_ message: [UInt8], r: [UInt64]) -> [UInt64] {
+        var h = [UInt64](repeating: 0, count: 5)
+        let fullByteCount = message.count / 16 * 16
+        message.withUnsafeBytes { bytes in
+            // 16바이트 블록 뒤에 붙는 1은 2^128 자리입니다.
+            absorbBlocks(UnsafeRawBufferPointer(rebasing: bytes[..<fullByteCount]), highBit: 1 << 24, r: r, into: &h)
         }
-        d[0] &+= carry &* 5
-        carry = d[0] >> 26
-        d[0] &= 0x3FFFFFF
-        d[1] &+= carry
-        return d
+        if fullByteCount < message.count {
+            // 짧은 마지막 블록은 데이터 바로 뒤에 1을 붙이고 0으로 채웁니다.
+            var block = Array(message[fullByteCount...]) + [1]
+            block += [UInt8](repeating: 0, count: 16 - block.count)
+            block.withUnsafeBytes { absorbBlocks($0, highBit: 0, r: r, into: &h) }
+        }
+        return h
+    }
+
+    /// 모든 파일 내용이 이 반복문을 지나므로 블록마다 배열을 만들지 않고
+    /// 지역 변수만 씁니다(이슈 #12). `bytes` 길이는 16의 배수여야 합니다.
+    private static func absorbBlocks(
+        _ bytes: UnsafeRawBufferPointer,
+        highBit: UInt64,
+        r: [UInt64],
+        into h: inout [UInt64]
+    ) {
+        let (r0, r1, r2, r3, r4) = (r[0], r[1], r[2], r[3], r[4])
+        let (s1, s2, s3, s4) = (r1 &* 5, r2 &* 5, r3 &* 5, r4 &* 5)
+        var (h0, h1, h2, h3, h4) = (h[0], h[1], h[2], h[3], h[4])
+        for offset in stride(from: 0, to: bytes.count, by: 16) {
+            let low = UInt64(littleEndian: bytes.loadUnaligned(fromByteOffset: offset, as: UInt64.self))
+            let high = UInt64(littleEndian: bytes.loadUnaligned(fromByteOffset: offset + 8, as: UInt64.self))
+            h0 &+= low & 0x3FFFFFF
+            h1 &+= (low >> 26) & 0x3FFFFFF
+            h2 &+= ((low >> 52) | (high << 12)) & 0x3FFFFFF
+            h3 &+= (high >> 14) & 0x3FFFFFF
+            h4 &+= (high >> 40) | highBit
+            let d0 = h0 &* r0 &+ h1 &* s4 &+ h2 &* s3 &+ h3 &* s2 &+ h4 &* s1
+            var d1 = h0 &* r1 &+ h1 &* r0 &+ h2 &* s4 &+ h3 &* s3 &+ h4 &* s2
+            var d2 = h0 &* r2 &+ h1 &* r1 &+ h2 &* r0 &+ h3 &* s4 &+ h4 &* s3
+            var d3 = h0 &* r3 &+ h1 &* r2 &+ h2 &* r1 &+ h3 &* r0 &+ h4 &* s4
+            var d4 = h0 &* r4 &+ h1 &* r3 &+ h2 &* r2 &+ h3 &* r1 &+ h4 &* r0
+            d1 &+= d0 >> 26
+            d2 &+= d1 >> 26
+            d3 &+= d2 >> 26
+            d4 &+= d3 >> 26
+            h0 = (d0 & 0x3FFFFFF) &+ (d4 >> 26) &* 5
+            h1 = (d1 & 0x3FFFFFF) &+ (h0 >> 26)
+            h0 &= 0x3FFFFFF
+            h2 = d2 & 0x3FFFFFF
+            h3 = d3 & 0x3FFFFFF
+            h4 = d4 & 0x3FFFFFF
+        }
+        h = [h0, h1, h2, h3, h4]
     }
 }
 
-// swiftlint:enable identifier_name function_body_length cyclomatic_complexity
+// swiftlint:enable identifier_name function_body_length

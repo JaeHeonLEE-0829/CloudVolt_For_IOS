@@ -13,7 +13,10 @@ struct BrowserThumbnailView: View {
     let size: Double
     var renditionPixelSize: Int = 256
 
-    @State private var thumbnailData: Data?
+    #if canImport(UIKit)
+        /// 화면을 다시 그릴 때마다 풀지 않도록, 압축을 푼 이미지를 들고 있습니다.
+        @State private var image: UIImage?
+    #endif
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -29,17 +32,23 @@ struct BrowserThumbnailView: View {
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: 6))
         .task(id: item.id) {
-            thumbnailData = await viewModel.thumbnailData(
-                for: item,
-                renditionPixelSize: renditionPixelSize
-            )
+            #if canImport(UIKit)
+                let data = await viewModel.thumbnailData(
+                    for: item,
+                    renditionPixelSize: renditionPixelSize
+                )
+                guard !Task.isCancelled else {
+                    return
+                }
+                image = await data.flatMap(UIImage.init(data:))?.byPreparingForDisplay()
+            #endif
         }
     }
 
     @ViewBuilder
     private var content: some View {
         #if canImport(UIKit)
-            if let thumbnailData, let image = UIImage(data: thumbnailData) {
+            if let image {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
@@ -350,6 +359,73 @@ extension BrowserContentView {
 
     @ToolbarContentBuilder
     var toolbarContent: some ToolbarContent {
+        if viewModel.selection.isSelectionMode {
+            selectionToolbarContent
+        } else {
+            browsingToolbarContent
+        }
+    }
+
+    /// 선택 모드 툴바입니다. 아이폰 폭에서 버튼이 밀려 사라지지 않도록
+    /// 선택에 필요한 것만 둡니다(이슈 #16).
+    @ToolbarContentBuilder
+    var selectionToolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            Button("완료") {
+                viewModel.endSelection()
+            }
+            .accessibilityLabel("선택 모드 끝내기")
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button("전체 선택") {
+                viewModel.selectAllCurrent()
+            }
+            .keyboardShortcut("a", modifiers: .command)
+            Button("전체 해제") {
+                viewModel.deselectAll()
+            }
+            .disabled(viewModel.selection.isEmpty)
+            Menu {
+                Text("옆으로 끌면 범위 선택, 위아래로 밀면 스크롤돼요.")
+                Button {
+                    destinationRequest = MoveDestinationRequest(
+                        operation: .move,
+                        items: viewModel.selectedItems
+                    )
+                } label: {
+                    Label("이동…", systemImage: "arrow.right.doc.on.clipboard")
+                }
+                Button {
+                    destinationRequest = MoveDestinationRequest(
+                        operation: .copy,
+                        items: viewModel.selectedItems
+                    )
+                } label: {
+                    Label("복사…", systemImage: "doc.on.doc")
+                }
+                Button {
+                    showsInspector = true
+                } label: {
+                    Label("속성", systemImage: "info.circle")
+                }
+                Button(role: .destructive) {
+                    viewModel.askToDelete(items: viewModel.selectedItems)
+                } label: {
+                    Label("삭제", systemImage: "trash")
+                }
+            } label: {
+                Label(
+                    "\(viewModel.selection.count)개 선택됨",
+                    systemImage: "checkmark.circle"
+                )
+            }
+            .disabled(viewModel.selection.isEmpty)
+            .accessibilityLabel("선택한 항목 작업")
+        }
+    }
+
+    @ToolbarContentBuilder
+    var browsingToolbarContent: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
             Menu {
                 Picker("보기", selection: $viewModel.preferences.viewMode) {
@@ -409,59 +485,8 @@ extension BrowserContentView {
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
 
-            if viewModel.selection.isSelectionMode {
-                Menu {
-                    Text("옆으로 끌면 범위 선택, 위아래로 밀면 스크롤돼요.")
-                    Button {
-                        destinationRequest = MoveDestinationRequest(
-                            operation: .move,
-                            items: viewModel.selectedItems
-                        )
-                    } label: {
-                        Label("이동…", systemImage: "arrow.right.doc.on.clipboard")
-                    }
-                    Button {
-                        destinationRequest = MoveDestinationRequest(
-                            operation: .copy,
-                            items: viewModel.selectedItems
-                        )
-                    } label: {
-                        Label("복사…", systemImage: "doc.on.doc")
-                    }
-                    Button {
-                        showsInspector = true
-                    } label: {
-                        Label("속성", systemImage: "info.circle")
-                    }
-                    Button(role: .destructive) {
-                        viewModel.askToDelete(items: viewModel.selectedItems)
-                    } label: {
-                        Label("삭제", systemImage: "trash")
-                    }
-                } label: {
-                    Label(
-                        "\(viewModel.selection.count)개 선택됨",
-                        systemImage: "checkmark.circle"
-                    )
-                }
-                .disabled(viewModel.selection.isEmpty)
-                .accessibilityLabel("선택한 항목 작업")
-                Button("전체 선택") {
-                    viewModel.selectAllCurrent()
-                }
-                .keyboardShortcut("a", modifiers: .command)
-                // 이슈 #16: 선택 모드를 유지한 채 선택만 모두 해제합니다.
-                Button("전체 해제") {
-                    viewModel.deselectAll()
-                }
-                .disabled(viewModel.selection.isEmpty)
-                Button("선택 완료") {
-                    viewModel.endSelection()
-                }
-            } else {
-                Button("선택") {
-                    viewModel.selection.isSelectionMode = true
-                }
+            Button("선택") {
+                viewModel.selection.isSelectionMode = true
             }
 
             Button {
