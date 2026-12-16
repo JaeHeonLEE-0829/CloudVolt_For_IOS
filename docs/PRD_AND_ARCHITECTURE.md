@@ -130,7 +130,7 @@
 - **Tier 2 — Apple 전용 어댑터 & UI (`VaultAppleAdapters`, `VaultMedia`, `VaultUI`, `Apps/` — macOS/CI 검증)**:
   - Keychain, AppAuth PKCE, Biometric Lock, `AVAssetResourceLoaderDelegate` / `VLCKit`, SwiftUI, `FileProviderExtension`, `ShareExtension`.
 - **보조 엔진 (메인 앱 전용, 선택적)**:
-  - **MEGA 마이그레이션**: 데스크톱과 동일한 `MEGA → gcrypt` 마이그레이션을 위해, 메인 앱 타깃에만 `librclone.xcframework`(`drive`, `crypt`, `mega` 백엔드만 컴파일해 경량화한 `gomobile` 빌드) 또는 독립 MEGA Swift SDK 브리지를 탑재합니다.
+  - **MEGA 마이그레이션**: **PC 버전 전용**입니다. iOS 앱에는 넣지 않습니다.
 
 ### 3.2 Windows 데스크톱 → iOS/iPadOS 1:1 플랫폼 매핑
 
@@ -169,7 +169,7 @@
   1. **보관함**: 브레드크럼 바 + 검색 바(폴더 범위 칩) + 정렬/분류/보기 전환 메뉴 + 리스트/그리드 브라우저.
   2. **즐겨찾기**: 가상 즐겨찾기 폴더 계층 및 등록 항목, 로컬 색인 기반 상태/크기 표시.
   3. **전송** (진행 중 작업 수 배지 표시): 업로드/다운로드 배치, 이동/병합 작업, 압축 해제 작업을 통합 타임라인으로 표시.
-  4. **더보기**: `휴지통`, `무결성 검증`, `MEGA 마이그레이션`, `문제 해결 · 안전장치`, `설정` 허브.
+  4. **더보기**: `휴지통`, `무결성 검증`, `문제 해결 · 안전장치`, `설정` 허브.
 - **플로팅 미니 전송 바**: 전송이 진행 중일 때 탭 바 바로 위에 얇은 진행률 바 표시(탭하면 전송 탭/시트로 이동).
 - **제스처 & 햅틱**:
   - 좌/우 스와이프 액션(즐겨찾기 추가, 이동, 삭제).
@@ -192,14 +192,13 @@
 ## 5. 화면별·기능별 상세 명세 (원본 100% 대조)
 
 ### 5.1 초기 설정, 인증 및 복구 키트 (`SetupView`)
-- **4단계 온보딩 위저드**:
+- **3단계 온보딩 위저드**:
   1. **Google Drive 로그인**: PKCE OAuth2 로그인(사용자 본인 Client ID 입력 UI 또는 기본 설정), 연결 상태(`own`/`shared`), 마스킹된 Client ID 표시, 로그인 시각 및 토큰 만료(`none`/`expires`/`expired`/`unknown`) 배지 표시. 진행 중 로그인 취소 가능.
   2. **암호화 보관함 만들기 또는 기존 보관함 연결**:
      - *새 보관함*: 비밀번호/보조 비밀번호 자동 생성(32B `base64url`) 또는 직접 입력(각 12자 이상 강제).
      - *기존 보관함*: 비밀번호 + 보조 비밀번호 입력 또는 `CloudVault-복구키트.txt` 파일/텍스트/QR 스캔으로 즉시 복원.
      - *빈 보관함 재설정*: Drive 원본 폴더(`gdrive:vault`)가 비어 있음을 직접 확인한 경우에만 보관함 설정 초기화 허용(데이터 유실 원천 차단).
   3. **복구 키트 저장 (필수 안내)**: `CloudVault-복구키트.txt` 생성 및 저장/공유 완료 시 `recoveryKitSaved = true` 기록. "Google Drive에 올리지 말 것" 경고 배너 상시 강조.
-  4. **(선택) MEGA 연결**: 마이그레이션이 필요한 경우에만 MEGA 계정 및 2FA 코드 입력 연결.
 
 ### 5.2 보관함 탐색기 (`VaultBrowserView`)
 - **내비게이션**:
@@ -279,8 +278,8 @@
 - Google Drive 휴지통 내 암호화된 파일/폴더를 **실시간 복호화하여 원래 경로·이름·삭제 시각·크기와 함께 표시** (최대 20,000항목, 깊이 60단계 방어).
 - 기능: 선택 복원(동일 이름 충돌 검사 포함), 영구 삭제, 휴지통 비우기, 최근 삭제/복원 마커 표시.
 
-### 5.9 MEGA 마이그레이션 & 3단계 무결성 검증
-- **MEGA 마이그레이션 (`MigrationView`)**: MEGA 원격의 폴더/파일을 선택하여 `gcrypt` 보관함으로 일괄 암호화 복사. 할당량 대기(`waiting-quota`) 자동 재시도, 실패 항목 재시도, 일시정지/재개.
+### 5.9 3단계 무결성 검증
+- **MEGA 마이그레이션**: PC 버전에서만 할 수 있습니다.
 - **무결성 검증 (`VerifyView`)**:
   - `size`: 파일 수·크기 비교 (가장 빠름)
   - `quick`: 메타데이터·해시 빠른 비교
@@ -307,12 +306,11 @@
 ### 6.1 암호화 및 `rclone crypt` 호환 (필수)
 | 레포지토리 | 라이선스 | 역할 및 활용 방법 |
 | --- | --- | --- |
-| [`rclone/rclone`](https://github.com/rclone/rclone) | MIT | `backend/crypt` 공식 스펙 및 Go 테스트 벡터 추출 기준. 필요 시 `gomobile`로 MEGA 마이그레이션용 슬림 `librclone.xcframework` 빌드 |
+| [`rclone/rclone`](https://github.com/rclone/rclone) | MIT | `backend/crypt` 공식 스펙 및 Go 테스트 벡터 추출 기준. |
 | [`lithium0003/ccViewer`](https://github.com/lithium0003/ccViewer) | MIT | **최우선 참고 레퍼런스!** 순수 Swift로 작성된 `CryptRclone.swift` (`rclone crypt` EME·Base32·SecretBox 구현) 보유 — 설계 및 테스트 벡터 대조에 직접 참고 |
 | [`jedisct1/swift-sodium`](https://github.com/jedisct1/swift-sodium) | ISC | libsodium 공식 Swift 바인딩 (`XSalsa20-Poly1305 SecretBox`, `scrypt` 키 파생) |
 | [`krzyzanowskim/CryptoSwift`](https://github.com/krzyzanowskim/CryptoSwift) | NOASSERTION (zlib) | AES-256 블록 암호 (EME 파일명 암호화 구현 기반) |
 | [`apple/swift-crypto`](https://github.com/apple/swift-crypto) | Apache-2.0 | SHA-256, HMAC 등 표준 암호 연산 |
-| [`golang/mobile`](https://github.com/golang/mobile) | BSD-3-Clause | (선택) MEGA 마이그레이션용 `librclone.xcframework` 생성 도구(`gomobile`) |
 
 ### 6.2 Google OAuth2 인증 및 API
 | 레포지토리 | 라이선스 | 역할 및 활용 방법 |
@@ -371,7 +369,7 @@
 | **M4** | 로컬 색인 검색 & 휴지통 | `GRDB` FTS5 색인 구축/증분 갱신, 폴더 범위 칩 검색, 검색 결과→원본 폴더 점프, 최근 검색어, 속성 집계, Google Drive 휴지통 실시간 복호화·복원·비우기 |
 | **M5** | 통합 전송 매니저 & 백그라운드 | 업/다운로드 큐, 스캔·비교·충돌·날짜차이 정책, 안정적 ETA, 성능/대역폭 제한, 오프라인 자동 재개, `BGProcessingTask` + Live Activity / Dynamic Island |
 | **M6** | 썸네일 & 인앱 미디어 플레이어 | 4단계 렌디션 & LRU 캐시(1/2/4/8GB), 로컬 HTTP Range 복호화 프록시, `AVAssetImageGenerator` + `VLCKit` 동영상 썸네일(1MB 2/1/2 블록·10% 지점), 인앱 사진·영상·오디오·문서 뷰어, 재생 캐시 |
-| **M7** | 압축 해제·검증·마이그레이션 | `VaultArchive`(ZIP/7z/RAR/TAR, Zip Slip/충돌 차단, 인코딩 선택, Keychain 비밀번호 금고 50개), 3단계 무결성 검증, MEGA 마이그레이션(슬림 `librclone.xcframework`) |
+| **M7** | 압축 해제·검증·마이그레이션 | `VaultArchive`(ZIP/7z/RAR/TAR, Zip Slip/충돌 차단, 인코딩 선택, Keychain 비밀번호 금고 50개), 3단계 무결성 검증 |
 | **M8** | OS 통합·안전장치·최종 QA | `FileProviderExtension` (`파일` 앱 연동), `ShareExtension`, 로컬 백업(14개/50MB)·자가복구·마스킹 진단 리포트, Google 구독 알림, Face ID 앱 잠금, iPhone/iPad 실기기·스냅샷 전체 QA |
 
 ---

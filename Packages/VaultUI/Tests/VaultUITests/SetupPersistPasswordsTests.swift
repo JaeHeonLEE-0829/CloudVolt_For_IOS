@@ -23,14 +23,13 @@ final class SetupPersistPasswordsTests: XCTestCase {
         let expectedPassword2 = viewModel.password2
         viewModel.advance()
         await viewModel.saveRecoveryKit()
-        viewModel.advance()
 
         // 완료 전에는 저장하지 않습니다.
         let savedBeforeCompletion = await viewModel.persistVaultPasswordsIfNeeded()
         XCTAssertFalse(savedBeforeCompletion)
         XCTAssertFalse(viewModel.vaultPasswordsSaved)
 
-        viewModel.skipMega()
+        viewModel.advance()
         XCTAssertTrue(viewModel.isCompleted)
         let savedAfterCompletion = await viewModel.persistVaultPasswordsIfNeeded()
         XCTAssertTrue(savedAfterCompletion)
@@ -64,7 +63,6 @@ final class SetupPersistPasswordsTests: XCTestCase {
         viewModel.advance()
         await viewModel.saveRecoveryKit()
         viewModel.advance()
-        viewModel.skipMega()
 
         let firstAttempt = await viewModel.persistVaultPasswordsIfNeeded()
         XCTAssertFalse(firstAttempt)
@@ -91,7 +89,6 @@ final class SetupPersistPasswordsTests: XCTestCase {
         viewModel.advance()
         await viewModel.saveRecoveryKit()
         viewModel.advance()
-        viewModel.skipMega()
 
         let saved = await viewModel.persistVaultPasswordsIfNeeded()
         XCTAssertFalse(saved)

@@ -1,21 +1,16 @@
-// swiftlint:disable type_body_length
 import Foundation
 import VaultUI
 import XCTest
 
 @MainActor
-final class ArchiveVerifyMegaViewModelTests: XCTestCase {
+final class ArchiveVerifyViewModelTests: XCTestCase {
     /// 액션 경계로 넘어간 값을 기록하는 상자입니다.
     actor Recorder {
         var extractRequest: ArchiveExtractRequest?
         var verifyLevel: IntegrityVerifyLevel?
-        var megaStartedIDs: [String] = []
-        var megaCommands: [String] = []
 
         func record(request: ArchiveExtractRequest) { extractRequest = request }
         func record(level: IntegrityVerifyLevel) { verifyLevel = level }
-        func record(started ids: [String]) { megaStartedIDs = ids }
-        func record(command: String) { megaCommands.append(command) }
     }
 
     private var source: ArchiveExtractSource {
@@ -36,7 +31,7 @@ final class ArchiveVerifyMegaViewModelTests: XCTestCase {
     }
 
     private func archiveViewModel(
-        actions: ArchiveVerifyMegaActions = .mock,
+        actions: ArchiveVerifyActions = .mock,
         source: ArchiveExtractSource? = nil
     ) -> ArchiveExtractViewModel {
         let viewModel = ArchiveExtractViewModel(actions: actions)
@@ -47,7 +42,7 @@ final class ArchiveVerifyMegaViewModelTests: XCTestCase {
     // MARK: - 압축 해제 검증
 
     func testArchiveValidationBlocksStartUntilPreviewAndPassword() async {
-        let actions = ArchiveVerifyMegaActions(
+        let actions = ArchiveVerifyActions(
             loadArchivePreview: { [entries] _ in entries }
         )
         let viewModel = ArchiveExtractViewModel(actions: actions)
@@ -74,7 +69,7 @@ final class ArchiveVerifyMegaViewModelTests: XCTestCase {
             ArchivePreviewEntry(id: "y", path: "사진/바다.jpg", sizeBytes: 1),
             ArchivePreviewEntry(id: "z", path: "사진/바다.JPG", sizeBytes: 1),
         ]
-        let actions = ArchiveVerifyMegaActions(loadArchivePreview: { _ in unsafe })
+        let actions = ArchiveVerifyActions(loadArchivePreview: { _ in unsafe })
         let viewModel = archiveViewModel(
             actions: actions,
             source: ArchiveExtractSource(id: "a", name: "a.zip", sizeBytes: 1)
@@ -87,7 +82,7 @@ final class ArchiveVerifyMegaViewModelTests: XCTestCase {
     }
 
     func testArchiveDestinationFolderNameModes() async {
-        let actions = ArchiveVerifyMegaActions(
+        let actions = ArchiveVerifyActions(
             loadArchivePreview: { [entries] _ in entries }
         )
         let viewModel = archiveViewModel(actions: actions)
@@ -114,7 +109,7 @@ final class ArchiveVerifyMegaViewModelTests: XCTestCase {
 
     func testArchiveStartReportsPhasesAndClearsPassword() async {
         let recorder = Recorder()
-        let actions = ArchiveVerifyMegaActions(
+        let actions = ArchiveVerifyActions(
             loadArchivePreview: { [entries] _ in entries },
             startExtraction: { request, progress in
                 await recorder.record(request: request)
@@ -147,7 +142,7 @@ final class ArchiveVerifyMegaViewModelTests: XCTestCase {
     }
 
     func testArchiveCancelAndFailure() async {
-        let slowActions = ArchiveVerifyMegaActions(
+        let slowActions = ArchiveVerifyActions(
             loadArchivePreview: { [entries] _ in entries },
             startExtraction: { _, _ in
                 try await Task.sleep(for: .seconds(30))
@@ -163,7 +158,7 @@ final class ArchiveVerifyMegaViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.password, "")
 
         struct ExtractError: Error {}
-        let failingActions = ArchiveVerifyMegaActions(
+        let failingActions = ArchiveVerifyActions(
             loadArchivePreview: { [entries] _ in entries },
             startExtraction: { _, _ in throw ExtractError() }
         )
@@ -204,7 +199,7 @@ final class ArchiveVerifyMegaViewModelTests: XCTestCase {
             IntegrityResultEntry(id: "3", path: "/c.txt", status: .mismatch),
             IntegrityResultEntry(id: "4", path: "/d.txt", status: .error, detail: "읽기 오류"),
         ]
-        let actions = ArchiveVerifyMegaActions(
+        let actions = ArchiveVerifyActions(
             runVerification: { level, progress in
                 await recorder.record(level: level)
                 await progress(
@@ -239,7 +234,7 @@ final class ArchiveVerifyMegaViewModelTests: XCTestCase {
     }
 
     func testIntegrityCancelKeepsState() async {
-        let actions = ArchiveVerifyMegaActions(
+        let actions = ArchiveVerifyActions(
             runVerification: { _, _ in
                 try await Task.sleep(for: .seconds(30))
                 return []
@@ -261,128 +256,4 @@ final class ArchiveVerifyMegaViewModelTests: XCTestCase {
             XCTAssertFalse(level.koreanDescription.isEmpty)
         }
     }
-
-    // MARK: - MEGA 마이그레이션
-
-    private var megaItems: [MegaMigrationItem] {
-        [
-            MegaMigrationItem(
-                id: "folder",
-                name: "사진",
-                path: "/사진",
-                isDirectory: true,
-                sizeBytes: 300,
-                state: .running,
-                progress: 0.5
-            ),
-            MegaMigrationItem(id: "root", name: "메모.txt", path: "/메모.txt", sizeBytes: 100),
-            MegaMigrationItem(
-                id: "nested",
-                name: "바다.jpg",
-                path: "/사진/바다.jpg",
-                sizeBytes: 100,
-                state: .completed,
-                progress: 1
-            ),
-            MegaMigrationItem(
-                id: "failed",
-                name: "백업.zip",
-                path: "/백업.zip",
-                sizeBytes: 100,
-                state: .failed
-            ),
-        ]
-    }
-
-    func testMegaSelectionFiltersAndStart() async {
-        let recorder = Recorder()
-        let items = megaItems
-        let actions = ArchiveVerifyMegaActions(
-            megaSnapshot: {
-                MegaMigrationSnapshot(connection: .connected, items: items)
-            },
-            startMegaMigration: { ids in await recorder.record(started: ids) }
-        )
-        let viewModel = MegaMigrationViewModel(actions: actions)
-        await viewModel.refresh()
-        XCTAssertTrue(viewModel.isConnected)
-        XCTAssertFalse(viewModel.canStart)
-
-        viewModel.foldersOnly = true
-        XCTAssertEqual(viewModel.visibleItems.map(\.id), ["folder"])
-        viewModel.rootFilesOnly = true
-        XCTAssertEqual(Set(viewModel.visibleItems.map(\.id)), ["folder", "root", "failed"])
-        viewModel.foldersOnly = false
-        XCTAssertEqual(Set(viewModel.visibleItems.map(\.id)), ["root", "failed"])
-
-        viewModel.selectAllVisible()
-        XCTAssertTrue(viewModel.canStart)
-        await viewModel.startMigration()
-        let started = await recorder.megaStartedIDs
-        XCTAssertEqual(started, ["root", "failed"])
-    }
-
-    func testMegaPauseResumeRetryAndQuotaText() async {
-        let recorder = Recorder()
-        let items = megaItems
-        let quotaUntil = Date().addingTimeInterval(125)
-        let actions = ArchiveVerifyMegaActions(
-            megaSnapshot: {
-                MegaMigrationSnapshot(
-                    connection: .connected,
-                    items: items,
-                    isPaused: true,
-                    quotaWaitUntil: quotaUntil
-                )
-            },
-            pauseMegaMigration: { await recorder.record(command: "pause") },
-            resumeMegaMigration: { await recorder.record(command: "resume") },
-            retryMegaItem: { id in await recorder.record(command: "retry-\(id)") },
-            retryFailedMegaItems: { await recorder.record(command: "retryFailed") }
-        )
-        let viewModel = MegaMigrationViewModel(actions: actions)
-        await viewModel.refresh()
-
-        XCTAssertTrue(viewModel.isPaused)
-        XCTAssertTrue(viewModel.isWaitingQuota)
-        let quotaText = viewModel.quotaWaitText(now: quotaUntil.addingTimeInterval(-125))
-        XCTAssertTrue(quotaText?.contains("2분") ?? false)
-
-        // 일시정지 중에는 pause가, 실패가 아닌 항목 retry는 무시됩니다.
-        await viewModel.pause()
-        await viewModel.retry(item: items[0])
-        await viewModel.resume()
-        await viewModel.retry(item: items[3])
-        await viewModel.retryFailed()
-        let commands = await recorder.megaCommands
-        XCTAssertEqual(commands, ["resume", "retry-failed", "retryFailed"])
-        XCTAssertEqual(viewModel.failedItems.map(\.id), ["failed"])
-    }
-
-    func testMegaOverallProgressAndMockFlow() async {
-        let viewModel = MegaMigrationViewModel()
-        await viewModel.refresh()
-        XCTAssertTrue(viewModel.isConnected)
-        XCTAssertTrue(viewModel.isWaitingQuota)
-        XCTAssertEqual(viewModel.failedItems.count, 1)
-
-        viewModel.selectAllVisible()
-        XCTAssertTrue(viewModel.canStart)
-        XCTAssertGreaterThan(viewModel.overallProgress, 0)
-        XCTAssertLessThan(viewModel.overallProgress, 1)
-
-        await viewModel.retryFailed()
-        XCTAssertTrue(viewModel.failedItems.isEmpty)
-
-        await viewModel.pause()
-        XCTAssertTrue(viewModel.isPaused)
-        await viewModel.resume()
-        XCTAssertFalse(viewModel.isPaused)
-
-        await viewModel.disconnect()
-        XCTAssertFalse(viewModel.isConnected)
-        XCTAssertTrue(viewModel.selectedIDs.isEmpty)
-    }
 }
-
-// swiftlint:enable type_body_length

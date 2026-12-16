@@ -8,7 +8,7 @@
 ## 핵심 목표
 
 1. **100% 암호화·데이터 호환성**: 데스크톱 `CloudVault`와 동일한 Google Drive `rclone crypt` (`standard` 파일명 암호화, `base32` 설정의 base32hex 인코딩, 폴더명 암호화, `NaCl SecretBox` 64KiB 청크 암호화) 규격을 준수하여, PC·iPhone·iPad 간 동일한 보관함을 실시간으로 공유합니다.
-2. **100% 기능 동등성**: 탐색기, 초고속 로컬 색인 검색, 즐겨찾기, 이미지·동영상 썸네일, 재생 캐시, 통합 전송 매니저, 원격 압축 해제 & 암호 금고, Google Drive 휴지통 복원, MEGA 마이그레이션, 3단계 무결성 검증, 안전장치·로컬 백업·진단 리포트, Google 저장 용량 구독 알림까지 누락 없이 구현합니다.
+2. **100% 기능 동등성**: 탐색기, 초고속 로컬 색인 검색, 즐겨찾기, 이미지·동영상 썸네일, 재생 캐시, 통합 전송 매니저, 원격 압축 해제 & 암호 금고, Google Drive 휴지통 복원, 3단계 무결성 검증, 안전장치·로컬 백업·진단 리포트, Google 저장 용량 구독 알림까지 누락 없이 구현합니다. MEGA에서 가져오기는 PC 버전에서만 할 수 있습니다.
 3. **세련된 iOS / iPadOS 네이티브 UX/UI**:
    - **iPhone**: 한 손 조작 중심의 하단 탭 바, 플로팅 미니 전송 바, 롱프레스 미리보기, Dynamic Island / Live Activity 전송 진행률, Face ID 앱 잠금.
    - **iPadOS**: `NavigationSplitView` 3-컬럼 레이아웃, 우측 인스펙터 패널, 다중 창(`WindowGroup`), 트랙패드 호버 미리보기, 키보드 단축키, Split View 드래그 앤 드롭.
@@ -25,13 +25,12 @@ iOS 컴파일·시뮬레이터 테스트, SwiftFormat·SwiftLint).
 이후 탐색기·미디어·구독 알림·전체 복호화 백업·Extension
 연동, 복구 키트 원본 형식(BOM+CRLF) 정합, BZIP2 자체
 해제, iOS OAuth Client ID 적용까지 완료됐습니다. 기능
-체크리스트는 61개 완료, 13개 미완 상태입니다. 저장소는
+체크리스트는 46개 완료, 28개 미완 상태입니다(2026-12-16 점검). 저장소는
 협업 에이전트와 공유를 시작해, 세션 시작 시 열린 이슈·
 PR·최근 CI를 먼저 확인합니다.
 
 남은 것은 실계정·실기기 검증(Google 실로그인, File
-Provider 온디맨드, Live Activity, Face ID 등), MEGA
-실API, 번들 ID·서명·App Group 실계정 설정입니다.
+Provider 온디맨드, Live Activity, Face ID 등), 번들 ID·서명·App Group 실계정 설정입니다.
 XZ/7z/RAR·VLCKit은 도입 보류로 결정이 끝난 후속
 과제입니다. 기능별 완료/미완 상태는
 [docs/FEATURE_PARITY_CHECKLIST.md](docs/FEATURE_PARITY_CHECKLIST.md),

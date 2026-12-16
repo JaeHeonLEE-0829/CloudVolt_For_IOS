@@ -37,7 +37,7 @@
     - `VaultArchive`: ZIP/TAR/GZIP/BZIP2 순수 Swift 자체 해제(DEFLATE·Huffman·BWT 자체 구현, 외부 의존성 없음). XZ/7z(LZMA 규모)·RAR(unrar 라이선스)는 보류, Zip Slip·파일명 충돌 검증, Keychain 비밀번호 금고(최대 50개).
     - `VaultUI`: iPhone/iPadOS 적응형 뷰, 디자인 토큰, SF Symbols 및 파일 종류별 컬러 시스템, Dynamic Type.
 - **앱 및 익스텐션 타깃 (`Apps/`)**:
-  - `CloudVaultApp`: 메인 앱 (선택적으로 MEGA 마이그레이션용 슬림 `librclone.xcframework` 포함 가능).
+  - `CloudVaultApp`: 메인 앱. MEGA 마이그레이션은 PC 버전 전용이라 넣지 않습니다.
   - `CloudVaultFileProvider`: `NSFileProviderReplicatedExtension` (`파일` 앱 통합).
   - `CloudVaultShare`: `Share Extension` (외부 앱 공유 → 보관함 업로드).
 - **핵심 메모리 제약 (Extension Guardrail)**:

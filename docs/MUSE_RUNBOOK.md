@@ -49,7 +49,7 @@
   1. `Packages/DriveClient` (Tier 1): Drive REST API v3 (목록, Range 다운로드, Resumable 업로드, 폴더 생성/이동/이름변경/휴지통, Changes, About 용량 조회) + Mock `URLProtocol` 테스트.
   2. `Packages/VaultAppleAdapters` (Tier 2): `AppAuth-iOS` PKCE OAuth, App Group 공유 Keychain(`AfterFirstUnlockThisDeviceOnly`), 복구 키트 가져오기/내보내기 및 QR 스캔 어댑터.
   3. `vaultIsEmpty`는 반드시 crypt 레이어가 아닌 **Drive 원본 폴더 직접 조회**로 구현.
-  4. `Packages/VaultUI`: 4단계 Setup 온보딩 UI (Google 로그인, 새 보관함/기존 보관함/복구키트, 복구키트 저장 확인, MEGA 선택 연결).
+  4. `Packages/VaultUI`: 3단계 Setup 온보딩 UI (Google 로그인, 새 보관함/기존 보관함/복구키트, 복구키트 저장 확인).
 - **완료 기준**: Tier 1 `swift test` 통과 + macOS CI 빌드 통과.
 
 ### M3 — 보관함 탐색기 & 즐겨찾기
@@ -81,11 +81,11 @@
   3. 인앱 사진 갤러리, 영상·오디오 스트리밍 플레이어, PDF/텍스트/QuickLook 뷰어, 재생 캐시(`5/10/20/50GB/무제한`, `1h/1d/7d`).
 - **완료 기준**: 블록 캐시·LRU·토큰 검증 테스트 + macOS CI 통과.
 
-### M7 — 원격 압축 해제 & 비밀번호 금고 · 무결성 검증 · MEGA 마이그레이션
-- **목표**: 보관함 내 압축 해제, 3단계 검증, MEGA 마이그레이션 완성.
+### M7 — 원격 압축 해제 & 비밀번호 금고 · 무결성 검증
+- **목표**: 보관함 내 압축 해제, 3단계 검증 완성. MEGA 마이그레이션은 PC 버전 전용.
 - **작업 내용**:
   1. `VaultArchive`: ZIP/7z/RAR/TAR 및 분할 압축 해제, Zip Slip·파일명 충돌 사전 차단, CP949/Shift-JIS/UTF-8 인코딩 선택, 폴더 감싸기·원본 처리(100% 업로드 확인 후 휴지통), Keychain 비밀번호 금고(최대 50개 자동 순차 시도).
-  2. `VaultCore` + `VaultUI`: 3단계 무결성 검증(`size`/`quick`/`download`) 및 리포트 내보내기, MEGA 마이그레이션 큐(메인 앱 전용 선택적 슬림 `librclone.xcframework`).
+  2. `VaultCore` + `VaultUI`: 3단계 무결성 검증(`size`/`quick`/`download`) 및 리포트 내보내기.
 - **완료 기준**: Zip Slip/충돌/검증 테스트 + macOS CI 통과.
 
 ### M8 — File Provider · Share Extension · 안전장치 · 구독 알림 · 최종 QA

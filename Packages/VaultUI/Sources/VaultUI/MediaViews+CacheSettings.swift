@@ -303,12 +303,12 @@ struct VaultMoreWithPlaybackCacheView: View {
                 moreLink(title: "무결성 검증", systemImage: "checkmark.shield") {
                     IntegrityVerifyView()
                 }
-                moreLink(title: "MEGA 마이그레이션", systemImage: "arrow.triangle.2.circlepath") {
-                    MegaMigrationView()
-                }
                 moreLink(title: "재생 캐시", systemImage: "play.rectangle.on.rectangle") {
                     PlaybackCacheSettingsView(actions: playbackCacheActions)
                 }
+                Text("MEGA에서 가져오기는 PC 버전에서만 할 수 있어요.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 12)

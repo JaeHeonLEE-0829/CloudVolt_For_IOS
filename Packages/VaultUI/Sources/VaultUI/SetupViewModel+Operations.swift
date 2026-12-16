@@ -2,7 +2,7 @@ import Foundation
 import Security
 import VaultCore
 
-/// 로그인, 복구키트 가져오기·저장, MEGA 연결, 비밀번호 자동 생성을 맡습니다.
+/// 로그인, 복구키트 가져오기·저장, 비밀번호 자동 생성을 맡습니다.
 /// 실제 작업은 주입받은 `SetupActions` 클로저가 수행하고, 여기서는 상태 머신
 /// 전이와 한국어 오류 표시만 책임집니다.
 @MainActor
@@ -74,18 +74,6 @@ public extension SetupViewModel {
         do {
             try await actions.saveRecoveryKit(recoveryKitExportText)
             state.markRecoveryKitSaved()
-        } catch {
-            presentError(error)
-        }
-    }
-
-    /// MEGA 계정을 연결하고 성공하면 설정을 마칩니다.
-    func connectMega() async {
-        dismissError()
-        do {
-            try await actions.connectMega(state.megaEmail, state.megaTwoFactorCode)
-            state.completeMega()
-            finishMegaStepIfNeeded()
         } catch {
             presentError(error)
         }

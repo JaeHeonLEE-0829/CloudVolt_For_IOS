@@ -122,9 +122,9 @@ final class SetupStateMachineTests: XCTestCase {
     }
 
     func testStepAndModeTitles() {
-        XCTAssertEqual(SetupStep.allCases.count, 5)
+        XCTAssertEqual(SetupStep.allCases.count, 4)
         XCTAssertEqual(SetupStep.googleLogin.rawValue, 0)
-        XCTAssertEqual(SetupStep.completed.rawValue, 4)
+        XCTAssertEqual(SetupStep.completed.rawValue, 3)
         for step in SetupStep.allCases {
             XCTAssertFalse(step.koreanTitle.isEmpty)
         }
@@ -211,7 +211,7 @@ final class SetupStateMachineTests: XCTestCase {
         XCTAssertTrue(machine.canProceed)
     }
 
-    func testFullFlowNewVaultSkipMega() {
+    func testFullFlowNewVault() {
         var machine = loggedInMachine()
         XCTAssertTrue(machine.advance())
         machine.password = "long-enough-password"
@@ -222,34 +222,8 @@ final class SetupStateMachineTests: XCTestCase {
         XCTAssertFalse(machine.advance())
         machine.markRecoveryKitSaved()
         XCTAssertTrue(machine.advance())
-        XCTAssertEqual(machine.step, .megaOptional)
-        XCTAssertTrue(machine.canProceed)
-        machine.skipMega()
         XCTAssertEqual(machine.step, .completed)
         XCTAssertFalse(machine.advance())
-    }
-
-    func testMegaValidationAndComplete() {
-        var machine = loggedInMachine()
-        XCTAssertTrue(machine.advance())
-        machine.password = "long-enough-password"
-        machine.password2 = "long-enough-password2"
-        XCTAssertTrue(machine.advance())
-        machine.markRecoveryKitSaved()
-        XCTAssertTrue(machine.advance())
-        XCTAssertEqual(machine.step, .megaOptional)
-
-        machine.wantsMega = true
-        machine.megaEmail = "not-an-email"
-        machine.megaTwoFactorCode = "123456"
-        XCTAssertFalse(machine.canProceed)
-        machine.megaEmail = "user@example.com"
-        machine.megaTwoFactorCode = "  "
-        XCTAssertFalse(machine.canProceed)
-        machine.megaTwoFactorCode = "123456"
-        XCTAssertTrue(machine.canProceed)
-        machine.completeMega()
-        XCTAssertEqual(machine.step, .completed)
     }
 
     func testGoBackPreservesInput() {

@@ -1,10 +1,10 @@
 import SwiftUI
 import VaultCore
 
-/// 4단계 초기 설정 온보딩 화면입니다.
+/// 3단계 초기 설정 온보딩 화면입니다.
 ///
 /// 1) Google 로그인 2) 새 보관함/기존 보관함/복구키트 선택
-/// 3) 복구키트 저장 확인 4) MEGA 선택 연결 순서로 진행합니다.
+/// 3) 복구키트 저장 확인 순서로 진행합니다.
 /// iPhone과 iPad 모두에서 최대 너비를 제한해 가운데 정렬하고,
 /// Dynamic Type 글자 크기를 그대로 존중합니다.
 public struct SetupView: View {
@@ -76,19 +76,19 @@ public struct SetupView: View {
     private var progressView: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                ForEach(0 ..< 4, id: \.self) { index in
+                ForEach(0 ..< 3, id: \.self) { index in
                     Capsule()
                         .fill(index < viewModel.currentStepNumber ? brandColor : Color.secondary.opacity(0.25))
                         .frame(height: 6)
                 }
             }
-            Text("\(viewModel.currentStepNumber)/4단계 · \(viewModel.state.step.koreanTitle)")
+            Text("\(viewModel.currentStepNumber)/3단계 · \(viewModel.state.step.koreanTitle)")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("설정 진행 단계")
-        .accessibilityValue("4단계 중 \(viewModel.currentStepNumber)단계, \(viewModel.state.step.koreanTitle)")
+        .accessibilityValue("3단계 중 \(viewModel.currentStepNumber)단계, \(viewModel.state.step.koreanTitle)")
     }
 
     @ViewBuilder
@@ -100,8 +100,6 @@ public struct SetupView: View {
             SetupVaultChoiceStepView(viewModel: viewModel)
         case .recoveryKitSave:
             SetupRecoveryKitSaveStepView(viewModel: viewModel)
-        case .megaOptional:
-            SetupMegaStepView(viewModel: viewModel)
         case .completed:
             SetupCompletedView(viewModel: viewModel)
         }
