@@ -14,10 +14,7 @@ struct VideoPlayerView: View {
             if let player = streamPlayer.player {
                 SystemVideoPlayer(player: player)
             } else {
-                Image(systemName: "film")
-                    .font(.system(size: 64))
-                    .foregroundStyle(.white.opacity(0.7))
-                    .accessibilityLabel("동영상을 준비하고 있어요.")
+                Color.clear
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

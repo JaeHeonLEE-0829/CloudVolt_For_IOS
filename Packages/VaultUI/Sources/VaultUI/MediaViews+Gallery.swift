@@ -42,13 +42,16 @@ struct PhotoGalleryView: View {
         }
     }
 
-    @ViewBuilder
+    /// 동영상은 준비될 때까지 대표 장면이 보이도록 그 위에 플레이어를 얹습니다.
     private func page(_ item: VaultBrowserItem) -> some View {
-        if item.kind == .video, item.id == viewModel.gallery.currentID {
-            VideoPlayerView(viewModel: viewModel)
-        } else {
+        ZStack {
+            // 막대를 숨기거나 보일 때 사진이 움직이지 않도록 화면 전체를 기준으로 맞춥니다.
             ZoomablePhotoView(viewModel: viewModel, item: item) {
                 withAnimation { hidesBars.toggle() }
+            }
+            .ignoresSafeArea()
+            if item.kind == .video, item.id == viewModel.gallery.currentID {
+                VideoPlayerView(viewModel: viewModel)
             }
         }
     }

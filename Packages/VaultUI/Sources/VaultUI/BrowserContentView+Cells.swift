@@ -234,18 +234,23 @@ extension BrowserContentView {
         }
     }
 
+    /// 화면에 보이는 순서 그대로입니다. 뷰어와 음악의 다음 항목이 목록과 같아야 합니다.
+    private var displayedItems: [VaultBrowserItem] {
+        filteredGroups.flatMap(\.items)
+    }
+
     func handleTap(_ item: VaultBrowserItem) {
         if viewModel.selection.isSelectionMode {
             viewModel.toggleSelection(item)
         } else if item.isDirectory {
             viewModel.open(item)
         } else if item.kind == .audio {
-            mediaViewModel.music.play(item, in: viewModel.currentItems)
+            mediaViewModel.music.play(item, in: displayedItems)
             onOpenMusic()
         } else {
             // 파일은 인앱 미디어 뷰어로 엽니다. 내용은 루트가 넘긴 뷰 모델의
             // MediaActions(앱에서는 실제 보관함 연동)로 불러옵니다.
-            mediaViewModel.open(item: item, in: viewModel.currentItems.filter { $0.kind != .audio })
+            mediaViewModel.open(item: item, in: displayedItems.filter { $0.kind != .audio })
             showsMediaViewer = true
         }
     }
