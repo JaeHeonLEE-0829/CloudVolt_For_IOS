@@ -88,7 +88,7 @@ enum AppServiceError: Error, LocalizedError {
 @MainActor
 final class AppServiceIntegration {
     private let secretStore = KeychainSecretStore()
-    private let playbackCacheStore = PlaybackCacheStore.makeDefault()
+    let playbackCacheStore = PlaybackCacheStore.makeDefault()
 
     private var cachedThumbnailService: VideoThumbnailService?
     private var cachedMediaProvider: DriveMediaDataProvider?
@@ -141,7 +141,8 @@ final class AppServiceIntegration {
             configuration: DriveClientConfiguration(
                 vaultFolderName: VaultCoreModule.defaultVaultFolderName
             ),
-            tokenProvider: KeychainOAuthTokenStore(configuration: configuration)
+            tokenProvider: KeychainOAuthTokenStore(configuration: configuration),
+            onFailure: { AppActivityLog.logDriveFailure($0) }
         )
     }
 

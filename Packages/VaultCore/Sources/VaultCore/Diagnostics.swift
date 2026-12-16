@@ -3,7 +3,9 @@ import Foundation
 /// 진단 리포트를 만들 때 비밀과 식별자가 새지 않도록 마스킹합니다.
 ///
 /// 비밀번호·토큰 같은 비밀값, Bearer 토큰, `key=value` 형태의 자격 증명,
-/// Google Drive fileId로 보이는 긴 문자열, base32hex 암호화 파일명, 이메일을 가립니다.
+/// Google Drive fileId로 보이는 긴 문자열, base32hex 암호화 파일명, 이메일,
+/// 복구 키트의 비밀번호 줄, 기기 안 경로, 웹 주소의 호스트 뒤를 가립니다.
+/// 평범한 파일 이름이나 검색어는 모양으로 알아볼 수 없으므로 애초에 넘기지 않습니다.
 public struct DiagnosticReportBuilder: Sendable {
     /// 마스킹된 자리에 대신 표시하는 문구입니다.
     public static let maskPlaceholder = "[마스킹됨]"
@@ -17,6 +19,22 @@ public struct DiagnosticReportBuilder: Sendable {
         for secret in secrets.filter({ !$0.isEmpty }).sorted(by: { $0.count > $1.count }) {
             result = result.replacingOccurrences(of: secret, with: Self.maskPlaceholder)
         }
+        // 복구 키트 줄과 경로는 값에 공백이 들어갈 수 있어 줄 끝까지 가립니다.
+        result = Self.replace(
+            pattern: #"(?i)((?:비밀번호|password2?)[^\s:=]*\s*:\s*)[^\n]+"#,
+            in: result,
+            template: "$1\(Self.maskPlaceholder)"
+        )
+        result = Self.replace(
+            pattern: #"(?:file://|/(?:private/)?var/|/Users/)[^\n]*"#,
+            in: result,
+            template: Self.maskPlaceholder
+        )
+        result = Self.replace(
+            pattern: #"(?i)(https?://[^/\s?]+)[/?]\S*"#,
+            in: result,
+            template: "$1/\(Self.maskPlaceholder)"
+        )
         result = Self.replace(
             pattern: #"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._\-~+/=]+"#,
             in: result,

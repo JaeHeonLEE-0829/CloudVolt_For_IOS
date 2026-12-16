@@ -32,25 +32,21 @@ final class SetupIntegration {
         // 짧은 간격으로 로그인이 두 번 기록된 사례(이슈 #28)를 막기
         // 위해 진행 중인 로그인이 있으면 중복 실행하지 않습니다.
         guard !isLoginInFlight else {
+            AppActivityLog.log(category: .auth, message: "Google 로그인 요청 건너뜀 (이미 진행 중)")
             return
         }
         isLoginInFlight = true
         defer { isLoginInFlight = false }
+        try await AppActivityLog.logged(category: .auth, action: "Google 로그인") {
+            try await self.authorizeAndSave(clientID: clientID)
+        }
+    }
+
+    private func authorizeAndSave(clientID: String) async throws {
         let configuration = GoogleOAuthConfiguration(clientID: clientID)
         let authorizer = GoogleOAuthAuthorizer(configuration: configuration)
         self.authorizer = authorizer
-        let tokenSet: OAuthTokenSet
-        do {
-            tokenSet = try await authorizer.authorize()
-        } catch {
-            AppActivityLog.logFailure(
-                category: .auth,
-                action: "Google 로그인",
-                error: error
-            )
-            throw error
-        }
-        AppActivityLog.log(category: .auth, message: "Google 로그인 성공")
+        let tokenSet = try await authorizer.authorize()
         let tokenStore = KeychainOAuthTokenStore(configuration: configuration)
         try await tokenStore.save(tokenSet)
         try await KeychainSecretStore().setSecret(
@@ -64,7 +60,7 @@ final class SetupIntegration {
     }
 
     func makeActions() -> SetupActions {
-        SetupActions(
+        var actions = SetupActions(
             login: { clientID in
                 try await self.login(clientID: clientID)
             },
@@ -76,29 +72,27 @@ final class SetupIntegration {
             saveVaultPasswords: { password, password2 in
                 // File Provider 팩토리가 읽는 공유 Keychain 키
                 // (vault.password/vault.password2)에 저장합니다.
-                AppActivityLog.log(
-                    category: .setup,
-                    message: "복구키트·보관함 비밀번호 저장 시도"
-                )
-                do {
+                try await AppActivityLog.logged(category: .setup, action: "보관함 비밀번호 저장") {
                     try await self.services.saveVaultPasswords(
                         password: password,
                         password2: password2
                     )
-                    AppActivityLog.log(
-                        category: .setup,
-                        message: "복구키트·보관함 비밀번호 저장 성공"
-                    )
-                } catch {
-                    AppActivityLog.logFailure(
-                        category: .setup,
-                        action: "복구키트·보관함 비밀번호 저장",
-                        error: error
-                    )
-                    throw error
                 }
             }
         )
+        let importKit = actions.importRecoveryKit
+        actions.importRecoveryKit = { text in
+            try await AppActivityLog.logged(category: .setup, action: "복구키트 읽기") {
+                try await importKit(text)
+            }
+        }
+        let saveKit = actions.saveRecoveryKit
+        actions.saveRecoveryKit = { text in
+            try await AppActivityLog.logged(category: .setup, action: "복구키트 저장") {
+                try await saveKit(text)
+            }
+        }
+        return actions
     }
 }
 
@@ -115,8 +109,6 @@ struct CloudVaultRootView: View {
     @State private var trashViewModel: TrashViewModel
     @State private var transferViewModel: TransferViewModel
     @State private var mediaViewModel: MediaViewModel
-    /// 백그라운드에 들어갔다 돌아왔는지입니다(비정상 종료 기록용, 이슈 #28).
-    @State private var wasBackgrounded = false
     @State private var presentation = RootPresentationState()
 
     @Environment(\.scenePhase) private var scenePhase
@@ -202,22 +194,9 @@ struct CloudVaultRootView: View {
             await extensionIntegration.restoreOnLaunch()
             await fallBackToSetupIfCredentialsMissing()
             await safetyIntegration.checkShareQueueHandoff()
-            // 이전 실행이 정상 종료(백그라운드 진입) 없이 끝났는지
-            // 기록합니다(이슈 #28). 크래시·워치독·강제 종료를 다음
-            // 실행에서 구분하기 위한 최소 장치입니다.
-            let defaults = UserDefaults.standard
-            let previousAbnormal = defaults.bool(forKey: "diagnostics.launchInProgress")
-            defaults.set(true, forKey: "diagnostics.launchInProgress")
-            if previousAbnormal {
-                AppActivityLog.log(
-                    category: .app,
-                    level: .warning,
-                    message: "이전 실행이 비정상 종료된 것으로 보입니다"
-                )
-            }
             AppActivityLog.log(
                 category: .app,
-                message: "앱 시작, 인증 상태 "
+                message: "첫 화면 준비됨, 인증 상태 "
                     + (extensionIntegration.isAuthenticated ? "연결됨" : "미연결")
                     + ", 공유 업로드 대기 \(safetyIntegration.pendingShareCount)개"
             )
@@ -225,17 +204,6 @@ struct CloudVaultRootView: View {
                 services.syncIndexInBackground()
                 await services.refreshSubscriptionAlerts()
             }
-        }
-        .onReceive(
-            NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)
-        ) { _ in
-            // 메모리 경고는 강제 종료 직전 신호라 사용량과 함께 남깁니다(이슈 #12, #21).
-            let memoryText = AppDiagnosticsEnvironment.memoryFootprintMB().map { "\($0)MB" } ?? "알 수 없음"
-            AppActivityLog.log(
-                category: .app,
-                level: .warning,
-                message: "메모리 경고 받음, 앱 메모리 \(memoryText)"
-            )
         }
         .onChange(of: extensionIntegration.isAuthenticated) { _, isAuthenticated in
             if !isAuthenticated {
@@ -254,25 +222,9 @@ struct CloudVaultRootView: View {
         }
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
-            case .background:
-                // 정상적으로 백그라운드에 들어갔으므로 비정상 종료
-                // 플래그를 내립니다. 이후 시스템이 앱을 정리해도
-                // 비정상 종료로 기록되지 않습니다.
-                UserDefaults.standard.set(
-                    false,
-                    forKey: "diagnostics.launchInProgress"
-                )
-                wasBackgrounded = true
-                safetyIntegration.noteBackgrounded()
-            case .inactive:
+            case .background, .inactive:
                 safetyIntegration.noteBackgrounded()
             case .active:
-                // 백그라운드에서 돌아온 경우에만 플래그를 다시 올려, 그 뒤의
-                // 강제 종료도 잡습니다. 첫 실행 때는 위 시작 기록이 올립니다.
-                if wasBackgrounded {
-                    wasBackgrounded = false
-                    UserDefaults.standard.set(true, forKey: "diagnostics.launchInProgress")
-                }
                 safetyIntegration.noteForegrounded()
                 Task {
                     await safetyIntegration.checkShareQueueHandoff()
@@ -459,6 +411,7 @@ struct CloudVaultRootView: View {
 @main
 struct CloudVaultApp: App {
     init() {
+        AppDiagnosticEvents.start()
         // BGTaskScheduler 등록은 앱 실행 초기에 한 번만 합니다.
         // 실연동 지점: 코어 TransferEngine이 준비되면 핸들러 안에서
         // 엔진 재개(큐 복원·전송 계속)를 호출하세요. 전송 상태 변화는

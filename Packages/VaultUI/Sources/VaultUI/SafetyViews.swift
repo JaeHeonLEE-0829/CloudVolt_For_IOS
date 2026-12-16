@@ -183,7 +183,8 @@ public struct SafetyView: View {
     private var diagnosticSection: some View {
         Section {
             if let report = viewModel.diagnosticReportText, !report.isEmpty {
-                Text(report)
+                // 글자가 너무 많으면 화면이 느려져 앞부분만 보여주고, 공유는 전체를 합니다.
+                Text(report.count > 20_000 ? "\(report.prefix(20_000))\n… 뒷부분은 공유한 파일에서 볼 수 있어요." : report)
                     .font(.caption.monospaced())
                     .textSelection(.enabled)
                     .accessibilityLabel("마스킹된 진단 리포트 미리보기")
