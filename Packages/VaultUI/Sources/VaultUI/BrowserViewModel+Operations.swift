@@ -80,7 +80,7 @@ public extension BrowserViewModel {
         loadCurrentFolderIfNeeded()
     }
 
-    /// 로그아웃 시 목록과 선택을 비웁니다. 이전 계정의 항목이
+    /// 로그아웃 시 목록, 선택, 즐겨찾기를 비웁니다. 이전 계정의 항목이
     /// 다음 로그인 화면에 남지 않게 합니다.
     func clearItems() {
         allItems = []
@@ -89,6 +89,7 @@ public extension BrowserViewModel {
         directFolderItems = [:]
         folderLoadStates = [:]
         indexAsOf = nil
+        favorites = FavoritesEngine()
         selection = BrowserSelection()
         history = BrowserNavigationHistory()
         errorMessage = nil

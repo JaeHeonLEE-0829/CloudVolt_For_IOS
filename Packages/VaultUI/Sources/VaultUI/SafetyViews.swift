@@ -222,7 +222,7 @@ public struct SafetyView: View {
         } header: {
             Text("앱 업데이트")
         } footer: {
-            Text("최신 릴리즈가 있는지 하루 한 번까지만 확인해요. 설치는 AltStore 같은 서명 도구로 해 주세요.")
+            Text("최신 릴리즈가 있는지 하루 한 번까지만 확인해요. 설치는 SideStore에서 해 주세요.")
         }
     }
 

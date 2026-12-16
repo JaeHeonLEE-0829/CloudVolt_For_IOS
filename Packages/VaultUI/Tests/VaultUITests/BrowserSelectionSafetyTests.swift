@@ -48,4 +48,27 @@ final class BrowserSelectionSafetyTests: XCTestCase {
         let second = BrowserViewModel()
         XCTAssertEqual(second.preferences, BrowserDisplayPreferences())
     }
+
+    /// 즐겨찾기는 앱을 다시 켜도 남아 있어야 합니다.
+    func testFavoritesSurviveRelaunch() throws {
+        let keys = ["browser.favorites", BrowserDisplayPreferences.storageKey]
+        let saved = keys.map { UserDefaults.standard.data(forKey: $0) }
+        defer {
+            for (key, data) in zip(keys, saved) {
+                UserDefaults.standard.set(data, forKey: key)
+            }
+        }
+        UserDefaults.standard.removeObject(forKey: "browser.favorites")
+
+        let first = BrowserViewModel(persistsPreferences: true)
+        let item = try XCTUnwrap(first.currentItems.first)
+        XCTAssertFalse(first.isFavorite(item))
+        first.toggleFavorite(item)
+        XCTAssertTrue(BrowserViewModel(persistsPreferences: true).isFavorite(item))
+        XCTAssertFalse(BrowserViewModel().isFavorite(item))
+
+        // 로그아웃하면 파일 이름이 기기에 남지 않게 지웁니다.
+        first.clearItems()
+        XCTAssertFalse(BrowserViewModel(persistsPreferences: true).isFavorite(item))
+    }
 }
