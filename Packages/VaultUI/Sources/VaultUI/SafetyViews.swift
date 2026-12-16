@@ -1,24 +1,32 @@
 import SwiftUI
 import VaultCore
 
-/// 안전장치 화면입니다.
+/// 설정 화면입니다. 데스크톱 앱처럼 설정과 연결 설정으로 나눕니다(이슈 #17).
 ///
-/// 백업 스냅샷, 마스킹 진단 리포트, Google 구독 알림, 전체 복호화 백업,
-/// Face ID 잠금과 화면 설정을 한곳에서 다룹니다. 기본 생성자는 목 데이터로
-/// 동작하고, 실연동은 코디네이터가 액션을 채운 뷰 모델을 주입합니다.
-/// 더보기 탭(`VaultMoreView`)을 건드리지 않도록 앱 루트에서 별도 탭/시트로
-/// 연결하는 것을 전제합니다.
+/// 기본 생성자는 목 데이터로 동작하고, 실연동은 코디네이터가 액션을 채운
+/// 뷰 모델을 주입합니다.
 public struct SafetyView: View {
+    public enum Page {
+        /// 이 기기에서 앱이 동작하는 방식입니다.
+        case settings
+        /// Google 계정과 저장 용량, 전체 백업입니다.
+        case connection
+    }
+
     @Bindable var viewModel: SafetyViewModel
+    let page: Page
+    var playbackCacheActions: PlaybackCacheSettingsActions?
     @State private var showsLogoutConfirmation = false
     @Environment(\.colorScheme) var colorScheme
 
-    public init(viewModel: SafetyViewModel) {
+    public init(
+        viewModel: SafetyViewModel = SafetyViewModel(),
+        page: Page,
+        playbackCacheActions: PlaybackCacheSettingsActions? = nil
+    ) {
         self.viewModel = viewModel
-    }
-
-    public init() {
-        viewModel = SafetyViewModel()
+        self.page = page
+        self.playbackCacheActions = playbackCacheActions
     }
 
     public var body: some View {
@@ -30,16 +38,21 @@ public struct SafetyView: View {
                         .accessibilityLabel(statusMessage)
                 }
             }
-            subscriptionSection
-            snapshotSection
-            diagnosticSection
-            updateSection
-            decryptedBackupSection
-            lockSection
-            appearanceSection
-            accountSection
+            switch page {
+            case .settings:
+                lockSection
+                appearanceSection
+                playbackCacheSection
+                updateSection
+                snapshotSection
+                diagnosticSection
+            case .connection:
+                subscriptionSection
+                decryptedBackupSection
+                accountSection
+            }
         }
-        .navigationTitle("안전장치")
+        .navigationTitle(page == .settings ? "설정" : "연결 설정")
         .tint(CloudVaultDesignTokens.primaryAccent(for: colorScheme))
         .task {
             await viewModel.load()
@@ -71,6 +84,16 @@ public struct SafetyView: View {
             get: { viewModel.errorMessage != nil },
             set: { if !$0 { viewModel.dismissError() } }
         )
+    }
+
+    private var playbackCacheSection: some View {
+        Section("재생") {
+            NavigationLink {
+                PlaybackCacheSettingsView(actions: playbackCacheActions)
+            } label: {
+                Label("재생 캐시", systemImage: "play.rectangle.on.rectangle")
+            }
+        }
     }
 
     // MARK: - 계정

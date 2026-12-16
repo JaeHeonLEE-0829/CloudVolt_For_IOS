@@ -7,7 +7,7 @@ import VaultCore
 import VaultUI
 
 /// 앱 루트 표시 상태입니다. 알림 델리게이트 콜백(@Sendable)에서도
-/// 안전장치 시트를 열 수 있도록 뷰 값 캡처 대신 객체로 둡니다.
+/// 연결 설정 시트를 열 수 있도록 뷰 값 캡처 대신 객체로 둡니다.
 @MainActor
 @Observable
 final class RootPresentationState {
@@ -103,7 +103,7 @@ final class SetupIntegration {
 }
 
 /// 앱 루트입니다. Setup 흐름을 유지하면서 Privacy Blur, 앱 잠금 게이트,
-/// 안전장치 시트, Share 큐 인계 확인을 얹습니다.
+/// 연결 설정 시트(구독 알림용), Share 큐 인계 확인을 얹습니다.
 struct CloudVaultRootView: View {
     @State private var services: AppServiceIntegration
     @State private var setupIntegration: SetupIntegration
@@ -181,7 +181,7 @@ struct CloudVaultRootView: View {
         .dynamicTypeSize(dynamicTypeSize)
         .sheet(isPresented: showsSafetyBinding) {
             NavigationStack {
-                SafetyView(viewModel: safetyViewModel)
+                SafetyView(viewModel: safetyViewModel, page: .connection)
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
                             Button("완료") { presentation.showsSafety = false }
@@ -191,7 +191,7 @@ struct CloudVaultRootView: View {
         }
         .task {
             // 알림 델리게이트는 앱 시작 시 한 번 설치합니다. 본문 탭은
-            // 안전장치 화면을 엽니다.
+            // 연결 설정 화면을 엽니다.
             let presentation = presentation
             let extensionIntegration = extensionIntegration
             services.installNotificationDelegate {
@@ -239,7 +239,7 @@ struct CloudVaultRootView: View {
         }
         .onChange(of: extensionIntegration.isAuthenticated) { _, isAuthenticated in
             if !isAuthenticated {
-                // 로그아웃하면 안전장치 시트를 닫고 초기 설정으로
+                // 로그아웃하면 연결 설정 시트를 닫고 초기 설정으로
                 // 돌아갑니다(mainContent가 인증 상태를 봅니다).
                 // 이전 계정의 탐색기 목록도 비웁니다.
                 presentation.showsSafety = false
@@ -299,11 +299,9 @@ struct CloudVaultRootView: View {
                 trashViewModel: trashViewModel,
                 transferViewModel: transferViewModel,
                 mediaViewModel: mediaViewModel,
+                safetyViewModel: safetyViewModel,
                 playbackCacheActions: services.makePlaybackCacheActions()
             )
-            .overlay(alignment: .bottomTrailing) {
-                safetyButton
-            }
             .overlay(alignment: .top) {
                 pendingShareBanner
             }
@@ -355,23 +353,6 @@ struct CloudVaultRootView: View {
                 message: "저장된 연결 정보 조회 실패 (Keychain 상태 \(statusText))"
             )
         }
-    }
-
-    /// 더보기 탭을 건드리지 않는 안전장치 진입 버튼입니다.
-    private var safetyButton: some View {
-        Button {
-            presentation.showsSafety = true
-        } label: {
-            Label("안전장치", systemImage: "lock.shield.fill")
-                .font(.subheadline.bold())
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(.ultraThinMaterial, in: Capsule())
-        }
-        .padding(.trailing, 16)
-        .padding(.bottom, 84)
-        .accessibilityLabel("안전장치 열기")
-        .accessibilityHint("백업, 진단 리포트, 구독 알림, 앱 잠금 설정을 열어요.")
     }
 
     @ViewBuilder

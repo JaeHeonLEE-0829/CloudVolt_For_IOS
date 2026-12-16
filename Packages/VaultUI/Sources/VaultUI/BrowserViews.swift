@@ -8,6 +8,7 @@ public struct VaultBrowserRootView: View {
     @State private var trashViewModel: TrashViewModel
     @State private var transferViewModel: TransferViewModel
     @State private var mediaViewModel: MediaViewModel
+    @State private var safetyViewModel: SafetyViewModel
     @State private var selectedTab: BrowserTab = .vault
     @State private var showsInspector = false
 
@@ -23,6 +24,7 @@ public struct VaultBrowserRootView: View {
         trashViewModel: TrashViewModel = TrashViewModel(),
         transferViewModel: TransferViewModel = TransferViewModel(),
         mediaViewModel: MediaViewModel = MediaViewModel(),
+        safetyViewModel: SafetyViewModel = SafetyViewModel(),
         playbackCacheActions: PlaybackCacheSettingsActions? = nil
     ) {
         _viewModel = State(initialValue: viewModel)
@@ -30,6 +32,7 @@ public struct VaultBrowserRootView: View {
         _trashViewModel = State(initialValue: trashViewModel)
         _transferViewModel = State(initialValue: transferViewModel)
         _mediaViewModel = State(initialValue: mediaViewModel)
+        _safetyViewModel = State(initialValue: safetyViewModel)
         self.playbackCacheActions = playbackCacheActions
     }
 
@@ -98,9 +101,10 @@ public struct VaultBrowserRootView: View {
             .tag(BrowserTab.transfers)
 
             NavigationStack {
-                VaultMoreWithPlaybackCacheView(
+                VaultMoreView(
                     searchViewModel: searchViewModel,
                     trashViewModel: trashViewModel,
+                    safetyViewModel: safetyViewModel,
                     onJump: handleJump,
                     playbackCacheActions: playbackCacheActions
                 )
@@ -158,9 +162,10 @@ public struct VaultBrowserRootView: View {
             case .transfers:
                 TransferListView(viewModel: transferViewModel)
             case .more:
-                VaultMoreWithPlaybackCacheView(
+                VaultMoreView(
                     searchViewModel: searchViewModel,
                     trashViewModel: trashViewModel,
+                    safetyViewModel: safetyViewModel,
                     onJump: handleJump,
                     playbackCacheActions: playbackCacheActions
                 )

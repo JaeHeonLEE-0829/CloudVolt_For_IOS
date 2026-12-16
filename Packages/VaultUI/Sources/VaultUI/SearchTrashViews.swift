@@ -414,7 +414,9 @@ struct VaultTrashView: View {
 struct VaultMoreView: View {
     @Bindable var searchViewModel: SearchViewModel
     @Bindable var trashViewModel: TrashViewModel
+    let safetyViewModel: SafetyViewModel
     var onJump: (SearchJumpTarget) -> Void
+    var playbackCacheActions: PlaybackCacheSettingsActions?
     /// 지금 설치된 앱의 버전·빌드·커밋입니다.
     var appBuildInfo = AppBuildInfo(infoDictionary: Bundle.main.infoDictionary)
 
@@ -435,12 +437,36 @@ struct VaultMoreView: View {
                 .accessibilityLabel("Google Drive 휴지통 열기")
             }
             Section {
-                Label("무결성 검증", systemImage: "checkmark.shield")
-                    .foregroundStyle(.secondary)
-                Label("설정", systemImage: "gearshape")
-                    .foregroundStyle(.secondary)
+                NavigationLink {
+                    SafetyView(
+                        viewModel: safetyViewModel,
+                        page: .settings,
+                        playbackCacheActions: playbackCacheActions
+                    )
+                } label: {
+                    Label("설정", systemImage: "gearshape")
+                }
+                NavigationLink {
+                    SafetyView(viewModel: safetyViewModel, page: .connection)
+                } label: {
+                    Label("연결 설정", systemImage: "link")
+                }
+            }
+            Section {
+                NavigationLink {
+                    ArchiveExtractView()
+                } label: {
+                    Label("압축 해제", systemImage: "archivebox")
+                }
+                NavigationLink {
+                    IntegrityVerifyView()
+                } label: {
+                    Label("무결성 검증", systemImage: "checkmark.shield")
+                }
+            } header: {
+                Text("도구")
             } footer: {
-                Text("무결성 검증과 설정은 이후 단계에서 연결돼요.")
+                Text("MEGA에서 가져오기는 PC 버전에서만 할 수 있어요.")
             }
             Section("앱 정보") {
                 LabeledContent("버전", value: appBuildInfo.displayText)
