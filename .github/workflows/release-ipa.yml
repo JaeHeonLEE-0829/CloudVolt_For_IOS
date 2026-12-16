@@ -89,6 +89,7 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/derived-data" \
             MARKETING_VERSION="$APP_VERSION" \
             CURRENT_PROJECT_VERSION="$APP_BUILD" \
+            CLOUDVAULT_GIT_COMMIT="${GITHUB_SHA::7}" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" >"$LOG" 2>&1
@@ -121,6 +122,13 @@ jobs:
           # 버전이 실제로 들어갔는지 확인합니다. 안 맞으면 앱의 업데이트 확인이 틀어집니다.
           if [[ "$BUILT_VERSION" != "$APP_VERSION" || "$BUILT_BUILD" != "$APP_BUILD" ]]; then
             echo "::error::앱 버전이 $BUILT_VERSION ($BUILT_BUILD) 입니다. 기대값은 $APP_VERSION ($APP_BUILD) 입니다."
+            exit 1
+          fi
+          # 앱 아이콘이 실제로 들어갔는지 확인합니다(#13). 0.2.3~0.2.4는
+          # 에셋 카탈로그가 빌드에서 빠져 아이콘 없이 나갔습니다.
+          if [[ ! -f "$APP/Assets.car" ]] \
+            || ! /usr/libexec/PlistBuddy -c 'Print :CFBundleIcons' "$PLIST" >/dev/null 2>&1; then
+            echo "::error::앱에 아이콘(Assets.car, CFBundleIcons)이 없습니다."
             exit 1
           fi
 

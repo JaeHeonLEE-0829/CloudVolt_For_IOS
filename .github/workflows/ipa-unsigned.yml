@@ -48,6 +48,7 @@ jobs:
             -destination 'generic/platform=iOS' \
             -archivePath "$ARCHIVE" \
             -derivedDataPath "$RUNNER_TEMP/derived-data" \
+            CLOUDVAULT_GIT_COMMIT="${GITHUB_SHA::7}" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" >"$LOG" 2>&1
