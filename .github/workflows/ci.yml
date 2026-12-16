@@ -5,7 +5,14 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    # macOS 전체 검사(코어 테스트 포함)는 매일 04:00 KST에 한 번 돕니다.
+    - cron: "0 19 * * *"
   workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   linux-core-verify:
@@ -41,6 +48,8 @@ jobs:
 
   macos-ios-verify:
     name: macOS iOS/iPadOS Build & Guardrails
+    # main 푸시는 이미 PR에서 검사했으므로 macOS 러너를 다시 쓰지 않습니다.
+    if: github.event_name != 'push'
     runs-on: macos-15
     steps:
       - name: Checkout repository
@@ -78,6 +87,9 @@ jobs:
           fi
 
       - name: Run macOS verification (when Xcode project/packages exist)
+        env:
+          # PR에서는 같은 코어 테스트를 Linux 작업이 돌립니다.
+          SKIP_CORE_TESTS: ${{ github.event_name == 'pull_request' }}
         run: |
           chmod +x scripts/verify-env.sh
           ./scripts/verify-env.sh --ci
