@@ -174,7 +174,9 @@ extension AppServiceIntegration {
             }
             let service = try await thumbnailService()
             cachedStreamServers[item.kind]?.stop()
-            let server = LoopbackStreamServer(provider: service.blockCachingProvider)
+            let server = LoopbackStreamServer(
+                provider: ReadAheadMediaDataProvider(cache: service.blockCachingProvider)
+            )
             cachedStreamServers[item.kind] = server
             try server.start()
             let url = try await Self.waitForStreamURL(

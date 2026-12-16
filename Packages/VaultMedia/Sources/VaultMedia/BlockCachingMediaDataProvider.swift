@@ -20,6 +20,8 @@ public actor BlockCachingMediaDataProvider: MediaDataProvider {
     private var cache: VideoBlockLRUCache
     private var blockData: [String: Data] = [:]
     private var plainSizes: [String: Int64] = [:]
+    /// 미리 받는 중인 블록입니다. 같은 블록을 읽으려는 요청은 이 작업을 함께 기다립니다.
+    private var prefetches: [String: Task<Data, Error>] = [:]
 
     /// - Parameter capacityByteCount: 블록 캐시 전체 상한입니다.
     ///   기본값은 기획 상한인 64MB입니다.
@@ -91,6 +93,32 @@ public actor BlockCachingMediaDataProvider: MediaDataProvider {
         return result
     }
 
+    // MARK: - 미리 받기
+
+    /// `range`와 그 뒤 `byteCount`만큼의 블록을 기다리지 않고 동시에 받기 시작합니다.
+    /// 실패한 블록은 그 블록을 읽는 요청에서 오류가 나거나 다시 받습니다.
+    func prefetch(itemID: String, range: Range<Int64>, thenAhead byteCount: Int64) async throws {
+        let fileSize = try await plainSize(itemID: itemID)
+        let lower = max(0, range.lowerBound)
+        let upper = min(fileSize, range.upperBound + byteCount)
+        guard lower < upper else { return }
+        for blockIndex in VideoBlockCachePlanner.blocks(
+            forByteRange: lower ..< upper, fileSize: fileSize
+        ) {
+            let key = "\(itemID)#\(blockIndex)"
+            guard blockData[key] == nil, prefetches[key] == nil else { continue }
+            prefetches[key] = Task {
+                defer { prefetches[key] = nil }
+                return try await fetchBlock(
+                    itemID: itemID,
+                    blockIndex: blockIndex,
+                    fileSize: fileSize,
+                    isProtected: false
+                )
+            }
+        }
+    }
+
     // MARK: - 썸네일 준비와 캐시 관리
 
     /// 동영상 썸네일·재생 시작 전에 HEAD 2블록 + TAIL 1블록을 보호
@@ -135,6 +163,7 @@ public actor BlockCachingMediaDataProvider: MediaDataProvider {
 
     /// 모든 블록과 크기 캐시를 지웁니다.
     public func removeAllCachedBlocks() {
+        prefetches.values.forEach { $0.cancel() }
         cache.removeAll()
         blockData.removeAll()
         plainSizes.removeAll()
@@ -186,7 +215,24 @@ public actor BlockCachingMediaDataProvider: MediaDataProvider {
             applyEvictions(cache.insert(entry))
             return cached
         }
+        if let prefetch = prefetches[key] {
+            return try await prefetch.value
+        }
+        return try await fetchBlock(
+            itemID: itemID,
+            blockIndex: blockIndex,
+            fileSize: fileSize,
+            isProtected: isProtected
+        )
+    }
 
+    private func fetchBlock(
+        itemID: String,
+        blockIndex: Int,
+        fileSize: Int64,
+        isProtected: Bool
+    ) async throws -> Data {
+        let key = "\(itemID)#\(blockIndex)"
         let blockRange = VideoBlockCachePlanner.byteRange(
             ofBlock: blockIndex, fileSize: fileSize
         )
