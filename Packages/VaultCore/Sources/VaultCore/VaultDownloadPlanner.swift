@@ -90,6 +90,17 @@ public enum VaultDownloadPlanner {
         return ((folder as NSString).lastPathComponent, path)
     }
 
+    /// "열기"로 보여 줄 위치입니다(앱 문서 폴더 기준 상대 경로 또는 절대 경로).
+    ///
+    /// 파일 앱은 앱의 최상위 폴더 주소를 무시하고 다른 곳을 엽니다. 거기에 받았으면
+    /// 받은 파일이나 폴더를 대신 엽니다.
+    public static func openPath(for batch: TransferBatch) -> String {
+        if let path = batch.destinationPath, !path.isEmpty {
+            return path
+        }
+        return batch.items.first?.relativePath.split(separator: "/").first.map(String.init) ?? ""
+    }
+
     /// 받을 폴더 밖으로 나가는 이름을 막습니다.
     private static func isSafeName(_ name: String) -> Bool {
         !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\0")

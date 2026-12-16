@@ -285,12 +285,11 @@ final class AppServiceIntegration {
         ) else {
             return false
         }
-        let directoryPath = isDirectory.boolValue
-            ? localPath
-            : (localPath as NSString).deletingLastPathComponent
-        let encodedPath = directoryPath.addingPercentEncoding(
-            withAllowedCharacters: .urlPathAllowed
-        ) ?? directoryPath
+        // 앱의 최상위 폴더 주소는 파일 앱이 무시하므로 그 안의 파일은 직접 엽니다.
+        let parentPath = (localPath as NSString).deletingLastPathComponent
+        let opensItem = isDirectory.boolValue || parentPath == URL.documentsDirectory.path
+        let path = opensItem ? localPath : parentPath
+        let encodedPath = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path
         guard let url = URL(string: "shareddocuments://\(encodedPath)") else {
             return false
         }
