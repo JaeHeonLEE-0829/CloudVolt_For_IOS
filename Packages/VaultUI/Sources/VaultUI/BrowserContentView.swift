@@ -34,6 +34,7 @@ struct BrowserContentView: View {
     @State var renameText = ""
     @State var hoveredItem: VaultBrowserItem?
     @State var showsSearch = false
+    @State var showsIntegrity = false
     @State var showsMediaViewer = false
     @State var destinationRequest: MoveDestinationRequest?
     /// 화면에 보이는 항목 위치입니다. 스크롤마다 바뀌므로 화면을 다시
@@ -130,6 +131,9 @@ struct BrowserContentView: View {
                 VaultSearchView(viewModel: searchViewModel, onJump: onJump)
             }
         }
+        .sheet(isPresented: $showsIntegrity) {
+            integritySheet
+        }
         .alert("새 폴더", isPresented: $showsCreateFolder) {
             TextField("폴더 이름", text: $newFolderName)
             Button("취소", role: .cancel) { newFolderName = "" }
@@ -173,6 +177,20 @@ struct BrowserContentView: View {
             Button("확인") { viewModel.dismissDownloadNotice() }
         } message: {
             Text(viewModel.downloadNotice ?? "")
+        }
+    }
+
+    @ViewBuilder
+    var integritySheet: some View {
+        if let integrity = viewModel.integrity {
+            NavigationStack {
+                IntegrityVerifyView(viewModel: integrity, browserViewModel: viewModel)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("닫기") { showsIntegrity = false }
+                        }
+                    }
+            }
         }
     }
 

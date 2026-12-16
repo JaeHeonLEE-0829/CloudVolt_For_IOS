@@ -73,6 +73,7 @@ public extension BrowserViewModel {
         selection = BrowserSelection()
         history = BrowserNavigationHistory()
         errorMessage = nil
+        integrity?.reset()
     }
 
     // MARK: - 썸네일·최근 다운로드 위치

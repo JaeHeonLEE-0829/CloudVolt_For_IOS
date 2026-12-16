@@ -428,6 +428,7 @@ struct VaultMoreView: View {
     @Bindable var searchViewModel: SearchViewModel
     @Bindable var trashViewModel: TrashViewModel
     let safetyViewModel: SafetyViewModel
+    let browserViewModel: BrowserViewModel
     var onJump: (SearchJumpTarget) -> Void
     var playbackCacheActions: PlaybackCacheSettingsActions?
     /// 지금 설치된 앱의 버전·빌드·커밋입니다.
@@ -471,10 +472,12 @@ struct VaultMoreView: View {
                 } label: {
                     Label("압축 해제", systemImage: "archivebox")
                 }
-                NavigationLink {
-                    IntegrityVerifyView()
-                } label: {
-                    Label("무결성 검증", systemImage: "checkmark.shield")
+                if let integrity = browserViewModel.integrity {
+                    NavigationLink {
+                        IntegrityVerifyView(viewModel: integrity, browserViewModel: browserViewModel)
+                    } label: {
+                        Label("무결성 검사", systemImage: "checkmark.shield")
+                    }
                 }
             } header: {
                 Text("도구")
