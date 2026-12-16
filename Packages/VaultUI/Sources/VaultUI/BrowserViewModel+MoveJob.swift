@@ -26,6 +26,16 @@ public extension BrowserViewModel {
         guard !targets.isEmpty else {
             return
         }
+        // 아직 열지 않은 폴더면 먼저 불러와야 겹치는 이름을 빠짐없이 알 수 있습니다.
+        if actions.loadFolderItems != nil, folderLoadStates[destination] != .loaded {
+            Task {
+                await loadFolderDirectly(path: destination)
+                if folderLoadStates[destination] == .loaded {
+                    requestMoveOrCopy(items: items, to: destination, operation: operation)
+                }
+            }
+            return
+        }
         let keepBothPlan = movePlan(items: targets, to: destination, policy: .keepBoth)
         if keepBothPlan.contains(where: \.isConflict) {
             pendingMoveConflict = PendingMoveConflict(

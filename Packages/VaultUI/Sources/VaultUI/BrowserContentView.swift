@@ -65,14 +65,18 @@ struct BrowserContentView: View {
             }
         }
         .task(id: viewModel.currentPath) {
-            // 전체 목록이 아직 이 폴더에 닿지 않았으면 이 폴더만 바로
-            // 불러옵니다. 큰 보관함에서 끝없이 기다리지 않게 합니다.
             viewModel.loadCurrentFolderIfNeeded()
         }
         .searchable(text: $searchText, prompt: "현재 폴더에서 찾기")
         .toolbar { toolbarContent }
         .overlay(alignment: .bottom) {
             VStack(spacing: 8) {
+                if viewModel.isPreparingDownload {
+                    ProgressView("내려받을 파일을 확인하는 중이에요…")
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(.regularMaterial, in: Capsule())
+                }
                 if let job = viewModel.moveJob {
                     MoveJobBannerView(viewModel: viewModel, job: job)
                 }

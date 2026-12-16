@@ -14,7 +14,7 @@ extension AppServiceIntegration {
     // shortcut: 큐가 절대 경로를 저장하므로 앱을 업데이트하면 받던 파일은 실패합니다.
     // 받던 중 업데이트가 문제가 되면 문서 폴더 기준 상대 경로로 바꾸세요.
     /// 저장 위치의 표시 이름을 돌려줍니다. 위치 선택을 취소했으면 `nil`입니다.
-    func startDownload(roots: [VaultBrowserItem], candidates: [VaultBrowserItem]) async throws -> String? {
+    func startDownload(_ roots: [VaultBrowserItem]) async throws -> String? {
         let documents = try FileManager.default.url(
             for: .documentDirectory,
             in: .userDomainMask,
@@ -30,6 +30,17 @@ extension AppServiceIntegration {
             return nil
         }
         Self.rememberDownloadFolder(folder)
+        var candidates: [VaultBrowserItem] = []
+        let folders = roots.filter(\.isDirectory)
+        if !folders.isEmpty {
+            let listing = try await DriveVaultListing(
+                client: Self.makeDriveClient(secretStore: KeychainSecretStore()),
+                crypt: Self.makeCrypt(secretStore: KeychainSecretStore())
+            )
+            for folder in folders {
+                candidates += try await listing.descendants(of: folder)
+            }
+        }
         let location = VaultDownloadPlanner.location(of: folder.path, documentsPath: documents.path)
         var plan = VaultDownloadPlanner.plan(
             roots: roots,

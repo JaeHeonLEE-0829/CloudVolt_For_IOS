@@ -12,10 +12,10 @@ import VaultCrypto
 /// - 이름은 NFC 정규화 후 바이그램 토큰으로 색인해 한글 2글자 부분
 ///   검색이 동작합니다(`SearchTextTokenizer`).
 public actor VaultNameIndex {
-    public private(set) var status: NameIndexStatus = .none
+    public internal(set) var status: NameIndexStatus = .none
     public private(set) var backend: NameIndexBackend = .likeFallback
-    public private(set) var indexAsOf: Date?
-    public private(set) var changesToken: String?
+    public internal(set) var indexAsOf: Date?
+    public internal(set) var changesToken: String?
 
     let database: SQLiteDatabase
     private let forceLikeFallback: Bool
@@ -219,7 +219,11 @@ public actor VaultNameIndex {
                 last_download_location TEXT
             );
             CREATE INDEX IF NOT EXISTS items_parent_path ON items(parent_path);
-            CREATE INDEX IF NOT EXISTS items_path ON items(path);
+            CREATE INDEX IF NOT EXISTS items_parent_id ON items(parent_id);
+            CREATE TABLE IF NOT EXISTS pending_folders (
+                id TEXT PRIMARY KEY,
+                path TEXT NOT NULL
+            );
             """
         )
         if forceLikeFallback {
@@ -229,7 +233,6 @@ public actor VaultNameIndex {
         let created = database.executeIgnoringFailure(
             """
             CREATE VIRTUAL TABLE IF NOT EXISTS name_fts USING fts5(
-                item_id UNINDEXED,
                 search_text,
                 tokenize = 'unicode61 remove_diacritics 2'
             )
@@ -254,10 +257,6 @@ public actor VaultNameIndex {
             switch key {
             case "status":
                 state.status = NameIndexStatus(rawValue: value) ?? .none
-                if state.status == .building {
-                    // 구축 중 종료된 경우입니다. 다시 만들도록 실패로 표시합니다.
-                    state.status = .failed
-                }
             case "index_as_of":
                 state.indexAsOf = Double(value).map { Date(timeIntervalSince1970: $0) }
             case "changes_token":

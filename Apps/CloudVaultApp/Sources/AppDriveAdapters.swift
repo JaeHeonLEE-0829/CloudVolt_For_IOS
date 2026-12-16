@@ -163,47 +163,29 @@ struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
         return entries
     }
 
-    /// 탐색기용 보관함 항목 전체 목록입니다.
-    ///
-    /// 이름이 복호화되지 않는 항목은 제외합니다. 파일 크기는 암호문
-    /// 크기에서 평문 크기로 환산합니다. `parentID`는 부모 폴더의
-    /// Drive ID이며, 루트 직속 항목은 보관함 루트 폴더 ID입니다.
-    /// - Parameter onPartial: 폴더 깊이 단계를 마칠 때마다 지금까지의
-    ///   누적 목록을 전달합니다. 첫 호출은 루트 직속 항목만 담아,
-    ///   전체 순회가 끝나기 전에 루트부터 표시할 수 있습니다.
-    func browserItems(
-        onPartial: (@Sendable ([VaultBrowserItem]) async -> Void)? = nil
-    ) async throws -> (rootFolderID: String, items: [VaultBrowserItem]) {
-        let rootID = try await rootFolderID()
+    /// 폴더 안의 모든 항목입니다. 폴더를 통째로 내려받을 때 씁니다.
+    func descendants(of folder: VaultBrowserItem) async throws -> [VaultBrowserItem] {
         var items: [VaultBrowserItem] = []
-        let check = try await walk(
-            folderID: rootID,
-            pathPrefix: "",
-            onLevelComplete: {
-                if let onPartial {
-                    await onPartial(items)
-                }
-            },
-            visit: { file, path, parentID in
-                let plainBytes = file.isFolder
-                    ? 0
-                    : (file.size.flatMap { try? VaultCrypt.plainSize(cipherSize: Int($0)) } ?? 0)
-                items.append(
-                    VaultBrowserItem(
-                        id: file.id,
-                        name: VaultPath.lastComponent(of: path),
-                        isDirectory: file.isFolder,
-                        size: Int64(plainBytes),
-                        modifiedAt: file.modifiedTime,
-                        parentID: parentID,
-                        path: path
-                    )
-                )
-            }
+        try await walk(folderID: folder.id, pathPrefix: folder.path) { file, path, parentID in
+            items.append(Self.browserItem(file, path: path, parentID: parentID))
+        }
+        return items
+    }
+
+    /// Drive 파일을 탐색기 항목으로 바꿉니다. 크기는 암호문에서 평문 크기로 환산합니다.
+    static func browserItem(_ file: DriveFile, path: String, parentID: String?) -> VaultBrowserItem {
+        let plainBytes = file.isFolder
+            ? 0
+            : (file.size.flatMap { try? VaultCrypt.plainSize(cipherSize: Int($0)) } ?? 0)
+        return VaultBrowserItem(
+            id: file.id,
+            name: VaultPath.lastComponent(of: path),
+            isDirectory: file.isFolder,
+            size: Int64(plainBytes),
+            modifiedAt: file.modifiedTime,
+            parentID: parentID,
+            path: path
         )
-        AppActivityLog.log(category: .browser, message: check.diagnosticText)
-        try Self.requireReadableNames(check)
-        return (rootID, items)
     }
 
     /// 맨 위 항목이 하나도 해독되지 않으면 빈 목록 대신 오류를 냅니다(#12).
@@ -222,8 +204,6 @@ struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
 
     /// 폴더 하나의 직속 항목만 조회합니다(재귀하지 않습니다).
     ///
-    /// 전체 순회가 끝나기 전에 사용자가 연 폴더를 바로 보여 주기 위한
-    /// 경로입니다. 경로와 이름 규칙은 `browserItems`와 같습니다.
     /// - Parameter path: 폴더의 평문 경로입니다. 루트는 `/`입니다.
     func directItems(folderID: String, path: String) async throws -> [VaultBrowserItem] {
         let files = try await client.listAllFiles(
@@ -237,19 +217,7 @@ struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
             guard let name else {
                 return nil
             }
-            let itemPath = pathPrefix + "/" + name
-            let plainBytes = file.isFolder
-                ? 0
-                : (file.size.flatMap { try? VaultCrypt.plainSize(cipherSize: Int($0)) } ?? 0)
-            return VaultBrowserItem(
-                id: file.id,
-                name: VaultPath.lastComponent(of: itemPath),
-                isDirectory: file.isFolder,
-                size: Int64(plainBytes),
-                modifiedAt: file.modifiedTime,
-                parentID: folderID,
-                path: itemPath
-            )
+            return Self.browserItem(file, path: pathPrefix + "/" + name, parentID: folderID)
         }
         if path == VaultPath.root {
             try Self.requireReadableNames(check)
@@ -285,78 +253,104 @@ struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
 
     /// 폴더를 재귀 순회하며 모든 항목을 방문합니다(너비 우선).
     ///
-    /// 같은 깊이의 폴더 목록은 최대 8개까지 동시에 조회합니다.
-    /// 폴더가 많은 보관함에서 순차 조회만으로는 첫 표시까지
-    /// 몇 분이 걸릴 수 있기 때문입니다. 방문 순서는 조회 완료
-    /// 순서와 무관하게 큐 순서를 유지합니다.
+    /// 폴더 200개씩 묶어 조회합니다.
     /// - Returns: 맨 위 폴더 항목의 이름 해독 결과입니다.
     @discardableResult
     private func walk(
         folderID: String,
         pathPrefix: String,
-        onLevelComplete: (() async -> Void)? = nil,
         visit: (DriveFile, String, String) -> Void
     ) async throws -> VaultNameCheck {
-        var level: [(folderID: String, pathPrefix: String)] = [(folderID, pathPrefix)]
+        var pending = [NameIndexFolder(id: folderID, path: pathPrefix)]
         var rootCheck = VaultNameCheck()
-        var isRootLevel = true
-        while !level.isEmpty {
-            var nextLevel: [(folderID: String, pathPrefix: String)] = []
-            var start = 0
-            while start < level.count {
-                let batch = Array(level[start ..< min(start + 8, level.count)])
-                let listings = try await listBatch(batch)
-                for (current, files) in listings {
-                    for file in files {
-                        let name = try? crypt.decryptName(file.name)
-                        if isRootLevel {
-                            rootCheck.record(decrypted: name != nil)
-                        }
-                        guard let name else {
-                            continue
-                        }
-                        let path = current.pathPrefix + "/" + name
-                        visit(file, path, current.folderID)
-                        if file.isFolder {
-                            nextLevel.append((file.id, path))
-                        }
-                    }
+        while !pending.isEmpty {
+            try Task.checkCancellation()
+            let batch = Array(pending.prefix(200))
+            pending.removeFirst(batch.count)
+            for child in try await decryptedChildren(of: batch) {
+                if child.parent.id == folderID {
+                    rootCheck.record(decrypted: child.name != nil)
                 }
-                start += batch.count
+                guard let name = child.name else {
+                    continue
+                }
+                let path = child.parent.path + "/" + name
+                visit(child.file, path, child.parent.id)
+                if child.file.isFolder {
+                    pending.append(NameIndexFolder(id: child.file.id, path: path))
+                }
             }
-            level = nextLevel
-            isRootLevel = false
-            await onLevelComplete?()
         }
         return rootCheck
     }
 
-    /// 폴더 묶음의 자식 목록을 동시에 조회해 입력 순서로 돌려줍니다.
-    private func listBatch(
-        _ batch: [(folderID: String, pathPrefix: String)]
-    ) async throws -> [((folderID: String, pathPrefix: String), [DriveFile])] {
-        let client = client
-        return try await withThrowingTaskGroup(
-            of: (Int, [DriveFile]).self
-        ) { group in
-            for (index, current) in batch.enumerated() {
-                group.addTask {
-                    let files = try await client.listAllFiles(
-                        options: DriveListOptions(
-                            parentID: current.folderID,
-                            trashed: false
-                        )
-                    )
-                    return (index, files)
-                }
+    private struct DecryptedChild {
+        let file: DriveFile
+        /// 해독하지 못하면 `nil`입니다.
+        let name: String?
+        let parent: NameIndexFolder
+    }
+
+    private func decryptedChildren(of folders: [NameIndexFolder]) async throws -> [DecryptedChild] {
+        let parents = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return try await client.listChildren(ofFolderIDs: folders.map(\.id)).compactMap { file in
+            guard let parent = file.parents?.lazy.compactMap({ parents[$0] }).first else {
+                return nil
             }
-            var byIndex: [Int: [DriveFile]] = [:]
-            for try await (index, files) in group {
-                byIndex[index] = files
+            return DecryptedChild(file: file, name: try? crypt.decryptName(file.name), parent: parent)
+        }
+    }
+}
+
+// MARK: - 검색 색인 원본
+
+extension DriveVaultListing: VaultIndexSource {
+    func startChangesToken() async throws -> String {
+        try await client.changesStartPageToken()
+    }
+
+    func contents(of folders: [NameIndexFolder]) async throws -> [VaultBrowserItem] {
+        var rootCheck = VaultNameCheck()
+        let items: [VaultBrowserItem] = try await decryptedChildren(of: folders).compactMap { child in
+            if child.parent.path == VaultPath.root {
+                rootCheck.record(decrypted: child.name != nil)
             }
-            return batch.enumerated().map { index, current in
-                (current, byIndex[index] ?? [])
+            return child.name.map { name in
+                Self.browserItem(
+                    child.file,
+                    path: VaultPath.appending(name, to: child.parent.path),
+                    parentID: child.parent.id
+                )
             }
         }
+        try Self.requireReadableNames(rootCheck)
+        return items
+    }
+
+    func changes(after token: String) async throws -> VaultIndexChangePage {
+        let response = try await client.listChanges(pageToken: token)
+        guard let nextToken = response.nextPageToken ?? response.newStartPageToken else {
+            throw DriveError.invalidResponse
+        }
+        let changes: [NameIndexRemoteChange] = response.changes.compactMap { change in
+            guard let fileID = change.fileId ?? change.file?.id else {
+                return nil
+            }
+            guard !change.removed, let file = change.file, !file.trashed,
+                  let name = try? crypt.decryptName(file.name)
+            else {
+                return .removed(itemID: fileID)
+            }
+            return .updated(Self.browserItem(
+                file,
+                path: VaultPath.appending(name, to: VaultPath.root),
+                parentID: file.parents?.first
+            ))
+        }
+        return VaultIndexChangePage(
+            changes: changes,
+            nextToken: nextToken,
+            hasMore: response.nextPageToken != nil
+        )
     }
 }

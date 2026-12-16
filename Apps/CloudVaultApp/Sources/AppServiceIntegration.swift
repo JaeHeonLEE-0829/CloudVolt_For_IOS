@@ -93,6 +93,7 @@ final class AppServiceIntegration {
     private var folderPickerPresenter: FolderPickerPresenter?
     var cachedBrowserService: DriveVaultBrowserService?
     var cachedNameIndex: VaultNameIndex?
+    var cachedIndexSynchronizer: VaultIndexSynchronizer?
     var cachedTransferEngineBox: TransferEngineBox?
     /// 미디어 뷰어가 지금 쓰는 재생 프록시 서버입니다.
     var cachedStreamServer: LoopbackStreamServer?
@@ -189,8 +190,9 @@ final class AppServiceIntegration {
         cachedSubscriptionCoordinator = nil
         cachedBackupRunner = nil
         cachedBackupService = nil
-        cachedBrowserService = nil
-        cachedNameIndex = nil
+        // 화면이 앱 시작 때 받은 객체를 계속 쓰므로, 새로 만들지 않고 안을 비웁니다.
+        let browserService = cachedBrowserService
+        Task { await browserService?.reset() }
         invalidateMediaViewerState()
         // 전송 화면이 같은 상자를 계속 보므로 상자는 두고 엔진만 새로 만들게 합니다.
         let transferEngineBox = cachedTransferEngineBox
@@ -231,6 +233,9 @@ final class AppServiceIntegration {
                 }
             }
         }
+        // 색인에는 파일 이름이 들어 있으므로 기기에 남기지 않습니다.
+        await cachedIndexSynchronizer?.stop()
+        try? await nameIndex()?.clear()
         invalidateCaches()
         // 다음에 로그인하는 계정이 이전 보관함의 썸네일을 보지 않도록 지웁니다.
         await AppThumbnailCache.shared.removeAll()

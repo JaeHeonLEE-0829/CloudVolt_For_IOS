@@ -72,7 +72,7 @@ extension AppServiceIntegration {
             }
         )
         actions.download = { [weak self] item in
-            try await self?.startDownload(roots: [item], candidates: [])
+            try await self?.startDownload([item])
         }
         return actions
     }

@@ -22,32 +22,32 @@ public extension BrowserViewModel {
         !actions.isLiveDataSource
     }
 
-    /// 실제 보관함 목록을 다시 불러와 현재 목록을 교체합니다.
+    /// 보관함 목록을 다시 불러옵니다.
     ///
-    /// 실목록 원본이 없으면(`loadItems`가 `nil`) 아무것도 바꾸지
-    /// 않습니다. 불러오기에 실패하면 기존 목록을 유지하고 한국어
-    /// 오류를 띄웁니다. 현재 폴더가 사라졌으면 루트로 돌아갑니다.
+    /// 실제 보관함은 맨 위와 지금 연 폴더만 다시 읽고, 나머지 폴더는 열 때
+    /// 다시 읽습니다. 전체를 읽으면 큰 보관함에서 한 시간 가까이 걸립니다(이슈 #12).
+    /// 실패하면 기존 목록을 유지하고 한국어 오류를 띄웁니다.
     func refreshItems() async {
         guard !isLoadingItems else {
             return
         }
         isLoadingItems = true
         defer { isLoadingItems = false }
-        do {
-            let loadedItems = if let loadProgressively = actions.loadItemsProgressively {
-                try await loadProgressively { [weak self] partialItems in
-                    await self?.applyPartialItems(partialItems)
-                }
-            } else {
-                try await actions.loadItems()
+        guard actions.loadFolderItems == nil else {
+            folderLoadStates = folderLoadStates.filter { $0.value == .loading }
+            await loadFolderDirectly(path: VaultPath.root)
+            if currentPath != VaultPath.root {
+                await loadFolderDirectly(path: currentPath)
             }
-            guard let items = loadedItems else {
+            selection.retainOnly(existingIDs: Set(allItems.map(\.id)))
+            return
+        }
+        do {
+            guard let items = try await actions.loadItems() else {
                 return
             }
             allItems = items
             hasLoadedLiveItems = actions.isLiveDataSource
-            hasCompleteLiveListing = actions.isLiveDataSource
-            directFolderItems = [:]
             folderLoadStates = [:]
             indexAsOf = clock.now()
             selection.retainOnly(existingIDs: Set(items.map(\.id)))
@@ -62,31 +62,11 @@ public extension BrowserViewModel {
         }
     }
 
-    /// 전체 순회 중 도착한 누적 부분 목록을 먼저 표시합니다.
-    ///
-    /// 루트 폴더부터 보이게 해 큰 보관함에서도 스피너만 보이지
-    /// 않게 합니다. 최종 목록이 도착하면 `refreshItems()`가
-    /// 선택·현재 폴더를 확정합니다.
-    ///
-    /// 이미 전체 목록이 있으면(다시 불러오기) 부분 목록으로 덮지
-    /// 않습니다. 깊은 폴더를 보던 화면이 비지 않게 하기 위해서입니다.
-    /// 바로 불러온 폴더의 항목은 부분 목록에 없더라도 유지합니다.
-    func applyPartialItems(_ partialItems: [VaultBrowserItem]) {
-        guard isLoadingItems, !hasCompleteLiveListing else {
-            return
-        }
-        allItems = mergingDirectFolderItems(into: partialItems)
-        hasLoadedLiveItems = actions.isLiveDataSource
-        loadCurrentFolderIfNeeded()
-    }
-
     /// 로그아웃 시 목록, 선택, 즐겨찾기를 비웁니다. 이전 계정의 항목이
     /// 다음 로그인 화면에 남지 않게 합니다.
     func clearItems() {
         allItems = []
         hasLoadedLiveItems = false
-        hasCompleteLiveListing = false
-        directFolderItems = [:]
         folderLoadStates = [:]
         indexAsOf = nil
         favorites = FavoritesEngine()

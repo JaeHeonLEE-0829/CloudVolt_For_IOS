@@ -38,9 +38,6 @@ final class BrowserViewModelFolderLoadTests: XCTestCase {
         XCTAssertEqual(viewModel.currentItems.map(\.id), ["file-1"])
         XCTAssertEqual(viewModel.folderLoadStates["/사진"], .loaded)
         XCTAssertNil(viewModel.errorMessage)
-        // 전체 목록의 부분 결과가 이 폴더를 아직 모르더라도 유지합니다.
-        let merged = viewModel.mergingDirectFolderItems(into: [folder])
-        XCTAssertEqual(Set(merged.map(\.id)), ["folder-1", "file-1"])
     }
 
     func testLoadedEmptyFolderShowsEmptyInsteadOfLoading() async {
@@ -70,5 +67,61 @@ final class BrowserViewModelFolderLoadTests: XCTestCase {
         XCTAssertEqual(viewModel.emptyFolderState, .failed)
         XCTAssertEqual(viewModel.errorMessage, "폴더를 불러오지 못했어요.")
         XCTAssertEqual(viewModel.allItems.map(\.id), ["folder-1"])
+    }
+
+    /// 열지 않은 폴더는 요청하지 않아야 합니다. 큰 보관함 전체를 읽으면 기기가 뜨거워집니다(#12).
+    func testRefreshReadsOnlyRootAndOpenFolder() async {
+        let requests = RequestLog()
+        let viewModel = BrowserViewModel(items: [], actions: liveActions(requests))
+        await viewModel.refreshItems()
+        var paths = await requests.paths
+        XCTAssertEqual(paths, ["/"])
+        XCTAssertEqual(viewModel.currentItems.map(\.id), ["folder-1"])
+
+        viewModel.navigate(to: "/사진")
+        await viewModel.refreshItems()
+        paths = await requests.paths
+        XCTAssertEqual(paths, ["/", "/", "/사진"])
+        XCTAssertEqual(viewModel.currentItems.map(\.id), ["file-1"])
+    }
+
+    func testJumpToUnknownFolderLoadsByPath() async {
+        let requests = RequestLog()
+        let viewModel = BrowserViewModel(items: [], actions: liveActions(requests))
+        viewModel.navigate(to: "/사진")
+        await viewModel.loadFolderDirectly(path: "/사진")
+        XCTAssertEqual(viewModel.currentItems.map(\.id), ["file-1"])
+    }
+
+    func testMoveIntoUnopenedFolderChecksConflictsFirst() async throws {
+        let requests = RequestLog()
+        let viewModel = BrowserViewModel(items: [folder], actions: liveActions(requests))
+        let sameName = VaultBrowserItem(id: "other", name: "여행.jpg", isDirectory: false, path: "/여행.jpg")
+        viewModel.requestMoveOrCopy(items: [sameName], to: "/사진", operation: .move)
+        for _ in 0 ..< 200 where viewModel.pendingMoveConflict == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNotNil(viewModel.pendingMoveConflict, "열지 않은 폴더의 같은 이름도 먼저 물어봐야 합니다")
+        XCTAssertNil(viewModel.moveJob)
+    }
+
+    private actor RequestLog {
+        private(set) var paths: [String] = []
+
+        func add(_ path: String) {
+            paths.append(path)
+        }
+    }
+
+    private func liveActions(_ requests: RequestLog) -> BrowserActions {
+        let folder = folder
+        let child = child
+        var actions = BrowserActions.mock
+        actions.isLiveDataSource = true
+        actions.loadFolderItems = { _, path in
+            await requests.add(path)
+            return path == "/" ? [folder] : [child]
+        }
+        return actions
     }
 }

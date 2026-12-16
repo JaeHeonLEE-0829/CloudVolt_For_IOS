@@ -54,15 +54,23 @@ struct VaultSearchView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(viewModel.indexStatus.koreanTitle)
                             .font(.headline)
-                        Text("색인이 준비되면 보관함 전체를 빠르게 검색할 수 있어요.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                        Text(
+                            viewModel.indexStatus == .failed
+                                ? "다시 만들면 보관함 전체를 빠르게 검색할 수 있어요."
+                                : "처음 한 번만 보관함의 이름을 모아요. 그동안에는 지금까지 모은 이름에서 찾아요."
+                        )
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("다시 만들기") {
-                        Task { await viewModel.rebuildIndex() }
+                    if viewModel.indexStatus == .failed {
+                        Button("다시 만들기") {
+                            Task { await viewModel.rebuildIndex() }
+                        }
+                        .accessibilityLabel("검색 색인 다시 만들기")
+                    } else {
+                        ProgressView()
                     }
-                    .accessibilityLabel("검색 색인 다시 만들기")
                 }
             }
         }

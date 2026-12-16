@@ -13,6 +13,7 @@ extension VaultNameIndex {
     func insert(_ item: VaultBrowserItem) throws {
         let normalizedName = VaultNameNormalizer().normalizedName(item.name)
         let normalizedPath = VaultPath.normalized(item.path)
+        try deleteSearchText(itemID: item.id)
         _ = try database.query(
             """
             INSERT OR REPLACE INTO items
@@ -35,23 +36,26 @@ extension VaultNameIndex {
         )
         if backend == .fts5 {
             _ = try database.query(
-                "INSERT INTO name_fts(item_id, search_text) VALUES(?, ?)",
-                bindings: [
-                    .text(item.id),
-                    .text(SearchTextTokenizer.indexText(forName: normalizedName)),
-                ]
+                "INSERT INTO name_fts(rowid, search_text) VALUES(last_insert_rowid(), ?)",
+                bindings: [.text(SearchTextTokenizer.indexText(forName: normalizedName))]
             )
         }
     }
 
     func delete(itemID: String) throws {
+        try deleteSearchText(itemID: itemID)
         _ = try database.query("DELETE FROM items WHERE id = ?", bindings: [.text(itemID)])
-        if backend == .fts5 {
-            _ = try database.query(
-                "DELETE FROM name_fts WHERE item_id = ?",
-                bindings: [.text(itemID)]
-            )
+    }
+
+    /// 검색 글은 항목과 같은 `rowid`를 씁니다. 글로 찾아 지우면 색인 전체를 훑습니다.
+    private func deleteSearchText(itemID: String) throws {
+        guard backend == .fts5 else {
+            return
         }
+        _ = try database.query(
+            "DELETE FROM name_fts WHERE rowid = (SELECT rowid FROM items WHERE id = ?)",
+            bindings: [.text(itemID)]
+        )
     }
 
     static func item(from row: [SQLiteValue]) -> VaultBrowserItem? {

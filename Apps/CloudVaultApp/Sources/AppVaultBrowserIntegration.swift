@@ -8,12 +8,12 @@ import VaultUI
 
 /// 실제 Drive 보관함을 탐색기·검색·휴지통·전송 화면에 연결합니다.
 ///
-/// - 탐색기 목록은 `DriveVaultListing.browserItems()`로 재귀 조회하고,
+/// - 탐색기는 연 폴더만 `DriveVaultListing.directItems()`로 조회하고,
 ///   폴더 생성·이름 변경·이동·복사·휴지통 이동은 Drive 메타데이터
 ///   API로 수행합니다. 이름은 항상 암호화해 보내고, 충돌 시 자동
 ///   덮어쓰기는 하지 않습니다(`이름 (1)`로 둘 다 유지하거나 폴더 병합).
-/// - 검색은 로컬 이름 색인(FTS5)을 쓰며, 탐색기 목록을 불러올 때마다
-///   색인을 함께 갱신합니다.
+/// - 검색은 로컬 이름 색인(FTS5)을 씁니다. `VaultIndexSynchronizer`가 한 번
+///   만들고, 그 뒤에는 바뀐 것만 받습니다.
 /// - 휴지통은 코어 `VaultTrashEngine`, 전송은 코어 `TransferEngine` +
 ///   `VaultTransferExecutor`를 씁니다. 전송 큐는 App Group 공유
 ///   컨테이너에 저장해 앱을 다시 열어도 이어집니다.
@@ -53,34 +53,61 @@ extension AppServiceIntegration {
             at: directory,
             withIntermediateDirectories: true
         )
+        // 0.2.7까지 쓰던 색인은 구조가 달라 이어 쓸 수 없으므로 지웁니다.
+        for suffix in ["", "-wal", "-shm"] {
+            try? FileManager.default.removeItem(
+                at: directory.appendingPathComponent("name-index.sqlite" + suffix)
+            )
+        }
         let index = (try? VaultNameIndex(
-            databaseURL: directory.appendingPathComponent("name-index.sqlite")
+            databaseURL: directory.appendingPathComponent("name-index-2.sqlite")
         )) ?? (try? VaultNameIndex(databaseURL: nil))
         cachedNameIndex = index
         return index
     }
 
+    /// 이름 색인을 Drive와 맞추는 작업입니다(캐시됨).
+    func indexSynchronizer() -> VaultIndexSynchronizer? {
+        if let cachedIndexSynchronizer {
+            return cachedIndexSynchronizer
+        }
+        guard let index = nameIndex() else {
+            return nil
+        }
+        let synchronizer = VaultIndexSynchronizer(index: index) {
+            try await DriveVaultListing(
+                client: AppServiceIntegration.makeDriveClient(secretStore: KeychainSecretStore()),
+                crypt: AppServiceIntegration.makeCrypt(secretStore: KeychainSecretStore())
+            )
+        }
+        cachedIndexSynchronizer = synchronizer
+        return synchronizer
+    }
+
+    /// 뒤에서 이름 색인을 최신으로 맞춥니다. 처음이면 만들고, 그 뒤에는 바뀐 것만 받습니다.
+    func syncIndexInBackground() {
+        guard let synchronizer = indexSynchronizer(), let index = nameIndex() else {
+            return
+        }
+        Task(priority: .utility) {
+            let startedAt = Date()
+            do {
+                try await synchronizer.sync()
+                let count = try await index.itemCount()
+                let seconds = Int(Date().timeIntervalSince(startedAt))
+                AppActivityLog.log(category: .index, message: "이름 색인 맞춤 완료 (항목 \(count)개, \(seconds)초)")
+            } catch is CancellationError {
+                // 로그아웃 등으로 멈춘 것이라 오류가 아닙니다.
+            } catch {
+                AppActivityLog.logFailure(category: .index, action: "이름 색인 맞추기", error: error)
+            }
+        }
+    }
+
     /// 탐색기 액션입니다. 실제 Drive 보관함에 연결됩니다.
     func makeBrowserActions() -> BrowserActions {
         let service = browserService()
-        let index = nameIndex()
         var actions = BrowserActions(
-            loadItems: {
-                let items = try await service.loadItems()
-                // 검색 색인을 실목록과 함께 갱신합니다. 색인 실패가
-                // 목록 표시를 막지는 않습니다.
-                if let index {
-                    try? await index.rebuild(items: items)
-                }
-                return items
-            },
-            loadItemsProgressively: { onPartial in
-                let items = try await service.loadItems(onPartial: onPartial)
-                if let index {
-                    try? await index.rebuild(items: items)
-                }
-                return items
-            },
             isLiveDataSource: true,
             createFolder: { name, parentPath in
                 try await service.createFolder(name: name, parentPath: parentPath)
@@ -117,12 +144,20 @@ extension AppServiceIntegration {
                 return await openDownloadLocation(record)
             }
         )
-        // 전체 순회가 끝나기 전에도 연 폴더는 바로 보이게 합니다.
+        if let index = nameIndex() {
+            actions.folderPreviewItems = { path in
+                let children = await (try? index.children(ofFolderPath: path, limit: 200)) ?? []
+                return FolderPreviewSelector.select(from: children, folderPath: path)
+            }
+            actions.selectionSummary = { itemIDs in
+                try? await index.selectionSummary(selectedIDs: itemIDs)
+            }
+        }
         actions.loadFolderItems = { folderID, path in
             try await service.loadFolderItems(folderID: folderID, path: path)
         }
-        actions.download = { [weak self] roots, candidates in
-            try await self?.startDownload(roots: roots, candidates: candidates)
+        actions.download = { [weak self] items in
+            try await self?.startDownload(items)
         }
         return actions
     }
@@ -133,16 +168,13 @@ extension AppServiceIntegration {
             fileURL: sharedStateDirectory()
                 .appendingPathComponent("recent-searches.json")
         )
-        guard let index = nameIndex() else {
+        guard let index = nameIndex(), let synchronizer = indexSynchronizer() else {
             // 색인을 만들 수 없으면 샘플 배너가 표시되는 목 액션으로
             // 폴백합니다(실제 데이터인 척하지 않습니다).
             return SearchViewModel(recentStore: recentStore)
         }
-        let service = browserService()
         return SearchViewModel(
-            actions: .live(index: index) {
-                try await service.loadItems()
-            },
+            actions: .live(index: index, synchronizer: synchronizer),
             recentStore: recentStore
         )
     }

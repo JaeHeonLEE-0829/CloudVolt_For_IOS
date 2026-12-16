@@ -26,69 +26,32 @@ actor DriveVaultBrowserService {
         self.makeCrypt = makeCrypt
     }
 
-    // MARK: - 목록
-
-    /// 보관함 항목 전체 목록을 불러와 캐시합니다.
-    ///
-    /// `onPartial`이 있으면 깊이 단계마다 누적 부분 목록(첫 단계는
-    /// 루트 직속 항목)을 먼저 전달합니다.
-    func loadItems(
-        onPartial: (@Sendable ([VaultBrowserItem]) async -> Void)? = nil
-    ) async throws -> [VaultBrowserItem] {
-        do {
-            let listing = try await DriveVaultListing(
-                client: makeClient(),
-                crypt: makeCrypt()
-            )
-            let result = try await listing.browserItems(onPartial: onPartial)
-            cachedRootFolderID = result.rootFolderID
-            cachedItems = result.items
-            AppActivityLog.log(
-                category: .browser,
-                message: "실제 Drive 보관함 목록 \(result.items.count)개 불러옴"
-            )
-            return result.items
-        } catch {
-            AppActivityLog.logFailure(
-                category: .browser,
-                action: "보관함 목록 불러오기",
-                error: error
-            )
-            throw error
-        }
+    /// 로그아웃하거나 다른 계정으로 바꿀 때 기억한 폴더를 잊습니다.
+    func reset() {
+        cachedRootFolderID = nil
+        cachedItems = []
     }
 
-    /// 폴더 하나의 직속 항목만 바로 불러옵니다.
+    // MARK: - 목록
+
+    /// 폴더 하나의 직속 항목만 불러옵니다.
     ///
-    /// 전체 목록(`loadItems`)이 도는 중에도 따로 호출할 수 있습니다.
     /// 결과는 경로→Drive ID 캐시에도 합쳐, 방금 연 폴더 안에서 폴더
     /// 생성·이동 대상을 찾을 수 있게 합니다.
     /// - Parameters:
-    ///   - folderID: 폴더의 Drive ID입니다. 루트는 `nil`입니다.
+    ///   - folderID: 폴더의 Drive ID입니다. 모르면 `nil`이며 경로로 찾습니다.
     ///   - path: 폴더의 평문 경로입니다.
     func loadFolderItems(
         folderID: String?,
         path: String
     ) async throws -> [VaultBrowserItem] {
         do {
-            let listing = try await DriveVaultListing(
-                client: makeClient(),
-                crypt: makeCrypt()
-            )
-            let resolvedID: String
-            if let folderID {
-                resolvedID = folderID
-            } else if let cachedRootFolderID {
-                resolvedID = cachedRootFolderID
+            let resolvedID: String = if let folderID {
+                folderID
             } else {
-                resolvedID = try await listing.rootFolderID()
-                cachedRootFolderID = resolvedID
+                try await self.folderID(forPath: path)
             }
-            let items = try await listing.directItems(folderID: resolvedID, path: path)
-            let itemIDs = Set(items.map(\.id))
-            cachedItems.removeAll { $0.parentID == resolvedID || itemIDs.contains($0.id) }
-            cachedItems.append(contentsOf: items)
-            return items
+            return try await loadDirectItems(folderID: resolvedID, path: path)
         } catch {
             AppActivityLog.logFailure(
                 category: .browser,
@@ -97,6 +60,15 @@ actor DriveVaultBrowserService {
             )
             throw error
         }
+    }
+
+    private func loadDirectItems(folderID: String, path: String) async throws -> [VaultBrowserItem] {
+        let listing = try await DriveVaultListing(client: makeClient(), crypt: makeCrypt())
+        let items = try await listing.directItems(folderID: folderID, path: path)
+        let itemIDs = Set(items.map(\.id))
+        cachedItems.removeAll { $0.parentID == folderID || itemIDs.contains($0.id) }
+        cachedItems.append(contentsOf: items)
+        return items
     }
 
     /// 휴지통 엔진입니다. 보관함 루트 ID가 필요해 목록을 먼저 확보합니다.
@@ -358,29 +330,30 @@ actor DriveVaultBrowserService {
 
     /// 평문 경로에 해당하는 폴더의 Drive ID입니다.
     ///
-    /// 캐시에 없으면 목록을 다시 불러온 뒤 한 번 더 찾습니다.
+    /// 캐시에 없으면 맨 위부터 한 단계씩 폴더를 열어 찾습니다.
     private func folderID(forPath path: String) async throws -> String {
-        let normalized = VaultPath.normalized(path)
-        if normalized == VaultPath.root {
-            if let cachedRootFolderID {
-                return cachedRootFolderID
+        var currentID: String
+        if let cachedRootFolderID {
+            currentID = cachedRootFolderID
+        } else {
+            currentID = try await DriveVaultListing(client: makeClient(), crypt: makeCrypt()).rootFolderID()
+            cachedRootFolderID = currentID
+        }
+        var currentPath = VaultPath.root
+        for segment in VaultPath.segments(of: path) {
+            let nextPath = VaultPath.appending(segment, to: currentPath)
+            if let cached = cachedItems.first(where: { $0.isDirectory && $0.path == nextPath }) {
+                currentID = cached.id
+            } else {
+                let items = try await loadDirectItems(folderID: currentID, path: currentPath)
+                guard let folder = items.first(where: { $0.isDirectory && $0.path == nextPath }) else {
+                    throw AppServiceError.vaultFolderNotFound
+                }
+                currentID = folder.id
             }
-            _ = try await loadItems()
-            guard let cachedRootFolderID else {
-                throw AppServiceError.vaultFolderNotFound
-            }
-            return cachedRootFolderID
+            currentPath = nextPath
         }
-        if let folder = cachedItems.first(where: { $0.isDirectory && $0.path == normalized }) {
-            return folder.id
-        }
-        _ = try await loadItems()
-        guard let folder = cachedItems.first(
-            where: { $0.isDirectory && $0.path == normalized }
-        ) else {
-            throw AppServiceError.vaultFolderNotFound
-        }
-        return folder.id
+        return currentID
     }
 
     /// 대상 폴더 직속 항목을 Drive에서 직접 조회합니다(충돌 검사 기준).
