@@ -34,8 +34,8 @@ extension AppServiceIntegration {
         let folders = roots.filter(\.isDirectory)
         if !folders.isEmpty {
             let listing = try await DriveVaultListing(
-                client: Self.makeDriveClient(secretStore: KeychainSecretStore()),
-                crypt: Self.makeCrypt(secretStore: KeychainSecretStore())
+                client: makeDriveClient(),
+                crypt: makeCrypt()
             )
             for folder in folders {
                 candidates += try await listing.descendants(of: folder)
