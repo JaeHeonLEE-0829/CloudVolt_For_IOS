@@ -208,6 +208,10 @@ jobs:
           size = os.path.getsize(ipa)
           version = info["CFBundleShortVersionString"]
           icon_url = os.environ.get("ICON_URL", "")
+          version_note = (
+              f"CloudVault {version} 업데이트입니다. "
+              f"바뀐 내용은 GitHub 릴리스 {tag}에서 볼 수 있습니다."
+          )
           source = {
               "name": "CloudVault",
               # 소스 식별자는 한 번 정하면 바꾸지 않습니다(바꾸면 기기에서 다른 소스로 봅니다).
@@ -229,6 +233,8 @@ jobs:
                       # SideStore 구버전은 versions와 별개로 앱 최상위 필드를 요구합니다.
                       "version": version,
                       "versionDate": date,
+                      # 업데이트 카드의 설명입니다. 비어 있으면 SideStore가 "nil"로 보여 줍니다.
+                      "versionDescription": version_note,
                       "downloadURL": download_url,
                       "size": size,
                       "versions": [
@@ -236,6 +242,7 @@ jobs:
                               "version": version,
                               "buildVersion": info["CFBundleVersion"],
                               "date": date,
+                              "localizedDescription": version_note,
                               "downloadURL": download_url,
                               "size": size,
                               "minOSVersion": info.get("MinimumOSVersion", "18.0"),
@@ -255,6 +262,7 @@ jobs:
               assert app_entry[key], f"앱 항목에 {key} 가 없습니다."
           assert app_entry["versions"][0]["version"] == app_entry["version"]
           assert app_entry["versions"][0]["downloadURL"] == app_entry["downloadURL"]
+          assert app_entry["versions"][0]["localizedDescription"], "업데이트 설명이 비었습니다."
 
           with open(out, "w", encoding="utf-8") as handle:
               json.dump(source, handle, ensure_ascii=False, indent=2)
