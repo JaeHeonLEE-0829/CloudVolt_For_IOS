@@ -73,6 +73,7 @@ struct VLCVideoPlayerView: View {
         }
         while !Task.isCancelled {
             engine.tick(viewModel: viewModel)
+            engine.refreshLayout()
             try? await Task.sleep(for: .milliseconds(500))
         }
     }
