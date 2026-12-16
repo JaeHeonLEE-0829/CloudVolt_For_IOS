@@ -76,6 +76,30 @@ final class SetupPersistPasswordsTests: XCTestCase {
         XCTAssertTrue(viewModel.vaultPasswordsSaved)
         XCTAssertNil(viewModel.errorMessage)
     }
+
+    func testPasswordMismatchReturnsToVaultChoice() async {
+        var actions = SetupActions.mock
+        actions.saveVaultPasswords = { _, _ in
+            throw SetupActionError.vaultPasswordMismatch
+        }
+        let viewModel = SetupViewModel(actions: actions)
+        viewModel.clientID = dummyClientID
+        await viewModel.startLogin().value
+        viewModel.advance()
+        viewModel.selectMode(.newVault)
+        viewModel.generatePasswords()
+        viewModel.advance()
+        await viewModel.saveRecoveryKit()
+        viewModel.advance()
+        viewModel.skipMega()
+
+        let saved = await viewModel.persistVaultPasswordsIfNeeded()
+        XCTAssertFalse(saved)
+        XCTAssertFalse(viewModel.vaultPasswordsSaved)
+        XCTAssertTrue(viewModel.state.step == .vaultChoice)
+        XCTAssertFalse(viewModel.recoveryKitSaved)
+        XCTAssertNotNil(viewModel.errorMessage)
+    }
 }
 
 /// 저장된 보관함 비밀번호를 기록하는 상자입니다(더미 값만 사용).

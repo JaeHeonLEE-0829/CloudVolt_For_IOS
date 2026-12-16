@@ -78,10 +78,10 @@ final class TransferViewModelTests: XCTestCase {
         let viewModel = TransferViewModel()
         await viewModel.refresh()
         await viewModel.moveToFront(itemID: "mock-upload-video")
-        XCTAssertEqual(
-            viewModel.snapshot.batches.first?.items.first?.id,
-            "mock-upload-video"
-        )
+        // 엔진은 표시 순서가 아니라 실행 우선순위를 올립니다.
+        let video = viewModel.snapshot.batches.flatMap(\.items)
+            .first { $0.id == "mock-upload-video" }
+        XCTAssertEqual(video?.priority, .high)
 
         await viewModel.clearCompleted()
         let done = viewModel.snapshot.batches.flatMap(\.items)

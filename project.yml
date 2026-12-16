@@ -269,3 +269,4 @@ schemes:
     test:
       targets:
         - CloudVaultAppTests
+        - package: VaultUI/VaultUITests

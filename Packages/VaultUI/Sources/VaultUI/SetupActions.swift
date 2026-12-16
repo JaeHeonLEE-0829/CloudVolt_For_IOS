@@ -10,6 +10,8 @@ public enum SetupActionError: Error, Equatable, Sendable, LocalizedError {
     case invalidRecoveryKit
     /// 비밀번호 자동 생성에 실패했을 때의 오류입니다.
     case passwordGenerationFailed
+    /// 입력한 비밀번호로 이미 있는 보관함을 열지 못할 때의 오류입니다.
+    case vaultPasswordMismatch
 
     public var errorDescription: String? {
         switch self {
@@ -19,6 +21,10 @@ public enum SetupActionError: Error, Equatable, Sendable, LocalizedError {
             "복구키트 내용을 읽지 못했어요. 비밀번호(password)와 보조 비밀번호(password2) 줄이 있는지 확인해 주세요."
         case .passwordGenerationFailed:
             "비밀번호를 자동으로 만들지 못했어요. 잠시 후 다시 시도하거나 직접 입력해 주세요."
+        case .vaultPasswordMismatch:
+            "Google Drive에 이미 보관함이 있는데 이 비밀번호로는 열리지 않아요. "
+                + "'복구 키트로 복원'을 고르고 PC 앱에서 저장한 복구 키트를 붙여넣어 주세요. "
+                + "비밀번호는 저장하지 않았고, 보관함 파일도 그대로 있어요."
         }
     }
 }
@@ -45,6 +51,8 @@ public struct SetupActions: Sendable {
     /// 설정 완료 시 보관함 비밀번호(password/password2)를 공유
     /// Keychain에 저장합니다. File Provider 익스텐션이 같은 키로 읽어
     /// 보관함을 열므로, 이 저장이 성공해야 설정 완료로 넘어갑니다.
+    /// 이미 있는 보관함과 맞지 않으면 저장하지 말고
+    /// `SetupActionError.vaultPasswordMismatch`를 던져야 합니다.
     /// 값은 로그·오류 메시지에 절대 포함하지 마세요.
     public var saveVaultPasswords: @Sendable (String, String) async throws -> Void
 
