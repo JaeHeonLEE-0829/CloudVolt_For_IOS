@@ -73,6 +73,9 @@ targets:
         BGTaskSchedulerPermittedIdentifiers:
           - local.cloudvault.transfer-continuation
         NSSupportsLiveActivities: true
+        # 내려받은 파일을 파일 앱의 "나의 iPhone > CloudVault"에서 볼 수 있게 합니다.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
         UILaunchScreen: {}

@@ -33,7 +33,7 @@ enum MediaViewerLimits {
 extension AppServiceIntegration {
     /// 미디어 뷰어 액션입니다. 실제 Drive 보관함에 연결됩니다.
     func makeMediaActions() -> MediaActions {
-        MediaActions(
+        var actions = MediaActions(
             loadText: { [weak self] item in
                 guard let self else { return "" }
                 return try await viewerText(for: item)
@@ -71,6 +71,10 @@ extension AppServiceIntegration {
                 )
             }
         )
+        actions.download = { [weak self] item in
+            try await self?.startDownload(roots: [item], candidates: [])
+        }
+        return actions
     }
 
     // MARK: - 종류별 불러오기

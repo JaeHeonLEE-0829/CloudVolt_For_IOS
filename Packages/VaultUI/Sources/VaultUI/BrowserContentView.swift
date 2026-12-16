@@ -148,6 +148,18 @@ struct BrowserContentView: View {
         } message: {
             Text(viewModel.errorMessage ?? "")
         }
+        .alert("내려받기를 시작했어요", isPresented: downloadNoticePresented) {
+            Button("확인") { viewModel.dismissDownloadNotice() }
+        } message: {
+            Text(viewModel.downloadNotice ?? "")
+        }
+    }
+
+    var downloadNoticePresented: Binding<Bool> {
+        Binding(
+            get: { viewModel.downloadNotice != nil },
+            set: { if !$0 { viewModel.dismissDownloadNotice() } }
+        )
     }
 
     var renamePresented: Binding<Bool> {

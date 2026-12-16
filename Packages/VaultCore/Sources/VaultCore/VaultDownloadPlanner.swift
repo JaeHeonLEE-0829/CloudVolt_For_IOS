@@ -1,0 +1,102 @@
+import Foundation
+
+/// 보관함 항목을 기기 폴더로 내려받는 배치를 만듭니다.
+///
+/// 이미 있는 파일은 덮어쓰지 않고 `이름 (1).ext`처럼 새 이름을 씁니다.
+public enum VaultDownloadPlanner {
+    public struct Plan: Sendable {
+        public var batch: TransferBatch
+        /// 전송 전에 만들어 둘 폴더입니다(빈 폴더 포함).
+        public var directories: [URL]
+        public var totalBytes: Int64 {
+            batch.totalBytes
+        }
+    }
+
+    /// - Parameters:
+    ///   - roots: 사용자가 고른 항목입니다.
+    ///   - candidates: 고른 폴더의 하위 항목을 찾을 전체 목록입니다.
+    ///   - exists: 기기 경로에 이미 파일이 있는지 확인합니다.
+    public static func plan(
+        roots: [VaultBrowserItem],
+        candidates: [VaultBrowserItem],
+        destination: URL,
+        exists: (String) -> Bool
+    ) -> Plan {
+        let title = roots.count == 1 ? roots[0].name : "\(roots.first?.name ?? "") 외 \(max(0, roots.count - 1))개"
+        var batch = TransferBatch(direction: .download, title: title)
+        var directories: [URL] = []
+        var usedNames: Set<String> = []
+        // 폴더와 그 안의 항목을 함께 고르면 폴더 쪽에서 한 번만 받습니다.
+        let folderPaths = roots.filter(\.isDirectory).map { $0.path + "/" }
+        for root in roots where !folderPaths.contains(where: { root.path.hasPrefix($0) }) {
+            guard isSafeName(root.name) else {
+                continue
+            }
+            let name = availableName(root.name) { candidate in
+                usedNames.contains(VaultNameValidator.nameKey(candidate))
+                    || exists(destination.appendingPathComponent(candidate).path)
+            }
+            usedNames.insert(VaultNameValidator.nameKey(name))
+            let rootURL = destination.appendingPathComponent(name, isDirectory: root.isDirectory)
+            guard root.isDirectory else {
+                batch.items.append(transferItem(root, batchID: batch.id, relativePath: name, url: rootURL))
+                continue
+            }
+            directories.append(rootURL)
+            for item in candidates where item.path.hasPrefix(root.path + "/") {
+                let segments = item.path.dropFirst(root.path.count + 1).split(separator: "/").map(String.init)
+                guard !segments.isEmpty, segments.allSatisfy(isSafeName) else {
+                    continue
+                }
+                let url = segments.reduce(rootURL) { $0.appendingPathComponent($1) }
+                if item.isDirectory {
+                    directories.append(url)
+                } else {
+                    let relativePath = ([name] + segments).joined(separator: "/")
+                    batch.items.append(transferItem(item, batchID: batch.id, relativePath: relativePath, url: url))
+                }
+            }
+        }
+        return Plan(batch: batch, directories: directories)
+    }
+
+    /// 받을 폴더 밖으로 나가는 이름을 막습니다.
+    private static func isSafeName(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\0")
+    }
+
+    private static func availableName(_ name: String, isTaken: (String) -> Bool) -> String {
+        guard isTaken(name) else {
+            return name
+        }
+        let base = (name as NSString).deletingPathExtension
+        let pathExtension = (name as NSString).pathExtension
+        var number = 1
+        while true {
+            let candidate = pathExtension.isEmpty ? "\(base) (\(number))" : "\(base) (\(number)).\(pathExtension)"
+            if !isTaken(candidate) {
+                return candidate
+            }
+            number += 1
+        }
+    }
+
+    private static func transferItem(
+        _ item: VaultBrowserItem,
+        batchID: String,
+        relativePath: String,
+        url: URL
+    ) -> TransferItem {
+        TransferItem(
+            batchID: batchID,
+            direction: .download,
+            name: url.lastPathComponent,
+            relativePath: relativePath,
+            sourceReference: item.id,
+            destinationReference: url.path,
+            totalBytes: item.size,
+            modifiedAt: item.modifiedAt
+        )
+    }
+}
