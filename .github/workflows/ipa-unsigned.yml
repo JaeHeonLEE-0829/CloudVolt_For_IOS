@@ -24,7 +24,8 @@ concurrency:
 jobs:
   build-unsigned-ipa:
     name: Build unsigned .ipa (iphoneos, Release, no signing)
-    runs-on: macos-15
+    # macos-15는 자리가 없어 15분 뒤 취소되는 일이 잦았습니다(2026-12-17).
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - name: Checkout repository
@@ -37,7 +38,7 @@ jobs:
           key: vlckit-${{ hashFiles('scripts/fetch-vlckit.sh') }}
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: bash scripts/install-tools.sh xcodegen
 
       - name: Generate Xcode project
         run: xcodegen generate
