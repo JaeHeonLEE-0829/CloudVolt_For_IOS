@@ -226,6 +226,17 @@ struct CloudVaultRootView: View {
                 await publishFolderSnapshotFromDrive()
             }
         }
+        .onReceive(
+            NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)
+        ) { _ in
+            // 메모리 경고는 강제 종료 직전 신호라 사용량과 함께 남깁니다(이슈 #12, #21).
+            let memoryText = AppDiagnosticsEnvironment.memoryFootprintMB().map { "\($0)MB" } ?? "알 수 없음"
+            AppActivityLog.log(
+                category: .app,
+                level: .warning,
+                message: "메모리 경고 받음, 앱 메모리 \(memoryText)"
+            )
+        }
         .onChange(of: extensionIntegration.isAuthenticated) { _, isAuthenticated in
             if !isAuthenticated {
                 // 로그아웃하면 안전장치 시트를 닫고 초기 설정으로

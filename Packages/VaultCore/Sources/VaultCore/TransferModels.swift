@@ -409,7 +409,7 @@ public enum TransferFailure: Error, Equatable, Sendable, LocalizedError {
         switch driveError {
         case .networkUnavailable:
             self = .offline
-        case .connectionInterrupted:
+        case .connectionInterrupted, .transportFailed:
             self = .retryable(message: message)
         case let .rateLimited(retryAfterSeconds):
             self = .quota(retryAfterSeconds: retryAfterSeconds)

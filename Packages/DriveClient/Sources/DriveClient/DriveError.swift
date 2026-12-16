@@ -31,6 +31,10 @@ public enum DriveError: Error, Equatable, Sendable, LocalizedError {
     case decodingFailed
     /// 요청 자체가 올바르지 않습니다.
     case invalidRequest
+    /// 오프라인도 끊김도 아닌 그 밖의 전송 오류입니다(이슈 #28).
+    /// `code`는 `URLError` 코드(예: -1200 보안 연결 실패)이고, URLError가
+    /// 아닌 오류는 0입니다. 기존 NSError 코드가 바뀌지 않도록 맨 뒤에 둡니다.
+    case transportFailed(code: Int)
 
     /// 진단 로그용 안정 식별자입니다(이슈 #28).
     ///
@@ -63,13 +67,15 @@ public enum DriveError: Error, Equatable, Sendable, LocalizedError {
             "decodingFailed"
         case .invalidRequest:
             "invalidRequest"
+        case let .transportFailed(code):
+            "transportFailed(urlError \(code))"
         }
     }
 
     /// 자동 재시도가 의미 있는 오류인지 여부입니다.
     public var isRetryable: Bool {
         switch self {
-        case .rateLimited, .serverError, .networkUnavailable, .connectionInterrupted:
+        case .rateLimited, .serverError, .networkUnavailable, .connectionInterrupted, .transportFailed:
             true
         default:
             false
@@ -99,7 +105,8 @@ public enum DriveError: Error, Equatable, Sendable, LocalizedError {
             404
         case let .serverError(statusCode, _), let .unexpectedStatus(statusCode):
             statusCode
-        case .networkUnavailable, .connectionInterrupted, .invalidResponse, .decodingFailed, .invalidRequest:
+        case .networkUnavailable, .connectionInterrupted, .invalidResponse, .decodingFailed, .invalidRequest,
+             .transportFailed:
             nil
         }
     }
@@ -128,6 +135,8 @@ public enum DriveError: Error, Equatable, Sendable, LocalizedError {
             "Google Drive 응답을 해석하지 못했습니다."
         case .invalidRequest:
             "Google Drive 요청이 올바르지 않습니다."
+        case let .transportFailed(code):
+            "Google Drive에 연결하지 못했습니다(오류 \(code)). 잠시 후 다시 시도해 주세요."
         }
     }
 
@@ -137,15 +146,22 @@ public enum DriveError: Error, Equatable, Sendable, LocalizedError {
     /// 경우(`connectionInterrupted`)를 구분해, 온라인인데 끊긴 상황을
     /// "연결 안 됨"으로 안내하지 않습니다. 취소는 호출 쪽에서
     /// `CancellationError`로 따로 처리합니다.
+    ///
+    /// 예전에는 오프라인이 아닌 오류까지 모두 `networkUnavailable`로 묶어,
+    /// 온라인인데도 "네트워크 없음"으로 보이고 진단 로그에 원인이 남지
+    /// 않았습니다(이슈 #28). 이제 진짜 오프라인 코드만 `networkUnavailable`로
+    /// 보고, 나머지는 원래 코드를 담은 `transportFailed`로 남깁니다.
     static func classify(transportError error: Error) -> DriveError {
         guard let urlError = error as? URLError else {
-            return .networkUnavailable
+            return .transportFailed(code: 0)
         }
         switch urlError.code {
+        case .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .callIsActive:
+            return .networkUnavailable
         case .networkConnectionLost, .timedOut, .cannotConnectToHost:
             return .connectionInterrupted
         default:
-            return .networkUnavailable
+            return .transportFailed(code: urlError.errorCode)
         }
     }
 

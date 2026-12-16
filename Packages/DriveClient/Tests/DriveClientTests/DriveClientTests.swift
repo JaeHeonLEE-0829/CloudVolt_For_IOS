@@ -364,7 +364,8 @@ final class DriveClientErrorAndUploadTests: XCTestCase {
             _ = try await networkClient.about()
             XCTFail("오류가 발생해야 합니다")
         } catch let error as DriveError {
-            XCTAssertEqual(error, .networkUnavailable)
+            // URLError가 아닌 전송 오류는 오프라인으로 보지 않습니다(이슈 #28).
+            XCTAssertEqual(error, .transportFailed(code: 0))
         } catch {
             XCTFail("DriveError가 아닙니다")
         }
