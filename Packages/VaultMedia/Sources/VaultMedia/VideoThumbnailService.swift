@@ -14,9 +14,9 @@ import Foundation
 ///    블록 캐시에서 공급되므로 전체 파일을 내려받지 않습니다.
 /// 3. `AVAssetImageGenerator`로 전체 길이 10% 지점 키프레임을 뽑습니다.
 ///
-/// MKV/AVI/WMV/FLV 등 AVFoundation이 열지 못하는 형식은 VLCKit 폴백
-/// 대상입니다. VLCKit 도입(라이선스·배포 방식) 결정 전까지는 여기서
-/// `PlaybackError.engineUnavailable`을 던져 경계만 유지합니다.
+/// MKV/AVI/WMV/FLV 등 AVFoundation이 열지 못하는 형식은 재생만
+/// VLCKit으로 하고, 썸네일은 만들지 않고
+/// `PlaybackError.engineUnavailable`을 던집니다.
 /// 실제 추출은 Apple 플랫폼에서만 컴파일되며, 폴백 판정과 블록 준비는
 /// Linux에서도 테스트할 수 있습니다.
 public struct VideoThumbnailService: Sendable {

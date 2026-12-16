@@ -46,6 +46,7 @@ public struct SafetyView: View {
                 updateSection
                 snapshotSection
                 diagnosticSection
+                licenseSection
             case .connection:
                 subscriptionSection
                 decryptedBackupSection

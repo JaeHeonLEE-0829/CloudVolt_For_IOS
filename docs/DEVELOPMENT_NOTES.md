@@ -766,7 +766,7 @@
 4. **OAuth 실제 Client ID**와 reversed client ID 주입,
    번들 ID·코드 서명·App Group 실계정 설정.
 5. **실계정 검증**: Google 로그인/Drive, 구독 용량.
-6. **VLCKit 도입 여부**: LGPL 동적 프레임워크 배포 결정.
+6. ~~VLCKit 도입 여부~~: 2026-12-16 도입(아래 "VLCKit 재생" 참고).
 7. **7z/RAR 해제**: 라이브러리 도입과 Unrar 라이선스 검토.
 
 ---
@@ -1208,3 +1208,17 @@
 - 소유자 결정으로 MEGA 연결·마이그레이션을 iOS 앱에서 화면, 코드,
   테스트까지 모두 뺐습니다. 다시 추가하지 마십시오.
 - 초기 설정은 3단계(Google 로그인, 보관함 설정, 복구 키트 저장)입니다.
+
+### VLCKit 재생 (2026-12-16, 이슈 #22)
+
+- **바이너리**: VideoLAN 공식 `MobileVLCKit` 3.7.5를
+  `scripts/fetch-vlckit.sh`가 받습니다(233MB, SHA-256 고정). SPM
+  `binaryTarget`은 zip만 받는데 안정판은 tar.xz뿐이고, VideoLAN의
+  `Package.swift`는 4.0 개발판(870MB)만 가리켜 쓰지 않았습니다.
+- `xcodegen generate`가 `preGenCommand`로 스크립트를 먼저 실행합니다.
+  `vendor/`는 커밋하지 않습니다. 버전을 올릴 때는 파일 이름과 체크섬을
+  CocoaPods 명세(`MobileVLCKit.podspec.json`)와 대조하고, 앱의 라이선스
+  화면과 README의 버전도 함께 고칩니다.
+- VLCKit 3.x 함정: 멈추기 전에 해제하면 assert로 죽을 수 있고, 여는 중에
+  `pause()`를 부르면 재생이 끝나며, 기본 로그에 재생 주소가 남습니다.
+  `VLCVideoEngine`이 셋 다 막습니다.

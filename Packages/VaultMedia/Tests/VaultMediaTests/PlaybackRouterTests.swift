@@ -33,22 +33,45 @@ final class PlaybackRouterTests: XCTestCase {
             .avFoundation
         )
     }
+}
 
-    func testUnavailableEngineThrowsKoreanError() async throws {
-        let engine = VLCUnavailableEngine(fileExtension: ".mkv")
-        XCTAssertEqual(engine.fileExtension, "mkv")
-        do {
-            try await engine.play(url: XCTUnwrap(URL(string: "http://127.0.0.1:1/stream/x")))
-            XCTFail("재생이 실패해야 합니다")
-        } catch let error as PlaybackError {
-            XCTAssertEqual(error, .engineUnavailable(fileExtension: "mkv"))
-            XCTAssertEqual(error.errorDescription, "이 형식은 아직 재생할 수 없어요.")
-        } catch {
-            XCTFail("예상과 다른 오류: \(error)")
-        }
-        // 일시정지/정지/탐색은 자리표시 엔진에서 아무 일도 하지 않습니다.
-        engine.pause()
-        engine.stop()
-        engine.seek(to: 0.5)
+final class FallbackPlaybackTrackerTests: XCTestCase {
+    private func active(_ time: TimeInterval, of duration: TimeInterval = 100) -> FallbackPlaybackSample {
+        FallbackPlaybackSample(phase: .active, time: time, duration: duration)
+    }
+
+    func testStartsOnceThenAdvances() {
+        var tracker = FallbackPlaybackTracker()
+        XCTAssertEqual(tracker.event(for: active(0), now: 0), .none)
+        XCTAssertEqual(tracker.event(for: active(0.4), now: 1), .started)
+        XCTAssertEqual(tracker.event(for: active(0.9), now: 1.5), .advanced(to: 0.9))
+    }
+
+    func testUnknownDurationStartsAfterGrace() {
+        var tracker = FallbackPlaybackTracker()
+        XCTAssertEqual(tracker.event(for: active(0.5, of: 0), now: 0), .none)
+        XCTAssertEqual(tracker.event(for: active(2.1, of: 0), now: 2), .started)
+    }
+
+    func testIgnoresStaleTimeRightAfterSeek() {
+        var tracker = FallbackPlaybackTracker()
+        _ = tracker.event(for: active(1), now: 0)
+        tracker.noteSeek(now: 10)
+        XCTAssertEqual(tracker.event(for: active(1.5), now: 10.5), .none)
+        XCTAssertEqual(tracker.event(for: active(60), now: 11), .advanced(to: 60))
+    }
+
+    func testEndWithoutAnyFrameIsFailure() {
+        let ended = FallbackPlaybackSample(phase: .ended, time: 0, duration: 0)
+        var neverPlayed = FallbackPlaybackTracker()
+        XCTAssertEqual(neverPlayed.event(for: ended, now: 0), .failed)
+
+        var played = FallbackPlaybackTracker()
+        _ = played.event(for: active(1), now: 0)
+        XCTAssertEqual(played.event(for: ended, now: 1), .ended)
+        XCTAssertEqual(
+            played.event(for: FallbackPlaybackSample(phase: .failed, time: 1, duration: 100), now: 2),
+            .failed
+        )
     }
 }

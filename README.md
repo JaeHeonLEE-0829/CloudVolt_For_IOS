@@ -31,7 +31,7 @@ PR·최근 CI를 먼저 확인합니다.
 
 남은 것은 실계정·실기기 검증(Google 실로그인, File
 Provider 온디맨드, Live Activity, Face ID 등), 번들 ID·서명·App Group 실계정 설정입니다.
-XZ/7z/RAR·VLCKit은 도입 보류로 결정이 끝난 후속
+XZ/7z/RAR은 도입 보류로 결정이 끝난 후속
 과제입니다. 기능별 완료/미완 상태는
 [docs/FEATURE_PARITY_CHECKLIST.md](docs/FEATURE_PARITY_CHECKLIST.md),
 개발 노하우와 결정 근거는
@@ -120,3 +120,11 @@ muse --model muse-wonder-1.0 --reasoning-effort high
 M1(VaultCrypto 모듈의 rclone crypt 순수 Swift 구현 및 테스트 벡터 검증)을 진행하자.
 빌드와 테스트는 항상 로컬 DerivedData(./.derived-data)를 사용해 확인해줘.
 ```
+
+## 오픈소스 라이선스
+
+MKV/AVI/WMV/FLV/WEBM 재생에 VideoLAN의 [MobileVLCKit](https://code.videolan.org/videolan/VLCKit/-/tree/3.7.5)
+3.7.5(GNU LGPL 2.1)를 동적 프레임워크로 씁니다. `scripts/fetch-vlckit.sh`가
+VideoLAN 배포 파일을 받아 체크섬을 확인하며, 안 쓰는 armv7 슬라이스만 뺍니다.
+라이선스 전문은 [MobileVLCKit-LICENSE.txt](Apps/CloudVaultApp/Sources/MobileVLCKit-LICENSE.txt)와
+앱의 설정 > 오픈소스 라이선스에 있습니다.
