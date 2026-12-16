@@ -56,7 +56,7 @@ enum AppServiceError: Error, LocalizedError {
             "저장된 보관함 비밀번호를 찾지 못했어요. 초기 설정을 다시 진행해 주세요."
         case .vaultPasswordMismatch:
             "보관함은 찾았지만 저장된 비밀번호로 폴더 이름을 하나도 풀지 못했어요. "
-                + "안전장치에서 로그아웃한 뒤 '복구 키트로 복원'으로 다시 설정해 주세요. 보관함 파일은 그대로 있어요."
+                + "더보기 > 연결 설정에서 로그아웃한 뒤 '복구 키트로 복원'으로 다시 설정해 주세요. 보관함 파일은 그대로 있어요."
         case .insufficientStorage:
             "기기 저장 공간이 부족해서 내려받을 수 없어요."
         case .vaultFolderNotFound:

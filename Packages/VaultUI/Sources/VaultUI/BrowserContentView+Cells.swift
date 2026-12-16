@@ -444,66 +444,6 @@ extension BrowserContentView {
 
     // MARK: - 브레드크럼
 
-    var breadcrumbBar: some View {
-        HStack(spacing: 4) {
-            Button {
-                viewModel.goBack()
-            } label: {
-                Image(systemName: "chevron.left")
-            }
-            .disabled(!viewModel.history.canGoBack)
-            .keyboardShortcut("[", modifiers: .command)
-            .accessibilityLabel("뒤로")
-
-            Button {
-                viewModel.goForward()
-            } label: {
-                Image(systemName: "chevron.right")
-            }
-            .disabled(!viewModel.history.canGoForward)
-            .keyboardShortcut("]", modifiers: .command)
-            .accessibilityLabel("앞으로")
-
-            Button {
-                viewModel.goUp()
-            } label: {
-                Image(systemName: "arrow.up")
-            }
-            .disabled(!viewModel.history.canGoUp)
-            .keyboardShortcut(.upArrow, modifiers: .command)
-            .accessibilityLabel("상위 폴더")
-
-            Button {
-                viewModel.goHome()
-            } label: {
-                Image(systemName: "house")
-            }
-            .accessibilityLabel("보관함 홈")
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    ForEach(viewModel.breadcrumbs) { segment in
-                        Button(segment.title) {
-                            viewModel.navigate(to: segment.path)
-                        }
-                        .buttonStyle(.plain)
-                        .font(.subheadline.weight(segment.path == viewModel.currentPath ? .semibold : .regular))
-                        .accessibilityLabel("\(segment.title) 폴더로 이동")
-                        if segment.path != viewModel.currentPath {
-                            Image(systemName: "chevron.right")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .accessibilityHidden(true)
-                        }
-                    }
-                }
-            }
-            Spacer()
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-    }
-
     func itemTitleBlock(_ item: VaultBrowserItem) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(item.name)
