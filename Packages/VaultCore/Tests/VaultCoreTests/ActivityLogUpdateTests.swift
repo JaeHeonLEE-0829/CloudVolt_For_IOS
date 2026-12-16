@@ -77,6 +77,32 @@ final class ActivityLogUpdateTests: XCTestCase {
         XCTAssertTrue(entries.last?.message.contains("10") ?? false)
     }
 
+    /// 새 줄은 덧붙이기만 하고, 파일이 상한의 두 배가 되면 다시 써서 크기를 묶는지 봅니다.
+    func testFileStaysBoundedAndReopens() async throws {
+        let store = ActivityLogStore(fileURL: logFileURL(), maxEntries: 3)
+        for index in 1 ... 20 {
+            await store.record(category: .drive, message: "요청 \(index) 완료")
+            let lines = try String(contentsOf: logFileURL(), encoding: .utf8).split(separator: "\n")
+            XCTAssertLessThanOrEqual(lines.count, 6)
+        }
+        let reopened = ActivityLogStore(fileURL: logFileURL(), maxEntries: 3)
+        await reopened.record(category: .drive, message: "요청 21 완료")
+        let messages = await reopened.allEntries().map(\.message)
+        XCTAssertEqual(messages, ["요청 19 완료", "요청 20 완료", "요청 21 완료"])
+    }
+
+    /// 예전 배열 형식과 쓰다 만 줄이 있어도 남은 기록을 잃지 않는지 봅니다.
+    func testReadsOldArrayFormatAndTruncatedLine() async throws {
+        let entry = #"{"category":"app","level":"info","message":"예전 기록","timestamp":"2026-12-01T00:00:00Z"}"#
+        for saved in ["[\(entry)]", "\(entry)\n{\"category\":"] {
+            try Data(saved.utf8).write(to: logFileURL())
+            let store = ActivityLogStore(fileURL: logFileURL())
+            await store.record(category: .app, message: "새 기록")
+            let messages = await ActivityLogStore(fileURL: logFileURL()).allEntries().map(\.message)
+            XCTAssertEqual(messages, ["예전 기록", "새 기록"])
+        }
+    }
+
     func testClearRemovesEntriesAndFile() async {
         let store = ActivityLogStore(fileURL: logFileURL())
         await store.record(category: .setup, message: "초기 설정 단계 통과")

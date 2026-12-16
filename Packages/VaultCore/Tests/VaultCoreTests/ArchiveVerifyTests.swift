@@ -1,4 +1,4 @@
-// swiftlint:disable file_length type_body_length
+// swiftlint:disable type_body_length
 import Foundation
 import VaultCore
 import XCTest
@@ -284,22 +284,42 @@ final class ArchiveExtractPlannerTests: XCTestCase {
             entries: [
                 entry("앨범", isDirectory: true, size: 0, compressed: 0),
                 entry("앨범/a.jpg", size: 300),
-                entry("앨범/b.jpg", size: 200),
-            ]
+                entry("앨범/여름/b.jpg", size: 200),
+                entry("앨범/빈 폴더/", isDirectory: true, size: 0, compressed: 0),
+            ],
+            options: ArchiveExtractOptions(conflictPolicy: .keepBoth),
+            existingNames: ["앨범"]
         )
-        let batch = ArchiveExtractPlanner.makeUploadBatch(
+        XCTAssertEqual(plan.folderPaths, ["앨범 (1)", "앨범 (1)/여름", "앨범 (1)/빈 폴더"])
+
+        let staged = [
+            "앨범 (1)/a.jpg": StagedUploadFile(name: "a.jpg", reference: "ref-a", byteCount: 300),
+            "앨범 (1)/여름/b.jpg": StagedUploadFile(name: "b.jpg", reference: "ref-b", byteCount: 200),
+        ]
+        let batch = try ArchiveExtractPlanner.makeUploadBatch(
             plan: plan,
-            batchID: "batch-1",
-            destinationParentID: "parent-1"
+            folderPath: "/여행",
+            stagedFiles: staged,
+            folderIDs: ["": "root", "앨범 (1)": "album", "앨범 (1)/여름": "summer"]
         )
-        XCTAssertEqual(batch.id, "batch-1")
         XCTAssertEqual(batch.direction, .upload)
-        XCTAssertEqual(batch.items.count, 2)
-        XCTAssertEqual(batch.items.first?.relativePath, "앨범/a.jpg")
-        XCTAssertEqual(batch.items.first?.name, "a.jpg")
-        XCTAssertEqual(batch.items.first?.totalBytes, 300)
-        XCTAssertEqual(batch.items.first?.destinationParentID, "parent-1")
-        XCTAssertTrue(batch.items.allSatisfy { !$0.isDirectory })
+        XCTAssertEqual(batch.destinationDisplay, "보관함 › 여행")
+        XCTAssertEqual(batch.items.map(\.name), ["a.jpg", "b.jpg"])
+        XCTAssertEqual(batch.items.map(\.sourceReference), ["ref-a", "ref-b"])
+        XCTAssertEqual(batch.items.map(\.destinationParentID), ["album", "summer"])
+        XCTAssertEqual(batch.items.map(\.totalBytes), [300, 200])
+
+        // 폴더를 못 만든 파일을 Drive 맨 위에 올리면 안 됩니다.
+        XCTAssertThrowsError(
+            try ArchiveExtractPlanner.makeUploadBatch(
+                plan: plan,
+                folderPath: "/여행",
+                stagedFiles: staged,
+                folderIDs: ["": "root", "앨범 (1)": "album"]
+            )
+        ) { error in
+            XCTAssertEqual(error as? ArchiveExtractError, .uploadNotPrepared)
+        }
     }
 
     func testEncryptedEntriesWarn() throws {
@@ -423,178 +443,6 @@ private actor AttemptRecorder {
 
     func record(_ password: String) {
         attempts.append(password)
-    }
-}
-
-// MARK: - 무결성 검증
-
-private struct StubVerifyProvider: IntegrityVerifyProviding {
-    var observations: [VerifyObservation]
-
-    func observations(level _: IntegrityVerifyLevel) async throws -> [VerifyObservation] {
-        observations
-    }
-}
-
-private struct ProgressVerifyProvider: IntegrityVerifyProgressReporting {
-    var observations: [VerifyObservation]
-
-    func observations(level _: IntegrityVerifyLevel) async throws -> [VerifyObservation] {
-        observations
-    }
-
-    func observations(
-        level _: IntegrityVerifyLevel,
-        progress: @escaping @Sendable (Double) -> Void
-    ) async throws -> [VerifyObservation] {
-        progress(0.5)
-        return observations
-    }
-}
-
-private struct SlowVerifyProvider: IntegrityVerifyProviding {
-    func observations(level _: IntegrityVerifyLevel) async throws -> [VerifyObservation] {
-        try await Task.sleep(nanoseconds: 5_000_000_000)
-        return []
-    }
-}
-
-final class IntegrityVerifyTests: XCTestCase {
-    func testSizeLevelVerdicts() async throws {
-        let expected = [
-            VerifyExpectation(path: "정상.txt", size: 100),
-            VerifyExpectation(path: "다름.txt", size: 100),
-            VerifyExpectation(path: "없음.txt", size: 100),
-        ]
-        let provider = StubVerifyProvider(observations: [
-            VerifyObservation(path: "정상.txt", size: 100, md5: "aaa"),
-            VerifyObservation(path: "다름.txt", size: 90),
-            VerifyObservation(path: "예상외.txt", size: 10),
-        ])
-        let report = try await IntegrityVerifier.verify(
-            level: .size,
-            expected: expected,
-            provider: provider
-        )
-        XCTAssertEqual(report.counts, VerifyCounts(ok: 1, missing: 1, mismatch: 1, error: 0, extra: 1))
-        XCTAssertFalse(report.isClean)
-        XCTAssertTrue(report.koreanSummary.contains("없음 1개"))
-        XCTAssertTrue(report.exportText().contains("[다름] 다름.txt"))
-    }
-
-    func testQuickLevelMD5Rules() throws {
-        let expected = [
-            VerifyExpectation(path: "같음.txt", size: 10, md5: "ABC"),
-            VerifyExpectation(path: "다름.txt", size: 10, md5: "abc"),
-            VerifyExpectation(path: "기준없음.txt", size: 10),
-            VerifyExpectation(path: "관찰없음.txt", size: 10, md5: "abc"),
-        ]
-        let report = try IntegrityVerifier.judge(
-            level: .quick,
-            expected: expected,
-            observations: [
-                VerifyObservation(path: "같음.txt", size: 10, md5: "abc"),
-                VerifyObservation(path: "다름.txt", size: 10, md5: "def"),
-                VerifyObservation(path: "기준없음.txt", size: 10),
-                VerifyObservation(path: "관찰없음.txt", size: 10),
-            ]
-        )
-        let verdicts = Dictionary(uniqueKeysWithValues: report.items.map { ($0.path, $0.verdict) })
-        XCTAssertEqual(verdicts["같음.txt"], .ok)
-        XCTAssertEqual(verdicts["다름.txt"], .mismatch)
-        XCTAssertEqual(verdicts["기준없음.txt"], .ok)
-        XCTAssertEqual(verdicts["관찰없음.txt"], .error)
-    }
-
-    func testDownloadLevelRules() throws {
-        let expected = [
-            VerifyExpectation(path: "정상.txt", size: 10, md5: "abc"),
-            VerifyExpectation(path: "손상.txt", size: 10, md5: "abc"),
-            VerifyExpectation(path: "미확인.txt", size: 10, md5: "abc"),
-            VerifyExpectation(path: "기준없음.txt", size: 10),
-        ]
-        let report = try IntegrityVerifier.judge(
-            level: .download,
-            expected: expected,
-            observations: [
-                VerifyObservation(path: "정상.txt", size: 10, md5: "zzz", downloadedMD5: "abc"),
-                VerifyObservation(path: "손상.txt", size: 10, downloadedMD5: "def"),
-                VerifyObservation(path: "미확인.txt", size: 10, md5: "abc"),
-                VerifyObservation(path: "기준없음.txt", size: 10, downloadedMD5: "abc"),
-            ]
-        )
-        let verdicts = Dictionary(uniqueKeysWithValues: report.items.map { ($0.path, $0.verdict) })
-        XCTAssertEqual(verdicts["정상.txt"], .ok)
-        XCTAssertEqual(verdicts["손상.txt"], .mismatch)
-        XCTAssertEqual(verdicts["미확인.txt"], .error)
-        XCTAssertEqual(verdicts["기준없음.txt"], .error)
-    }
-
-    func testObservationErrorAndDuplicates() throws {
-        let report = try IntegrityVerifier.judge(
-            level: .size,
-            expected: [
-                VerifyExpectation(path: "오류.txt", size: 10),
-                VerifyExpectation(path: "중복.txt", size: 10),
-            ],
-            observations: [
-                VerifyObservation(path: "오류.txt", size: 0, errorMessage: "읽을 수 없습니다."),
-                VerifyObservation(path: "중복.txt", size: 10),
-                VerifyObservation(path: "중복.txt", size: 10),
-            ]
-        )
-        XCTAssertEqual(report.counts.error, 2)
-        XCTAssertEqual(report.items.first?.message, "읽을 수 없습니다.")
-    }
-
-    func testCleanReportAndProgress() async throws {
-        let progressRecorder = VerifyProgressRecorder()
-        let provider = ProgressVerifyProvider(observations: [
-            VerifyObservation(path: "a.txt", size: 1, md5: "abc"),
-        ])
-        let report = try await IntegrityVerifier.verify(
-            level: .quick,
-            expected: [VerifyExpectation(path: "a.txt", size: 1, md5: "abc")],
-            provider: provider,
-            progress: { value in
-                Task { await progressRecorder.record(value) }
-            }
-        )
-        XCTAssertTrue(report.isClean)
-        XCTAssertTrue(report.koreanSummary.contains("모두 정상"))
-        // 제공자 진행률(0.5)과 최종 1.0이 전달됩니다.
-        try await Task.sleep(nanoseconds: 50_000_000)
-        let values = await progressRecorder.values
-        XCTAssertTrue(values.contains(0.5))
-        XCTAssertTrue(values.contains(1))
-    }
-
-    func testCancellationPropagates() async {
-        let task = Task {
-            try await IntegrityVerifier.verify(
-                level: .download,
-                expected: [VerifyExpectation(path: "a.txt", size: 1, md5: "abc")],
-                provider: SlowVerifyProvider()
-            )
-        }
-        try? await Task.sleep(nanoseconds: 50_000_000)
-        task.cancel()
-        do {
-            _ = try await task.value
-            XCTFail("취소되어야 합니다.")
-        } catch is CancellationError {
-            // 기대한 결과입니다.
-        } catch {
-            XCTFail("CancellationError가 아님: \(error)")
-        }
-    }
-}
-
-private actor VerifyProgressRecorder {
-    private(set) var values: [Double] = []
-
-    func record(_ value: Double) {
-        values.append(value)
     }
 }
 

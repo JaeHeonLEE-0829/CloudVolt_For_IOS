@@ -215,6 +215,21 @@ extension BrowserContentView {
                 Label("내려받기", systemImage: "arrow.down.circle")
             }
         }
+        if let integrity = viewModel.integrity {
+            Button {
+                integrity.select(item)
+                showsIntegrity = true
+            } label: {
+                Label("무결성 검사…", systemImage: "checkmark.shield")
+            }
+        }
+        if item.kind == .archive, viewModel.actions.archiveExtract != nil {
+            Button {
+                archiveTarget = item
+            } label: {
+                Label("압축 풀기", systemImage: "archivebox")
+            }
+        }
         if let record = viewModel.recentDownload(for: item), record.canOpen {
             Button {
                 Task { await viewModel.openRecentDownload(for: item) }

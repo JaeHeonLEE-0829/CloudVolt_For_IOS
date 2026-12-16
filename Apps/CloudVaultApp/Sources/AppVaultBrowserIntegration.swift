@@ -162,6 +162,8 @@ extension AppServiceIntegration {
         actions.upload = { [weak self] source, path in
             try await self?.startUpload(source, folderPath: path, service: service)
         }
+        actions.integrity = Self.makeIntegrityActions()
+        actions.archiveExtract = makeArchiveExtractActions(service: service)
         return actions
     }
 
@@ -176,10 +178,17 @@ extension AppServiceIntegration {
             // 폴백합니다(실제 데이터인 척하지 않습니다).
             return SearchViewModel(recentStore: recentStore)
         }
-        return SearchViewModel(
-            actions: .live(index: index, synchronizer: synchronizer),
-            recentStore: recentStore
-        )
+        var actions = SearchActions.live(index: index, synchronizer: synchronizer)
+        let search = actions.search
+        actions.search = { query, scope in
+            try await AppActivityLog.logged(
+                category: .index,
+                action: scope == .entireVault ? "전체 검색" : "폴더 안 검색",
+                detail: { ", 결과 \($0.count)개" },
+                operation: { try await search(query, scope) }
+            )
+        }
+        return SearchViewModel(actions: actions, recentStore: recentStore)
     }
 
     /// 휴지통 뷰 모델입니다. 실제 Drive 휴지통 엔진에 연결됩니다.
@@ -314,6 +323,11 @@ actor TransferEngineBox {
     func reset() {
         cachedEngine = nil
         engineTask = nil
+    }
+
+    /// 상태별 개수입니다. 진단 리포트 때문에 엔진을 새로 만들지는 않습니다.
+    func diagnosticText() async -> String? {
+        await cachedEngine?.snapshot().diagnosticText
     }
 
     /// 엔진을 미리 만듭니다. 새 사본을 만들기 전에 남은 사본 정리를 끝내 둡니다.

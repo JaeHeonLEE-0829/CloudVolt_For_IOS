@@ -146,6 +146,18 @@ actor AppThumbnailCache {
         try? FileManager.default.removeItem(at: directory)
     }
 
+    /// 기기에 저장한 썸네일 수와 크기입니다(진단 리포트용).
+    nonisolated func diskUsage() async -> (count: Int, bytes: Int64) {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.fileSizeKey]
+        )) ?? []
+        let bytes = files.reduce(Int64(0)) { total, file in
+            total + Int64((try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+        }
+        return (files.count, bytes)
+    }
+
     // MARK: - 저장소
 
     private func cachedData(forKey key: String) -> Data? {

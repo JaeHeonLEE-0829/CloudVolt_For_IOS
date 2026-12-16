@@ -202,7 +202,7 @@ public enum DriveError: Error, Equatable, Sendable, LocalizedError {
         }
     }
 
-    private static func googleErrorReason(in body: Data) -> String? {
+    static func googleErrorReason(in body: Data) -> String? {
         guard let decoded = try? JSONDecoder().decode(GoogleErrorBody.self, from: body) else {
             return nil
         }

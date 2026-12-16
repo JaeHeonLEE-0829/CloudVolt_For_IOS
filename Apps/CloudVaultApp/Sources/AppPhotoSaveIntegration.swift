@@ -129,12 +129,14 @@ extension AppServiceIntegration {
         provider: any MediaDataProvider,
         itemID: String,
         plainSize: Int64,
-        destination: URL
+        destination: URL,
+        protection: FileProtectionType = .complete,
+        onProgress: @Sendable (Double) async -> Void = { _ in }
     ) async throws {
         let created = FileManager.default.createFile(
             atPath: destination.path,
             contents: nil,
-            attributes: [.protectionKey: FileProtectionType.complete]
+            attributes: [.protectionKey: protection]
         )
         guard created else {
             throw CocoaError(.fileWriteUnknown)
@@ -151,6 +153,7 @@ extension AppServiceIntegration {
             }
             try handle.write(contentsOf: chunk)
             offset += Int64(chunk.count)
+            await onProgress(Double(offset) / Double(plainSize))
         }
         // 잘린 파일을 사진 앱에 넣지 않습니다.
         guard offset == plainSize else {

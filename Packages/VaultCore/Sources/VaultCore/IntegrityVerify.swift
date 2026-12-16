@@ -1,365 +1,356 @@
-// swiftlint:disable cyclomatic_complexity opening_brace
+import DriveClient
 import Foundation
 import VaultCrypto
 
-/// 무결성 검증 단계입니다.
-public enum IntegrityVerifyLevel: String, Codable, CaseIterable, Sendable {
-    /// 크기만 비교합니다.
+// 보관함 무결성 검사입니다(#37).
+//
+// rclone crypt는 64KiB 블록마다 인증 태그를 붙이므로, 블록이 풀리면 그 내용은
+// 올렸을 때와 같습니다. 비교할 다른 사본이 없어 이 방법으로만 확인합니다.
+
+/// 무결성 검사 수준입니다.
+public enum IntegrityVerifyLevel: String, CaseIterable, Identifiable, Sendable {
     case size
-    /// 크기와, 있으면 MD5 메타데이터를 비교합니다.
     case quick
-    /// 실제로 내려받아 계산한 MD5까지 비교합니다.
-    case download
+    case full
+
+    public var id: String {
+        rawValue
+    }
 
     public var koreanTitle: String {
         switch self {
-        case .size: "크기 확인"
-        case .quick: "빠른 확인"
-        case .download: "다운로드 확인"
+        case .size: "크기 검사"
+        case .quick: "빠른 검사"
+        case .full: "전체 검사"
         }
     }
 
     public var koreanDescription: String {
         switch self {
-        case .size: "파일 크기만 비교합니다."
-        case .quick: "크기와 MD5 정보를 비교합니다."
-        case .download: "파일을 내려받아 내용까지 비교합니다."
+        case .size: "파일을 받지 않고, 암호화된 크기가 나올 수 있는 값인지만 봐요. 내용 손상은 못 찾아요."
+        case .quick: "파일마다 처음과 마지막 블록(최대 128KB)만 받아 풀어 봐요. 가운데 손상은 못 찾아요."
+        case .full: "파일을 모두 내려받아 모든 블록을 풀어 봐요. 가장 확실하지만 시간과 데이터가 많이 들어요."
+        }
+    }
+
+    /// 이상이 없다고 나온 결과가 어디까지 보장하는지 알려 주는 문구입니다.
+    public var koreanCoverage: String {
+        switch self {
+        case .size: "크기만 확인했어요. 내용이 손상됐는지는 알 수 없어요."
+        case .quick: "파일의 처음과 끝만 확인했어요. 가운데가 손상됐는지는 알 수 없어요."
+        case .full: "모든 블록을 풀어 확인했어요. 파일 끝이 64KB 블록 경계에 딱 맞게 잘린 경우만 알 수 없어요."
         }
     }
 }
 
-/// 검증 기준값입니다. 경로는 NFC로 정규화됩니다.
-public struct VerifyExpectation: Codable, Equatable, Sendable {
+/// 검사할 파일 하나입니다. `id`는 Drive 식별자이므로 로그와 내보내기에 넣지 마세요.
+public struct IntegrityVerifyFile: Equatable, Identifiable, Sendable {
+    public var id: String
     public var path: String
-    public var size: Int64
-    public var md5: String?
+    /// 암호화된 크기입니다. Drive가 알려 주지 않으면 `nil`입니다.
+    public var cipherBytes: Int64?
 
-    public init(path: String, size: Int64, md5: String? = nil) {
-        self.path = VaultNameNormalizer().normalizedName(path)
-        self.size = size
-        self.md5 = VerifyMD5.normalized(md5)
+    public init(id: String, path: String, cipherBytes: Int64?) {
+        self.id = id
+        self.path = path
+        self.cipherBytes = cipherBytes
     }
 }
 
-/// 실제 관찰값입니다. 파일 ID 같은 불투명 식별자는 담지 않습니다.
-public struct VerifyObservation: Codable, Equatable, Sendable {
-    public var path: String
-    public var size: Int64
-    /// 메타데이터 MD5입니다.
-    public var md5: String?
-    /// 다운로드해 계산한 MD5입니다. download 단계에서만 채워집니다.
-    public var downloadedMD5: String?
-    /// 관찰 자체가 실패했을 때의 한국어 메시지입니다.
-    public var errorMessage: String?
+/// 검사할 파일 목록입니다.
+public struct IntegrityVerifyListing: Equatable, Sendable {
+    public var files: [IntegrityVerifyFile]
+    /// 이름을 풀지 못해 검사할 수 없는 항목 수입니다(폴더면 그 안은 세지 못합니다).
+    public var unreadableNameCount: Int
 
-    public init(
-        path: String,
-        size: Int64,
-        md5: String? = nil,
-        downloadedMD5: String? = nil,
-        errorMessage: String? = nil
-    ) {
-        self.path = VaultNameNormalizer().normalizedName(path)
-        self.size = size
-        self.md5 = VerifyMD5.normalized(md5)
-        self.downloadedMD5 = VerifyMD5.normalized(downloadedMD5)
-        self.errorMessage = errorMessage
+    public init(files: [IntegrityVerifyFile] = [], unreadableNameCount: Int = 0) {
+        self.files = files
+        self.unreadableNameCount = unreadableNameCount
     }
-}
 
-enum VerifyMD5 {
-    static func normalized(_ md5: String?) -> String? {
-        guard let md5 else {
-            return nil
+    /// 검사하면서 내려받을 최대 바이트 수입니다.
+    public func downloadBytes(level: IntegrityVerifyLevel) -> Int64 {
+        let quickLimit = Int64(VaultCryptoModule.headerByteCount + 2 * VaultCryptoModule.cipherChunkByteCount)
+        return files.reduce(0) { total, file in
+            let size = file.cipherBytes ?? 0
+            switch level {
+            case .size: return total
+            case .quick: return total + min(size, quickLimit)
+            case .full: return total + size
+            }
         }
-        let trimmed = md5.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return trimmed.isEmpty ? nil : trimmed
     }
 }
 
-/// 관찰값을 제공하는 어댑터 경계입니다.
-///
-/// Drive 조회·다운로드는 어댑터가 수행하고, 코어는 판정만 합니다.
-public protocol IntegrityVerifyProviding: Sendable {
-    func observations(level: IntegrityVerifyLevel) async throws -> [VerifyObservation]
-}
-
-/// 항목별 진행률을 보고할 수 있는 제공자입니다. 주로 download 단계용입니다.
-public protocol IntegrityVerifyProgressReporting: IntegrityVerifyProviding {
-    func observations(
-        level: IntegrityVerifyLevel,
-        progress: @escaping @Sendable (Double) -> Void
-    ) async throws -> [VerifyObservation]
-}
-
-/// 항목별 판정입니다.
-public enum IntegrityVerdict: String, Codable, CaseIterable, Sendable {
+/// 파일 하나의 판정입니다.
+public enum IntegrityVerifyStatus: String, CaseIterable, Sendable {
     case ok
-    case missing
-    case mismatch
-    case error
-    case extra
+    /// 받은 내용이 풀리지 않거나 크기가 암호화 파일일 수 없습니다.
+    case damaged
+    /// 연결 문제 등으로 확인하지 못했습니다. 손상이라는 뜻이 아닙니다.
+    case unchecked
 
     public var koreanTitle: String {
         switch self {
-        case .ok: "정상"
-        case .missing: "없음"
-        case .mismatch: "다름"
-        case .error: "오류"
-        case .extra: "예상 외 항목"
+        case .ok: "이상 없음"
+        case .damaged: "손상"
+        case .unchecked: "오류"
         }
     }
 }
 
-/// 항목 하나의 검증 결과입니다.
-public struct VerifyItemResult: Codable, Equatable, Sendable {
+/// 파일 하나의 검사 결과입니다.
+public struct IntegrityVerifyResult: Equatable, Identifiable, Sendable {
+    public var id: String
     public var path: String
-    public var verdict: IntegrityVerdict
-    public var expectedSize: Int64?
-    public var observedSize: Int64?
-    public var message: String?
+    public var status: IntegrityVerifyStatus
+    /// 사용자에게 보여 줄 설명입니다. 식별자는 담지 않습니다.
+    public var detail: String?
 
-    public init(
-        path: String,
-        verdict: IntegrityVerdict,
-        expectedSize: Int64? = nil,
-        observedSize: Int64? = nil,
-        message: String? = nil
-    ) {
-        self.path = VaultNameNormalizer().normalizedName(path)
-        self.verdict = verdict
-        self.expectedSize = expectedSize
-        self.observedSize = observedSize
-        self.message = message
+    public init(id: String, path: String, status: IntegrityVerifyStatus, detail: String? = nil) {
+        self.id = id
+        self.path = path
+        self.status = status
+        self.detail = detail
     }
 }
 
-/// 판정별 개수입니다.
-public struct VerifyCounts: Codable, Equatable, Sendable {
-    public var ok: Int
-    public var missing: Int
-    public var mismatch: Int
-    public var error: Int
-    public var extra: Int
+/// 검사에 필요한 읽기 전용 Drive 경계입니다. 쓰는 요청은 일부러 넣지 않습니다.
+public protocol IntegrityVerifySource: Sendable {
+    func listChildren(ofFolderIDs folderIDs: [String]) async throws -> [DriveFile]
+    func fileMetadata(id: String, fields: String) async throws -> DriveFile
+    func downloadChunk(fileID: String, range: ClosedRange<Int64>?) async throws -> DriveDownloadChunk
+}
 
-    public init(ok: Int = 0, missing: Int = 0, mismatch: Int = 0, error: Int = 0, extra: Int = 0) {
-        self.ok = ok
-        self.missing = missing
-        self.mismatch = mismatch
-        self.error = error
-        self.extra = extra
-    }
+extension DriveClient: IntegrityVerifySource {}
 
-    public var total: Int {
-        ok + missing + mismatch + error + extra
-    }
+/// 확인하지 못한 이유입니다.
+enum IntegrityVerifyError: Error {
+    case unknownSize
+    case incompleteResponse
+    case changedDuringCheck
 
-    public var problemCount: Int {
-        missing + mismatch + error + extra
+    var koreanMessage: String {
+        switch self {
+        case .unknownSize: "Google Drive가 크기를 알려 주지 않아 확인하지 못했어요."
+        case .incompleteResponse: "파일을 끝까지 받지 못해 확인하지 못했어요. 다시 검사해 주세요."
+        case .changedDuringCheck: "검사하는 동안 파일이 바뀌어 확인하지 못했어요. 다시 검사해 주세요."
+        }
     }
 }
 
-/// 무결성 검증 리포트입니다. 경로만 표시하고 파일 ID는 담지 않습니다.
-public struct IntegrityVerifyReport: Codable, Equatable, Sendable {
-    public var level: IntegrityVerifyLevel
-    public var items: [VerifyItemResult]
-    public var counts: VerifyCounts
+/// 보관함 파일이 온전한지 읽기만 해서 검사합니다.
+public struct IntegrityVerifier: Sendable {
+    /// 새로 확인한 파일 수와 새로 받은 바이트 수를 알립니다.
+    public typealias Progress = @Sendable (_ files: Int, _ bytes: Int64) async -> Void
 
-    public init(level: IntegrityVerifyLevel, items: [VerifyItemResult]) {
-        self.level = level
-        self.items = items
-        var counts = VerifyCounts()
-        for item in items {
-            switch item.verdict {
-            case .ok:
-                counts.ok += 1
-            case .missing:
-                counts.missing += 1
-            case .mismatch:
-                counts.mismatch += 1
-            case .error:
-                counts.error += 1
-            case .extra:
-                counts.extra += 1
-            }
-        }
-        self.counts = counts
+    static let concurrentFiles = 4
+    /// 전체 검사에서 한 번에 받는 블록 수입니다(약 4MB). 메모리는 이 크기 × 동시 파일 수로 제한됩니다.
+    static let blocksPerRead: Int64 = 64
+
+    private let source: any IntegrityVerifySource
+    private let crypt: VaultCrypt
+
+    public init(source: any IntegrityVerifySource, crypt: VaultCrypt) {
+        self.source = source
+        self.crypt = crypt
     }
 
-    /// 모든 항목이 정상인지 여부입니다.
-    public var isClean: Bool {
-        counts.problemCount == 0
-    }
+    // MARK: - 목록
 
-    public var koreanSummary: String {
-        if isClean {
-            return "\(level.koreanTitle) 완료: \(counts.ok)개 모두 정상입니다."
+    /// 고른 폴더 안의 모든 파일(또는 고른 파일 하나)을 찾습니다.
+    /// - Parameter found: 지금까지 찾은 파일 수를 알립니다.
+    public func list(
+        _ item: VaultBrowserItem,
+        found: @Sendable (Int) async -> Void
+    ) async throws -> IntegrityVerifyListing {
+        guard item.isDirectory else {
+            // 탐색기 항목의 크기는 평문으로 바꾼 값이라 잘못된 암호문 크기를 알 수 없습니다.
+            let size = try await source.fileMetadata(id: item.id, fields: DriveClient.fileFields).size
+            return IntegrityVerifyListing(files: [IntegrityVerifyFile(id: item.id, path: item.path, cipherBytes: size)])
         }
-        var parts = ["정상 \(counts.ok)개"]
-        if counts.missing > 0 {
-            parts.append("없음 \(counts.missing)개")
-        }
-        if counts.mismatch > 0 {
-            parts.append("다름 \(counts.mismatch)개")
-        }
-        if counts.error > 0 {
-            parts.append("오류 \(counts.error)개")
-        }
-        if counts.extra > 0 {
-            parts.append("예상 외 항목 \(counts.extra)개")
-        }
-        return "\(level.koreanTitle) 완료: " + parts.joined(separator: ", ")
-    }
-
-    /// 내보내기용 텍스트입니다. 경로와 판정만 포함합니다.
-    public func exportText() -> String {
-        var lines: [String] = [
-            "CloudVault 무결성 검증 리포트",
-            "단계: \(level.koreanTitle)",
-            koreanSummary,
-            "",
-        ]
-        for item in items {
-            var line = "[\(item.verdict.koreanTitle)] \(item.path)"
-            if let message = item.message {
-                line += " — \(message)"
-            }
-            lines.append(line)
-        }
-        return lines.joined(separator: "\n")
-    }
-}
-
-/// 무결성 검증 판정 로직입니다.
-public enum IntegrityVerifier {
-    /// 기준값과 관찰값을 대조해 리포트를 만듭니다.
-    ///
-    /// - Parameter progress: 0...1 진행률 콜백입니다. 제공자가 진행률을
-    ///   보고하면 그 값을, 아니면 판정 진행률을 전달합니다.
-    public static func verify(
-        level: IntegrityVerifyLevel,
-        expected: [VerifyExpectation],
-        provider: any IntegrityVerifyProviding,
-        progress: (@Sendable (Double) -> Void)? = nil
-    ) async throws -> IntegrityVerifyReport {
-        try Task.checkCancellation()
-        let observations: [VerifyObservation] = if let reporting = provider as? any IntegrityVerifyProgressReporting, let progress {
-            try await reporting.observations(level: level, progress: progress)
-        } else {
-            try await provider.observations(level: level)
-        }
-        try Task.checkCancellation()
-        return try judge(level: level, expected: expected, observations: observations, progress: progress)
-    }
-
-    /// 관찰값을 직접 넣어 판정합니다. 테스트와 오프라인 대조용입니다.
-    public static func judge(
-        level: IntegrityVerifyLevel,
-        expected: [VerifyExpectation],
-        observations: [VerifyObservation],
-        progress: (@Sendable (Double) -> Void)? = nil
-    ) throws -> IntegrityVerifyReport {
-        var observationByPath: [String: VerifyObservation] = [:]
-        var duplicatePaths: Set<String> = []
-        for observation in observations {
-            if observationByPath[observation.path] != nil {
-                duplicatePaths.insert(observation.path)
-            } else {
-                observationByPath[observation.path] = observation
-            }
-        }
-
-        var items: [VerifyItemResult] = []
-        let expectedPaths = Set(expected.map(\.path))
-        let totalSteps = max(1, expected.count + observations.count)
-        var processed = 0
-        func reportProgress() {
-            processed += 1
-            progress?(min(1, Double(processed) / Double(totalSteps)))
-        }
-
-        for expectation in expected {
+        var listing = IntegrityVerifyListing()
+        var pending = [(id: item.id, path: item.path)]
+        while !pending.isEmpty {
             try Task.checkCancellation()
-            items.append(verdict(
-                level: level,
-                expectation: expectation,
-                observation: observationByPath[expectation.path],
-                isDuplicate: duplicatePaths.contains(expectation.path)
-            ))
-            reportProgress()
-        }
-        for observation in observations where !expectedPaths.contains(observation.path) {
-            try Task.checkCancellation()
-            if duplicatePaths.contains(observation.path),
-               items.contains(where: { $0.path == observation.path && $0.verdict == .extra })
-            {
-                reportProgress()
-                continue
+            let batch = pending.prefix(200)
+            pending.removeFirst(batch.count)
+            let paths = Dictionary(batch.map { ($0.id, $0.path) }, uniquingKeysWith: { first, _ in first })
+            for child in try await source.listChildren(ofFolderIDs: batch.map(\.id)) {
+                guard let parentPath = child.parents?.lazy.compactMap({ paths[$0] }).first else {
+                    continue
+                }
+                guard let name = try? crypt.decryptName(child.name) else {
+                    listing.unreadableNameCount += 1
+                    continue
+                }
+                let path = VaultPath.appending(name, to: parentPath)
+                if child.isFolder {
+                    pending.append((id: child.id, path: path))
+                } else {
+                    listing.files.append(IntegrityVerifyFile(id: child.id, path: path, cipherBytes: child.size))
+                }
             }
-            items.append(VerifyItemResult(
-                path: observation.path,
-                verdict: .extra,
-                observedSize: observation.size,
-                message: "기준 목록에 없는 항목입니다."
-            ))
-            reportProgress()
+            await found(listing.files.count)
         }
-        progress?(1)
-        return IntegrityVerifyReport(level: level, items: items)
+        return listing
     }
 
-    private static func verdict(
+    // MARK: - 검사
+
+    /// 파일들을 검사합니다. 취소하면 그때까지 확인한 결과만 돌려줍니다.
+    public func run(
         level: IntegrityVerifyLevel,
-        expectation: VerifyExpectation,
-        observation: VerifyObservation?,
-        isDuplicate: Bool
-    ) -> VerifyItemResult {
-        func result(_ verdict: IntegrityVerdict, _ message: String? = nil) -> VerifyItemResult {
-            VerifyItemResult(
-                path: expectation.path,
-                verdict: verdict,
-                expectedSize: expectation.size,
-                observedSize: observation?.size,
-                message: message
-            )
-        }
-        guard let observation else {
-            return result(.missing, "항목을 찾을 수 없습니다.")
-        }
-        if isDuplicate {
-            return result(.error, "같은 경로의 항목이 여러 개 관찰됐습니다.")
-        }
-        if let errorMessage = observation.errorMessage {
-            return result(.error, errorMessage)
-        }
-        if observation.size != expectation.size {
-            return result(.mismatch, "크기가 다릅니다.")
-        }
-        switch level {
-        case .size:
-            return result(.ok)
-        case .quick:
-            guard let expectedMD5 = expectation.md5 else {
-                return result(.ok)
+        files: [IntegrityVerifyFile],
+        progress: @escaping Progress
+    ) async -> [IntegrityVerifyResult] {
+        guard level != .size else {
+            let results = files.map { file in
+                Self.result(for: file, outcome: Result { _ = try Self.possibleSize(of: file) })
             }
-            guard let observedMD5 = observation.md5 else {
-                return result(.error, "MD5 정보를 확인할 수 없습니다.")
+            await progress(files.count, 0)
+            return results
+        }
+        return await withTaskGroup(of: (Int, IntegrityVerifyResult?).self) { group in
+            var results: [(index: Int, result: IntegrityVerifyResult)] = []
+            var waiting = files.enumerated().makeIterator()
+            func startNext() {
+                guard !Task.isCancelled, let (index, file) = waiting.next() else {
+                    return
+                }
+                group.addTask {
+                    await (index, check(file, level: level, progress: progress))
+                }
             }
-            return observedMD5 == expectedMD5
-                ? result(.ok)
-                : result(.mismatch, "MD5가 다릅니다.")
-        case .download:
-            guard let expectedMD5 = expectation.md5 else {
-                return result(.error, "기준 MD5가 없어 내용을 비교할 수 없습니다.")
+            for _ in 0 ..< Self.concurrentFiles {
+                startNext()
             }
-            guard let downloadedMD5 = observation.downloadedMD5 else {
-                return result(.error, "다운로드한 내용의 MD5를 확인할 수 없습니다.")
+            while let (index, result) = await group.next() {
+                if let result {
+                    results.append((index, result))
+                    await progress(1, 0)
+                }
+                startNext()
             }
-            return downloadedMD5 == expectedMD5
-                ? result(.ok)
-                : result(.mismatch, "다운로드한 내용의 MD5가 다릅니다.")
+            return results.sorted { $0.index < $1.index }.map(\.result)
+        }
+    }
+
+    /// 파일 하나를 검사합니다. 취소돼 끝내지 못했으면 `nil`입니다.
+    private func check(
+        _ file: IntegrityVerifyFile,
+        level: IntegrityVerifyLevel,
+        progress: Progress
+    ) async -> IntegrityVerifyResult? {
+        do {
+            try await checkContent(of: file, level: level, progress: progress)
+            return Self.result(for: file, outcome: .success(()))
+        } catch {
+            return Task.isCancelled || error is CancellationError
+                ? nil
+                : Self.result(for: file, outcome: .failure(error))
+        }
+    }
+
+    private func checkContent(
+        of file: IntegrityVerifyFile,
+        level: IntegrityVerifyLevel,
+        progress: Progress
+    ) async throws {
+        let size = try Self.possibleSize(of: file)
+        let headerBytes = Int64(VaultCryptoModule.headerByteCount)
+        let blockBytes = Int64(VaultCryptoModule.cipherChunkByteCount)
+        var header = Data()
+        for blocks in Self.blockRanges(blockCount: (size - headerBytes + blockBytes - 1) / blockBytes, level: level) {
+            let start = blocks.lowerBound == 0 ? 0 : headerBytes + blocks.lowerBound * blockBytes
+            var cipher = try await read(file, start ..< min(size, headerBytes + blocks.upperBound * blockBytes), size: size)
+            await progress(0, Int64(cipher.count))
+            if blocks.lowerBound == 0 {
+                header = cipher.subdata(in: 0 ..< VaultCryptoModule.headerByteCount)
+                cipher = cipher.subdata(in: VaultCryptoModule.headerByteCount ..< cipher.count)
+            }
+            do {
+                try open(cipher, header: header, firstBlock: Int(blocks.lowerBound))
+            } catch let damage as VaultCryptoError {
+                // 검사하는 사이 새 내용으로 바뀐 파일을 손상으로 알리지 않습니다. 새로 올리면 헤더가 달라집니다.
+                guard try await read(file, 0 ..< headerBytes, size: size) == header else {
+                    throw IntegrityVerifyError.changedDuringCheck
+                }
+                throw damage
+            }
+        }
+    }
+
+    /// 한 번에 받을 블록 구간들입니다. 첫 구간에는 헤더가 함께 들어갑니다.
+    private static func blockRanges(blockCount: Int64, level: IntegrityVerifyLevel) -> [Range<Int64>] {
+        if level == .quick, blockCount > 2 {
+            return [0 ..< 1, blockCount - 1 ..< blockCount]
+        }
+        guard blockCount > 0 else {
+            return [0 ..< 0]
+        }
+        return stride(from: 0, to: blockCount, by: Int(blocksPerRead)).map {
+            $0 ..< min($0 + blocksPerRead, blockCount)
+        }
+    }
+
+    private func read(_ file: IntegrityVerifyFile, _ range: Range<Int64>, size: Int64) async throws -> Data {
+        try Task.checkCancellation()
+        let chunk = try await source.downloadChunk(
+            fileID: file.id,
+            range: range.lowerBound ... range.upperBound - 1
+        )
+        if let totalSize = chunk.totalSize, totalSize != size {
+            throw IntegrityVerifyError.changedDuringCheck
+        }
+        guard chunk.data.count == range.count else {
+            throw IntegrityVerifyError.incompleteResponse
+        }
+        return chunk.data
+    }
+
+    /// 블록을 모두 풀어 봅니다. 하나라도 풀리지 않으면 `VaultCryptoError`를 던집니다.
+    private func open(_ cipher: Data, header: Data, firstBlock: Int) throws {
+        var decryptor = try VaultStreamDecryptor(keys: crypt.keys, header: header, startingBlockIndex: firstBlock)
+        var offset = 0
+        while offset < cipher.count {
+            let end = min(offset + VaultCryptoModule.cipherChunkByteCount, cipher.count)
+            _ = try decryptor.decryptChunk(cipher.subdata(in: offset ..< end))
+            offset = end
+        }
+    }
+
+    /// rclone crypt 파일로 나올 수 있는 크기인지 확인하고 그 크기를 돌려줍니다.
+    private static func possibleSize(of file: IntegrityVerifyFile) throws -> Int64 {
+        guard let size = file.cipherBytes else {
+            throw IntegrityVerifyError.unknownSize
+        }
+        _ = try VaultCrypt.plainSize(cipherSize: Int(size))
+        return size
+    }
+
+    // MARK: - 판정
+
+    /// 암호문이 잘못됐다는 오류만 손상입니다. 나머지는 모두 "확인하지 못함"입니다.
+    private static func result(
+        for file: IntegrityVerifyFile,
+        outcome: Result<Void, any Error>
+    ) -> IntegrityVerifyResult {
+        func make(_ status: IntegrityVerifyStatus, _ detail: String?) -> IntegrityVerifyResult {
+            IntegrityVerifyResult(id: file.id, path: file.path, status: status, detail: detail)
+        }
+        switch outcome {
+        case .success:
+            return make(.ok, nil)
+        case .failure(VaultCryptoError.truncatedCiphertext):
+            return make(.damaged, "암호화된 파일에서 나올 수 없는 크기예요. 중간에 잘렸을 수 있어요.")
+        case .failure(VaultCryptoError.invalidHeader):
+            return make(.damaged, "파일 머리 부분이 손상돼 열 수 없어요.")
+        case let .failure(error) where error is VaultCryptoError:
+            return make(.damaged, "내용 일부가 손상돼 풀 수 없어요.")
+        case let .failure(error):
+            let message = (error as? IntegrityVerifyError)?.koreanMessage ?? (error as? DriveError)?.errorDescription
+            return make(.unchecked, message ?? "확인하지 못했어요. 연결을 확인하고 다시 검사해 주세요.")
         }
     }
 }
-
-// swiftlint:enable cyclomatic_complexity opening_brace

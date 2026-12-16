@@ -97,11 +97,15 @@ public actor BlockCachingMediaDataProvider: MediaDataProvider {
 
     /// `range`와 그 뒤 `byteCount`만큼의 블록을 기다리지 않고 동시에 받기 시작합니다.
     /// 실패한 블록은 그 블록을 읽는 요청에서 오류가 나거나 다시 받습니다.
+    ///
+    /// 바로 앞 블록을 이미 읽었을 때만 받습니다. 처음 열 때부터 받으면
+    /// 재생에 먼저 필요한 파일 끝의 목차(moov)가 회선을 나눠 써 늦어집니다.
     func prefetch(itemID: String, range: Range<Int64>, thenAhead byteCount: Int64) async throws {
         let fileSize = try await plainSize(itemID: itemID)
         let lower = max(0, range.lowerBound)
         let upper = min(fileSize, range.upperBound + byteCount)
-        guard lower < upper else { return }
+        let previousBlock = Int(lower / VideoBlockCachePlanner.blockByteCount) - 1
+        guard lower < upper, blockData["\(itemID)#\(previousBlock)"] != nil else { return }
         for blockIndex in VideoBlockCachePlanner.blocks(
             forByteRange: lower ..< upper, fileSize: fileSize
         ) {

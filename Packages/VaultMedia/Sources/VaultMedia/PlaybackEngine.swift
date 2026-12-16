@@ -22,36 +22,67 @@ public enum MediaPlaybackRouter {
     }
 }
 
-/// VLCKit 폴백 재생 엔진의 경계입니다.
-///
-/// VaultMedia는 VLCKit에 의존하지 않습니다. 실제 VLCKit 연동은 앱 계층
-/// 어댑터가 이 프로토콜을 구현해 맡으며, 재생 URL은 토큰 보호 루프백
-/// 프록시(`LoopbackStreamServer`)가 발급한 주소여야 합니다.
-/// `pause`/`stop`/`seek`는 UI 스레드에서 즉시 호출할 수 있도록 동기
-/// 메서드로 두었으므로, 상태를 가진 구현은 내부 동기화를 스스로 책임져야 합니다.
-public protocol VLCPlaybackEngine: Sendable {
-    /// 루프백 프록시 URL 재생을 시작합니다.
-    func play(url: URL) async throws
-    func pause()
-    func stop()
-    /// 0.0~1.0 비율 위치로 이동합니다.
-    func seek(to fraction: Double)
+/// 폴백 플레이어를 주기적으로 읽은 값입니다.
+public struct FallbackPlaybackSample: Equatable, Sendable {
+    public enum Phase: Equatable, Sendable {
+        case active
+        case ended
+        case failed
+    }
+
+    public var phase: Phase
+    public var time: TimeInterval
+    /// 플레이어가 아직 모르면 0입니다.
+    public var duration: TimeInterval
+
+    public init(phase: Phase, time: TimeInterval, duration: TimeInterval) {
+        self.phase = phase
+        self.time = time
+        self.duration = duration
+    }
 }
 
-/// VLCKit이 아직 연결되지 않았을 때 쓰는 자리표시 엔진입니다.
-/// 재생 시도 시 한국어 오류를 던져 UI가 안내를 보여줄 수 있게 합니다.
-public struct VLCUnavailableEngine: VLCPlaybackEngine {
-    public let fileExtension: String
-
-    public init(fileExtension: String) {
-        self.fileExtension = MediaContentTypes.normalizedExtension(fileExtension)
+/// 폴백 플레이어의 값을 화면이 반영할 변화로 바꿉니다.
+public struct FallbackPlaybackTracker: Sendable {
+    public enum Event: Equatable, Sendable {
+        case none
+        /// 첫 장면이 나왔습니다. 이어보기 위치로 옮길 시점입니다.
+        case started
+        case advanced(to: TimeInterval)
+        case ended
+        case failed
     }
 
-    public func play(url _: URL) async throws {
-        throw PlaybackError.engineUnavailable(fileExtension: fileExtension)
+    /// 길이를 모르는 파일은 이만큼(초) 재생된 뒤 시작한 것으로 봅니다.
+    static let unknownDurationGrace: TimeInterval = 2
+    /// 시크 직후에는 플레이어가 잠시 이전 위치를 알려 줍니다.
+    static let seekSettleTime: TimeInterval = 1
+
+    private var hasStarted = false
+    private var ignoresTimeUntil: TimeInterval = 0
+
+    public init() {}
+
+    public mutating func noteSeek(now: TimeInterval) {
+        ignoresTimeUntil = now + Self.seekSettleTime
     }
 
-    public func pause() {}
-    public func stop() {}
-    public func seek(to _: Double) {}
+    public mutating func event(for sample: FallbackPlaybackSample, now: TimeInterval) -> Event {
+        switch sample.phase {
+        case .failed:
+            return .failed
+        case .ended:
+            // VLC는 열 수 없는 파일도 오류 없이 "끝남"으로 알려 줄 때가 있습니다.
+            return hasStarted ? .ended : .failed
+        case .active:
+            if !hasStarted {
+                guard sample.time > 0, sample.duration > 0 || sample.time >= Self.unknownDurationGrace else {
+                    return .none
+                }
+                hasStarted = true
+                return .started
+            }
+            return now < ignoresTimeUntil ? .none : .advanced(to: sample.time)
+        }
+    }
 }

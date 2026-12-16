@@ -30,6 +30,13 @@ public struct StagedUploadFile: Equatable, Sendable {
             byteCount: (attributes[.size] as? NSNumber)?.int64Value ?? 0
         )
     }
+
+    /// 올리지 않게 된 사본을 지웁니다.
+    public static func remove(_ files: some Sequence<Self>, in directory: URL) {
+        for file in files {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(file.reference))
+        }
+    }
 }
 
 /// 기기 파일을 보관함 폴더로 올리는 배치를 만듭니다.
@@ -44,7 +51,7 @@ public enum VaultUploadPlanner {
     ) -> TransferBatch {
         let title = files.count == 1 ? files[0].name : "\(files.first?.name ?? "") 외 \(max(0, files.count - 1))개"
         var batch = TransferBatch(direction: .upload, title: title)
-        batch.destinationDisplay = (["보관함"] + VaultPath.segments(of: folderPath)).joined(separator: " › ")
+        batch.destinationDisplay = destinationDisplay(of: folderPath)
         var names = existingNames
         for file in files {
             let name = MoveConflictPlanner.uniqueName(for: file.name, existingNames: names)
@@ -60,6 +67,10 @@ public enum VaultUploadPlanner {
             ))
         }
         return batch
+    }
+
+    static func destinationDisplay(of folderPath: String) -> String {
+        (["보관함"] + VaultPath.segments(of: folderPath)).joined(separator: " › ")
     }
 
     /// 큐에 남은 전송이 쓰지 않는 사본을 지웁니다(취소하거나 목록에서 지운 전송).

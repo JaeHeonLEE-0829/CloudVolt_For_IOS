@@ -124,6 +124,7 @@ public struct VaultBrowserRootView: View {
                     searchViewModel: searchViewModel,
                     trashViewModel: trashViewModel,
                     safetyViewModel: safetyViewModel,
+                    browserViewModel: viewModel,
                     onJump: handleJump,
                     playbackCacheActions: playbackCacheActions
                 )
@@ -186,6 +187,7 @@ public struct VaultBrowserRootView: View {
                     searchViewModel: searchViewModel,
                     trashViewModel: trashViewModel,
                     safetyViewModel: safetyViewModel,
+                    browserViewModel: viewModel,
                     onJump: handleJump,
                     playbackCacheActions: playbackCacheActions
                 )

@@ -1,0 +1,190 @@
+import Foundation
+import MobileVLCKit
+import Observation
+import UIKit
+import VaultMedia
+import VaultUI
+
+/// 루프백 프록시 URL을 VLCKit으로 재생하고, 상태를 `MediaViewModel`에 맞춥니다.
+///
+/// VLC 이벤트는 다른 스레드에서도 올 수 있어 델리게이트를 쓰지 않고, 화면이
+/// 0.5초마다 `tick`을 불러 값을 읽습니다. 오디오 세션과 화면 꺼짐 방지는
+/// VLCKit이 재생에 맞춰 스스로 켜고 끕니다.
+@MainActor
+@Observable
+final class VLCVideoEngine {
+    struct Track: Identifiable, Equatable {
+        let id: Int32
+        let title: String
+    }
+
+    /// 첫 장면이 나온 뒤 `true`입니다. 그 전에는 뒤에 있는 대표 장면을 보여 줍니다.
+    private(set) var hasStarted = false
+    private(set) var audioTracks: [Track] = []
+    private(set) var subtitleTracks: [Track] = []
+    private(set) var audioTrackID: Int32 = -1
+    private(set) var subtitleTrackID: Int32 = -1
+
+    /// VLC가 영상을 그리는 뷰입니다.
+    @ObservationIgnored
+    let surface = UIView()
+    @ObservationIgnored
+    private var player: VLCMediaPlayer?
+    @ObservationIgnored
+    private var tracker = FallbackPlaybackTracker()
+
+    var isReady: Bool {
+        player != nil
+    }
+
+    func start(url: URL) {
+        stop()
+        // 기본 로그에는 파일 이름과 토큰이 든 주소가 남을 수 있어 모두 버립니다.
+        VLCLibrary.shared().loggers = nil
+        let player = VLCMediaPlayer()
+        player.drawable = surface
+        player.media = VLCMedia(url: url)
+        player.play()
+        self.player = player
+    }
+
+    func stop() {
+        guard let player else {
+            return
+        }
+        self.player = nil
+        tracker = FallbackPlaybackTracker()
+        hasStarted = false
+        audioTracks = []
+        subtitleTracks = []
+        player.stop()
+        Task { @MainActor in
+            // 정지는 비동기인데, VLCKit은 멈추기 전에 해제되면 앱을 죽일 수 있어 붙잡아 둡니다.
+            repeat {
+                try? await Task.sleep(for: .seconds(1))
+            } while player.state != .stopped
+        }
+    }
+
+    /// 여는 중에 멈추면 VLC가 재생을 끝내 버리므로, 시작 전 요청은 `tick`이 처리합니다.
+    func setPlaying(_ isPlaying: Bool, position: TimeInterval) {
+        guard let player, hasStarted else {
+            return
+        }
+        guard isPlaying else {
+            player.pause()
+            return
+        }
+        if abs(Self.seconds(player.time) - position) > 1 {
+            seek(to: position)
+        }
+        player.play()
+    }
+
+    func seek(to seconds: TimeInterval) {
+        guard let player, hasStarted else {
+            return
+        }
+        player.time = VLCTime(int: Int32(clamping: Int(seconds * 1_000)))
+        tracker.noteSeek(now: ProcessInfo.processInfo.systemUptime)
+    }
+
+    func selectAudioTrack(_ id: Int32) {
+        player?.currentAudioTrackIndex = id
+        audioTrackID = id
+    }
+
+    func selectSubtitleTrack(_ id: Int32) {
+        player?.currentVideoSubTitleIndex = id
+        subtitleTrackID = id
+    }
+
+    /// 플레이어의 지금 값을 읽어 뷰 모델에 반영합니다.
+    func tick(viewModel: MediaViewModel) {
+        guard let player else {
+            return
+        }
+        let duration = player.media.map { Self.seconds($0.length) } ?? 0
+        if viewModel.duration <= 0, duration > 0 {
+            viewModel.duration = duration
+        }
+        let sample = FallbackPlaybackSample(
+            phase: Self.phase(player.state),
+            time: Self.seconds(player.time),
+            duration: duration
+        )
+        switch tracker.event(for: sample, now: ProcessInfo.processInfo.systemUptime) {
+        case .none:
+            break
+        case .started:
+            hasStarted = true
+            if viewModel.position > 1 {
+                seek(to: viewModel.position)
+            }
+            if !viewModel.isPlaying {
+                player.pause()
+            }
+        case let .advanced(time):
+            // 멈춘 채 옮긴 위치를 이전 시간으로 되돌리지 않습니다.
+            if viewModel.isPlaying {
+                viewModel.syncPlaybackPosition(time)
+            }
+        case .ended:
+            finish(viewModel: viewModel)
+            return
+        case .failed:
+            stop()
+            viewModel.reportPlaybackFailure(errorDomain: "VLCMediaPlayer", errorCode: 1)
+            return
+        }
+        refreshTracks(of: player)
+    }
+
+    private func finish(viewModel: MediaViewModel) {
+        stop()
+        viewModel.syncPlaybackPosition(max(viewModel.duration, viewModel.position))
+        // 길이를 모르는 파일은 위 호출로 멈추지 않습니다.
+        if viewModel.isPlaying {
+            viewModel.togglePlay()
+        }
+    }
+
+    private func refreshTracks(of player: VLCMediaPlayer) {
+        let audio = Self.tracks(ids: player.audioTrackIndexes, names: player.audioTrackNames).filter { $0.id >= 0 }
+        if audio != audioTracks {
+            audioTracks = audio
+        }
+        let subtitles = Self.tracks(ids: player.videoSubTitlesIndexes, names: player.videoSubTitlesNames)
+        if subtitles != subtitleTracks {
+            subtitleTracks = subtitles
+        }
+        if player.currentAudioTrackIndex != audioTrackID {
+            audioTrackID = player.currentAudioTrackIndex
+        }
+        if player.currentVideoSubTitleIndex != subtitleTrackID {
+            subtitleTrackID = player.currentVideoSubTitleIndex
+        }
+    }
+
+    /// VLC는 트랙 번호와 이름을 따로 주고, "끄기" 항목은 번호 -1로 넣어 줍니다.
+    private static func tracks(ids: [Any], names: [Any]) -> [Track] {
+        zip(ids, names).compactMap { id, name in
+            guard let id = (id as? NSNumber)?.int32Value, let name = name as? String else {
+                return nil
+            }
+            return Track(id: id, title: id < 0 ? "끄기" : name)
+        }
+    }
+
+    private static func phase(_ state: VLCMediaPlayerState) -> FallbackPlaybackSample.Phase {
+        switch state {
+        case .ended: .ended
+        case .error: .failed
+        default: .active
+        }
+    }
+
+    private static func seconds(_ time: VLCTime) -> TimeInterval {
+        TimeInterval(time.intValue) / 1_000
+    }
+}

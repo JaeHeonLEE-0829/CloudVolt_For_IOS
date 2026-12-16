@@ -53,6 +53,10 @@ public struct BrowserActions: Sendable {
     public var download: (@Sendable (_ items: [VaultBrowserItem]) async throws -> String?)?
     /// 기기의 파일이나 사진을 골라 보관함 폴더로 올립니다(선택). 없으면 메뉴를 숨깁니다.
     public var upload: (@Sendable (_ source: UploadSource, _ folderPath: String) async throws -> Void)?
+    /// 무결성 검사입니다(선택). 없으면 메뉴를 숨깁니다.
+    public var integrity: IntegrityVerifyActions?
+    /// 압축 파일을 풀어 같은 폴더에 올립니다(선택). 없으면 메뉴를 숨깁니다.
+    public var archiveExtract: ArchiveExtractActions?
     /// 실제 보관함에 연결된 액션인지 여부입니다.
     public var isLiveDataSource: Bool
     public var createFolder: @Sendable (_ name: String, _ parentPath: String) async throws -> VaultBrowserItem
@@ -232,6 +236,8 @@ public final class BrowserViewModel {
 
     @ObservationIgnored
     let actions: BrowserActions
+    /// 화면을 닫아도 검사가 이어지도록 여기서 들고 있습니다.
+    public let integrity: IntegrityVerifyViewModel?
     @ObservationIgnored
     let clock: any BrowserClock
     @ObservationIgnored
@@ -279,6 +285,7 @@ public final class BrowserViewModel {
         moveJob = nil
         hoverPreviewSize = 400
         self.actions = actions
+        integrity = actions.integrity.map { IntegrityVerifyViewModel(actions: $0) }
         self.clock = clock
     }
 

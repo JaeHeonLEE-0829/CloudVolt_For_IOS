@@ -645,11 +645,16 @@ public enum ArchiveCRC32 {
     }
 
     public static func checksum(_ bytes: [UInt8]) -> UInt32 {
-        var crc: UInt32 = 0xFFFF_FFFF
+        update(0xFFFF_FFFF, with: bytes) ^ 0xFFFF_FFFF
+    }
+
+    /// 나눠 읽은 조각을 이어서 계산한다. `0xFFFF_FFFF`에서 시작하고 끝나면 같은 값으로 XOR한다.
+    static func update(_ crc: UInt32, with bytes: [UInt8]) -> UInt32 {
+        var crc = crc
         for byte in bytes {
             crc = table[Int((crc ^ UInt32(byte)) & 0xFF)] ^ (crc >> 8)
         }
-        return crc ^ 0xFFFF_FFFF
+        return crc
     }
 }
 

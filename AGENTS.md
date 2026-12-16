@@ -33,7 +33,7 @@
     - **엄격 금지**: 위 3개 코어 패키지에는 `UIKit`, `SwiftUI`, `Security`, `FileProvider`, `AVFoundation`, `AppAuth`, `KeychainAccess`, `VLCKit`, `LocalAuthentication` 등 Apple 전용 프레임워크를 절대 `import`하지 마십시오. Keychain·OAuth·생체잠금·문서피커 등은 코어에서 `Sendable` Protocol로 추상화하십시오.
   - **Tier 2 — Apple 전용 어댑터 & UI (macOS / GitHub Actions `macos-15`에서 빌드·검증)**:
     - `VaultAppleAdapters`: Keychain(Security 직접 구현), OAuth PKCE(`ASWebAuthenticationSession` 자체 구현), Face ID/Touch ID, `BGProcessingTask`, Live Activity.
-    - `VaultMedia`: 4단계 썸네일(64/256/512/1024px) 스토어, `AVAssetResourceLoaderDelegate` Range 복호화 스트리밍(1차) + 토큰 보호 `127.0.0.1` Loopback HTTP 프록시(`VLCKit` 폴백은 LGPL·크기·심사 부담으로 보류, 프로토콜 경계만 유지).
+    - `VaultMedia`: 4단계 썸네일(64/256/512/1024px) 스토어, `AVAssetResourceLoaderDelegate` Range 복호화 스트리밍(1차) + 토큰 보호 `127.0.0.1` Loopback HTTP 프록시(MKV 등은 메인 앱의 `VLCVideoEngine`이 이 주소를 MobileVLCKit으로 재생. `VaultMedia`·`VaultUI`는 VLCKit에 의존하지 않음).
     - `VaultArchive`: ZIP/TAR/GZIP/BZIP2 순수 Swift 자체 해제(DEFLATE·Huffman·BWT 자체 구현, 외부 의존성 없음). XZ/7z(LZMA 규모)·RAR(unrar 라이선스)는 보류, Zip Slip·파일명 충돌 검증, Keychain 비밀번호 금고(최대 50개).
     - `VaultUI`: iPhone/iPadOS 적응형 뷰, 디자인 토큰, SF Symbols 및 파일 종류별 컬러 시스템, Dynamic Type.
 - **앱 및 익스텐션 타깃 (`Apps/`)**:
