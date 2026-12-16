@@ -8,7 +8,7 @@ final class DriveErrorDiagnosticTests: XCTestCase {
     func testDiagnosticSummaryDistinguishesCases() {
         XCTAssertEqual(DriveError.networkUnavailable.diagnosticSummary, "networkUnavailable")
         XCTAssertEqual(
-            DriveError.transportFailed(code: -1200).diagnosticSummary,
+            DriveError.transportFailed(code: -1_200).diagnosticSummary,
             "transportFailed(urlError -1200)"
         )
         XCTAssertEqual(

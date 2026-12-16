@@ -44,7 +44,7 @@ final class TransferModelTests: XCTestCase {
 
     func testFailureMappingFromDriveError() {
         XCTAssertEqual(TransferFailure(driveError: .networkUnavailable), .offline)
-        if case .retryable = TransferFailure(driveError: .transportFailed(code: -1200)) {
+        if case .retryable = TransferFailure(driveError: .transportFailed(code: -1_200)) {
         } else {
             XCTFail("transportFailed는 재시도 대상이어야 합니다")
         }
