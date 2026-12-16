@@ -255,7 +255,7 @@ extension AppServiceIntegration {
                     executor: VaultTransferExecutor(client: client, crypt: crypt),
                     store: JSONTransferQueueStore(fileURL: queueURL)
                 )
-                restoreDownloadFolderAccess()
+                AppServiceIntegration.restoreDownloadFolderAccess()
                 await engine.restore()
                 return engine
             }
