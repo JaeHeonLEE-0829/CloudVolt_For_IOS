@@ -66,7 +66,8 @@ struct BrowserContentView: View {
                 SampleDataBannerView()
             }
             content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // minWidth가 없으면 넓어진 격자가 이 틀까지 넓혀, 회전한 뒤 폭을 다시 못 줄입니다.
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .offset(x: backSwipeOffset)
                 .gesture(backSwipeGesture)

@@ -33,7 +33,8 @@ struct FavoriteFolderPage: View {
         let byID = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let groups = BrowserSorter.grouped(entries.map(\.item), preferences: viewModel.favoritePreferences)
         content(groups: groups, byID: byID)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // minWidth가 없으면 넓어진 격자가 이 틀까지 넓혀, 회전한 뒤 폭을 다시 못 줄입니다.
+            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
             .gesture(backSwipeGesture)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
