@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import VaultCore
 
 /// 보관함 탐색기 루트입니다. iPhone은 4탭, iPad는 3컬럼으로 적응합니다.
@@ -37,6 +38,12 @@ public struct VaultBrowserRootView: View {
         self.playbackCacheActions = playbackCacheActions
     }
 
+    /// iPhone은 가로로 돌려도 탭 화면을 유지합니다. 큰 iPhone은 가로에서 폭 분류가 바뀌는데,
+    /// 그때 화면을 갈아 끼우면 열어 둔 뷰어와 시트가 닫힙니다.
+    private var usesTabs: Bool {
+        horizontalSizeClass == .compact || UIDevice.current.userInterfaceIdiom == .phone
+    }
+
     /// 검색 결과 점프: 보관함 탭으로 돌아가 원본 폴더를 열고 항목을 선택합니다.
     private func handleJump(_ target: SearchJumpTarget) {
         selectedTab = .vault
@@ -45,8 +52,9 @@ public struct VaultBrowserRootView: View {
 
     public var body: some View {
         Group {
-            if horizontalSizeClass == .compact {
+            if usesTabs {
                 compactTabs
+                    .environment(\.horizontalSizeClass, .compact)
             } else {
                 regularSplitView
             }
@@ -67,7 +75,7 @@ public struct VaultBrowserRootView: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.bottom, horizontalSizeClass == .compact ? 64 : 16)
+            .padding(.bottom, usesTabs ? 64 : 16)
         }
         .sheet(isPresented: $showsMusic) {
             NowPlayingView(player: mediaViewModel.music)

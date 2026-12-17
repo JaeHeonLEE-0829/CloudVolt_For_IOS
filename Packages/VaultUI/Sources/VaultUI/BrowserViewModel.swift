@@ -185,6 +185,8 @@ public final class BrowserViewModel {
     @ObservationIgnored
     var listingCache = BrowserListingCache()
     public internal(set) var history = BrowserNavigationHistory()
+    /// 직전에 보던 폴더입니다. 위쪽 폴더로 돌아왔을 때 지나온 하위 폴더를 찾는 데 씁니다.
+    private var previousPath = VaultPath.root
     /// 보기·정렬·분류 설정입니다. 바꿀 때마다 기기 로컬에 저장해
     /// 앱 재시작 후에도 유지합니다(이슈 #27).
     public var preferences = BrowserDisplayPreferences() {
@@ -343,6 +345,8 @@ public final class BrowserViewModel {
     /// 폴더로 돌아왔을 때 보여 줄 항목입니다. 들어갔던 폴더이거나 선택했던 항목입니다.
     public var scrollAnchorItemID: String? {
         history.current.scrollAnchorItemID
+            ?? selection.selectedIDs.sorted().first
+            ?? currentItems.first { $0.isDirectory && (previousPath + "/").hasPrefix($0.path + "/") }?.id
     }
 
     public func navigate(to path: String) {
@@ -364,11 +368,9 @@ public final class BrowserViewModel {
     }
 
     public func goUp() {
-        let leftPath = currentPath
         saveCurrentViewState()
         history.goUp()
         restoreViewState()
-        saveCurrentViewState(anchor: currentItems.first { $0.path == leftPath }?.id)
     }
 
     public func goHome() {
@@ -378,6 +380,7 @@ public final class BrowserViewModel {
     }
 
     private func saveCurrentViewState(anchor: String? = nil) {
+        previousPath = currentPath
         history.updateCurrent(
             scrollAnchorItemID: anchor ?? selection.selectedIDs.sorted().first,
             selectedItemIDs: selection.selectedIDs

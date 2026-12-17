@@ -314,6 +314,9 @@ struct BrowserContentView: View {
                 .task {
                     if let anchor = viewModel.scrollAnchorItemID {
                         proxy.scrollTo(anchor, anchor: .center)
+                        // 아직 그리지 않은 줄의 높이는 어림값이라, 실제 높이가 정해지면 한 번 더 맞춥니다.
+                        try? await Task.sleep(for: .milliseconds(100))
+                        proxy.scrollTo(anchor, anchor: .center)
                     }
                 }
                 // 폴더를 옮기면 맨 위나 돌아온 항목부터 보여 줍니다. 이전 폴더의 위치가 남으면
@@ -464,18 +467,20 @@ struct BrowserContentView: View {
     var gridContent: some View {
         let cellSize = viewModel.preferences.viewMode.iconCellSize ?? 96
         return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 16) {
+            // 그룹마다 격자를 따로 두면 화면 밖 그룹의 항목으로는 스크롤하지 못합니다.
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: cellSize), spacing: 16)],
+                spacing: 16
+            ) {
                 ForEach(filteredGroups) { group in
-                    groupHeader(group)
-                    if !group.isCollapsed {
-                        LazyVGrid(
-                            columns: [GridItem(.adaptive(minimum: cellSize), spacing: 16)],
-                            spacing: 16
-                        ) {
+                    Section {
+                        if !group.isCollapsed {
                             ForEach(group.items) { item in
                                 itemCell(item, cellSize: cellSize)
                             }
                         }
+                    } header: {
+                        groupHeader(group)
                     }
                 }
             }

@@ -41,6 +41,13 @@ final class BrowserViewModelTests: XCTestCase {
         viewModel.goForward()
         viewModel.goUp()
         XCTAssertEqual(viewModel.scrollAnchorItemID, photoFolder.id)
+        // 경로 줄과 홈 버튼으로 여러 단계를 올라와도 같습니다.
+        viewModel.navigate(to: "/사진/여행/첫날")
+        viewModel.navigate(to: VaultPath.root)
+        XCTAssertEqual(viewModel.scrollAnchorItemID, photoFolder.id)
+        viewModel.navigate(to: "/사진/여행")
+        viewModel.goHome()
+        XCTAssertEqual(viewModel.scrollAnchorItemID, photoFolder.id)
     }
 
     func testCreateFolderValidatesDuplicates() async {
