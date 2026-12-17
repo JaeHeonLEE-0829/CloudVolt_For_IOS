@@ -255,7 +255,7 @@ actor AppThumbnailCache {
         hasTrimmed = true
         let directory = directory
         Task.detached(priority: .background) {
-            Self.trim(directory: directory, toByteCount: deviceByteLimit)
+            Self.trim(directory: directory, toByteCount: Self.deviceByteLimit)
         }
     }
 
