@@ -69,7 +69,7 @@ extension AppServiceIntegration {
                 AppActivityLog.log(
                     category: .browser,
                     level: .error,
-                    message: "뷰어 재생 실패 (종류 \(item.kind.koreanTitle), 영역 \(errorDomain), 코드 \(errorCode))"
+                    message: "뷰어 재생 실패 (종류 \(AppActivityLog.kindText(item)), 영역 \(errorDomain), 코드 \(errorCode))"
                 )
             }
         )
@@ -355,12 +355,15 @@ extension AppServiceIntegration {
         return destination
     }
 
-    /// 뷰어가 항목을 연 결과를 종류와 걸린 시간만으로 기록합니다.
+    /// 뷰어가 항목을 연 결과를 종류와 걸린 시간만으로 기록합니다. 이미지를 본 일은 남기지 않습니다.
     nonisolated static func logViewerOpened(_ item: VaultBrowserItem, started: Date) {
+        guard item.kind != .image else {
+            return
+        }
         let seconds = String(format: "%.1f", Date().timeIntervalSince(started))
         AppActivityLog.log(
             category: .browser,
-            message: "뷰어 열기 성공 (종류 \(item.kind.koreanTitle), \(seconds)초)"
+            message: "뷰어 열기 성공 (종류 \(AppActivityLog.kindText(item)), \(seconds)초)"
         )
     }
 
@@ -381,13 +384,13 @@ extension AppServiceIntegration {
             AppActivityLog.log(
                 category: .browser,
                 level: .warning,
-                message: "뷰어 열기 거절 (종류 \(item.kind.koreanTitle)): \(userError.message)"
+                message: "뷰어 열기 거절 (종류 \(AppActivityLog.kindText(item))): \(userError.message)"
             )
             return
         }
         AppActivityLog.logFailure(
             category: .browser,
-            action: "뷰어 열기(종류 \(item.kind.koreanTitle))",
+            action: "뷰어 열기(종류 \(AppActivityLog.kindText(item)))",
             error: error
         )
     }

@@ -107,7 +107,7 @@ extension AppServiceIntegration {
         loggedThumbnailFailureCount += 1
         AppActivityLog.logFailure(
             category: .browser,
-            action: "썸네일 만들기(종류 \(item.kind.koreanTitle))",
+            action: "썸네일 만들기(종류 \(AppActivityLog.kindText(item)))",
             error: error
         )
     }

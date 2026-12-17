@@ -40,6 +40,8 @@ public struct MediaViewerView: View {
         .toolbar(barsHidden ? .hidden : .visible, for: .navigationBar)
         .toolbarColorScheme(isPhotoOrVideo ? .dark : nil, for: .navigationBar)
         .statusBarHidden(barsHidden)
+        // 재생 막대를 만지다가 앱이 내려가거나 바뀌지 않도록, 홈 막대는 두 번 쓸어야 움직입니다.
+        .defersSystemGestures(on: viewModel.currentItem?.kind == .video ? .bottom : [])
         .accessibilityAction(.escape) { closeViewer() }
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)

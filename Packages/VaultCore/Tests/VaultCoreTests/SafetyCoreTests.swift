@@ -222,6 +222,17 @@ final class SafetyCoreTests: XCTestCase {
         XCTAssertTrue(masked.contains("password="))
     }
 
+    func testMaskingLeavesNoTraceOfImages() {
+        let builder = DiagnosticReportBuilder()
+        let mask = DiagnosticReportBuilder.maskPlaceholder
+        XCTAssertEqual(builder.maskedText("삭제: 가족 여행/바다 (1).JPG 실패"), "삭제: \(mask) 실패")
+        XCTAssertEqual(builder.maskedText("이름 바꿈: 하나.heic → 둘.png"), "이름 바꿈: \(mask)")
+        XCTAssertEqual(builder.maskedText("본문: data:image/png;base64,iVBORw0KGgo= 끝"), "본문: \(mask) 끝")
+        XCTAssertEqual(builder.maskedText("열기 하나.jpg: 둘.png: 거절"), "\(mask): 거절")
+        XCTAssertEqual(builder.maskedText("첫 줄\nIMG_0001.jpeg"), "첫 줄\n\(mask)")
+        XCTAssertEqual(builder.maskedText("앱 버전: 0.2.29, 파일 3개"), "앱 버전: 0.2.29, 파일 3개")
+    }
+
     func testMakeReportHasKoreanHeaderAndMasksValues() {
         let builder = DiagnosticReportBuilder()
         let report = builder.makeReport(

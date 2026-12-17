@@ -65,7 +65,7 @@ extension AppServiceIntegration {
             if !(error is CancellationError) {
                 AppActivityLog.logFailure(
                     category: .browser,
-                    action: "공유할 파일 만들기(종류 \(item.kind.koreanTitle))",
+                    action: "공유할 파일 만들기(종류 \(AppActivityLog.kindText(item)))",
                     error: error
                 )
             }
@@ -178,12 +178,15 @@ extension AppServiceIntegration {
         )
     }
 
-    /// 저장 성공을 종류와 걸린 시간만으로 기록합니다.
+    /// 저장 성공을 종류와 걸린 시간만으로 기록합니다. 이미지를 저장한 일은 남기지 않습니다.
     nonisolated static func logPhotoSaved(_ item: VaultBrowserItem, started: Date) {
+        guard item.kind != .image else {
+            return
+        }
         let seconds = String(format: "%.1f", Date().timeIntervalSince(started))
         AppActivityLog.log(
             category: .browser,
-            message: "사진 앱 저장 성공 (종류 \(item.kind.koreanTitle), \(seconds)초)"
+            message: "사진 앱 저장 성공 (종류 \(AppActivityLog.kindText(item)), \(seconds)초)"
         )
     }
 
@@ -196,13 +199,13 @@ extension AppServiceIntegration {
             AppActivityLog.log(
                 category: .browser,
                 level: .warning,
-                message: "사진 앱 저장 거절 (종류 \(item.kind.koreanTitle)): \(userError.message)"
+                message: "사진 앱 저장 거절 (종류 \(AppActivityLog.kindText(item))): \(userError.message)"
             )
             return
         }
         AppActivityLog.logFailure(
             category: .browser,
-            action: "사진 앱 저장(종류 \(item.kind.koreanTitle))",
+            action: "사진 앱 저장(종류 \(AppActivityLog.kindText(item)))",
             error: error
         )
     }

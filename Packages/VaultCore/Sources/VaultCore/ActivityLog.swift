@@ -205,16 +205,22 @@ public actor ActivityLogStore {
         return data
     }
 
+    /// 0.2.28까지는 사진을 열고 저장한 일을 "종류 사진"으로 남겼습니다. 그 줄은 읽을 때 버립니다.
+    private static func hasNoImageTrace(_ entry: ActivityLogEntry) -> Bool {
+        !entry.message.contains("종류 사진")
+    }
+
     private static func load(from fileURL: URL) -> ([ActivityLogEntry], FileUsage?) {
         guard let data = try? Data(contentsOf: fileURL) else { return ([], nil) }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         // 예전 버전은 배열 하나로 저장했습니다. 다음 기록 때 새 형식으로 바꿉니다.
         if let entries = try? decoder.decode([ActivityLogEntry].self, from: data) {
-            return (entries, nil)
+            return (entries.filter(hasNoImageTrace), nil)
         }
         let lines = data.split(separator: UInt8(ascii: "\n"))
         let entries = lines.compactMap { try? decoder.decode(ActivityLogEntry.self, from: $0) }
+            .filter(hasNoImageTrace)
         // 쓰다가 앱이 꺼져 잘린 줄이 있으면 이어 붙이지 않고 새로 씁니다.
         let isIntact = entries.count == lines.count && data.last == UInt8(ascii: "\n")
         return (entries, isIntact ? FileUsage(lines: lines.count, bytes: data.count) : nil)

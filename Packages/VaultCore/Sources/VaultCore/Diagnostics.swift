@@ -4,11 +4,15 @@ import Foundation
 ///
 /// 비밀번호·토큰 같은 비밀값, Bearer 토큰, `key=value` 형태의 자격 증명,
 /// Google Drive fileId로 보이는 긴 문자열, base32hex 암호화 파일명, 이메일,
-/// 복구 키트의 비밀번호 줄, 기기 안 경로, 웹 주소의 호스트 뒤를 가립니다.
+/// 복구 키트의 비밀번호 줄, 기기 안 경로, 웹 주소의 호스트 뒤, 이미지의 이름과 내용을 가립니다.
 /// 평범한 파일 이름이나 검색어는 모양으로 알아볼 수 없으므로 애초에 넘기지 않습니다.
 public struct DiagnosticReportBuilder: Sendable {
     /// 마스킹된 자리에 대신 표시하는 문구입니다.
     public static let maskPlaceholder = "[마스킹됨]"
+
+    /// 이 글자로 끝나는 파일은 이미지로 봅니다. 이름과 경로를 로그에 남기지 않습니다.
+    private static let imageTrace = #"(?:\.(?:jpe?g|jfif|png|gif|bmp|webp|avif|tiff?|hei[cf]|svg|ico|psd|raw|cr[23]|nef|arw|dng)"#
+        + #"(?![\p{L}\p{N}])|data:image/[^\s"')]*)"#
 
     public init() {}
 
@@ -19,6 +23,12 @@ public struct DiagnosticReportBuilder: Sendable {
         for secret in secrets.filter({ !$0.isEmpty }).sorted(by: { $0.count > $1.count }) {
             result = result.replacingOccurrences(of: secret, with: Self.maskPlaceholder)
         }
+        // 이미지 이름에는 공백과 기호가 들어갈 수 있어, 줄의 첫 ": " 뒤부터 확장자까지 모두 가립니다.
+        result = Self.replace(
+            pattern: "(?im)^((?:(?!\(Self.imageTrace)).)*?: )?.*\(Self.imageTrace)",
+            in: result,
+            template: "$1\(Self.maskPlaceholder)"
+        )
         // 복구 키트 줄과 경로는 값에 공백이 들어갈 수 있어 줄 끝까지 가립니다.
         result = Self.replace(
             pattern: #"(?i)((?:비밀번호|password2?)[^\s:=]*\s*:\s*)[^\n]+"#,
