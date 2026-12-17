@@ -18,7 +18,6 @@ public struct VaultBrowserRootView: View {
     private let playbackCacheActions: PlaybackCacheSettingsActions?
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.colorScheme) private var colorScheme
 
     public init(
         viewModel: BrowserViewModel = BrowserViewModel(),
@@ -59,7 +58,7 @@ public struct VaultBrowserRootView: View {
                 regularSplitView
             }
         }
-        .tint(CloudVaultDesignTokens.primaryAccent(for: colorScheme))
+        .tint(CloudVaultDesignTokens.primaryAccent)
         .overlay(alignment: .bottom) {
             VStack(spacing: 8) {
                 if !NetworkStatus.shared.isOnline {
@@ -91,6 +90,11 @@ public struct VaultBrowserRootView: View {
         }
         .animation(.easeInOut(duration: 0.2), value: transferViewModel.miniBarState.isVisible)
         .animation(.easeInOut(duration: 0.2), value: mediaViewModel.music.currentItem == nil)
+        .onChange(of: selectedTab) { _, tab in
+            if tab == .search {
+                searchViewModel.currentFolderPath = viewModel.currentPath
+            }
+        }
         .onChange(of: NetworkStatus.shared.isOnline) { _, isOnline in
             if isOnline {
                 Task { await viewModel.reloadAfterReconnect() }
@@ -104,6 +108,18 @@ public struct VaultBrowserRootView: View {
         .task {
             transferViewModel.startPolling()
         }
+    }
+
+    private var vaultView: some View {
+        BrowserContentView(
+            viewModel: viewModel,
+            mediaViewModel: mediaViewModel,
+            showsInspector: $showsInspector,
+            activeTransferCount: transferViewModel.hasActiveTransfers ? transferViewModel.remainingItemCount : 0,
+            onSearch: { selectedTab = .search },
+            onShowTransfers: { selectedTab = .transfers },
+            onOpenMusic: { showsMusic = true }
+        )
     }
 
     private var favoritesView: some View {
@@ -122,14 +138,7 @@ public struct VaultBrowserRootView: View {
     private var compactTabs: some View {
         TabView(selection: $selectedTab) {
             NavigationStack {
-                BrowserContentView(
-                    viewModel: viewModel,
-                    searchViewModel: searchViewModel,
-                    mediaViewModel: mediaViewModel,
-                    showsInspector: $showsInspector,
-                    onJump: handleJump,
-                    onOpenMusic: { showsMusic = true }
-                )
+                vaultView
             }
             .tabItem {
                 Label(BrowserTab.vault.koreanTitle, systemImage: BrowserTab.vault.systemImage)
@@ -151,12 +160,18 @@ public struct VaultBrowserRootView: View {
             .tag(BrowserTab.transfers)
 
             NavigationStack {
+                VaultSearchView(viewModel: searchViewModel, onJump: handleJump)
+            }
+            .tabItem {
+                Label(BrowserTab.search.koreanTitle, systemImage: BrowserTab.search.systemImage)
+            }
+            .tag(BrowserTab.search)
+
+            NavigationStack {
                 VaultMoreView(
-                    searchViewModel: searchViewModel,
                     trashViewModel: trashViewModel,
                     safetyViewModel: safetyViewModel,
                     browserViewModel: viewModel,
-                    onJump: handleJump,
                     playbackCacheActions: playbackCacheActions
                 )
             }
@@ -185,7 +200,7 @@ public struct VaultBrowserRootView: View {
                             selectedTab = .vault
                             viewModel.navigate(to: folder.path)
                         } label: {
-                            Label(folder.name, systemImage: "folder.fill")
+                            Label(folder.name, systemImage: "folder")
                         }
                         .accessibilityLabel("\(folder.name) 폴더 열기")
                     }
@@ -201,25 +216,18 @@ public struct VaultBrowserRootView: View {
         } content: {
             switch selectedTab {
             case .vault:
-                BrowserContentView(
-                    viewModel: viewModel,
-                    searchViewModel: searchViewModel,
-                    mediaViewModel: mediaViewModel,
-                    showsInspector: $showsInspector,
-                    onJump: handleJump,
-                    onOpenMusic: { showsMusic = true }
-                )
+                vaultView
             case .favorites:
                 favoritesView
             case .transfers:
                 TransferListView(viewModel: transferViewModel)
+            case .search:
+                VaultSearchView(viewModel: searchViewModel, onJump: handleJump)
             case .more:
                 VaultMoreView(
-                    searchViewModel: searchViewModel,
                     trashViewModel: trashViewModel,
                     safetyViewModel: safetyViewModel,
                     browserViewModel: viewModel,
-                    onJump: handleJump,
                     playbackCacheActions: playbackCacheActions
                 )
             }
@@ -269,7 +277,7 @@ struct BrowserInspectorView: View {
                     Text("파일이나 폴더를 선택하면 속성이 여기에 표시돼요.")
                 }
             } else {
-                Form {
+                VaultList {
                     summarySection
                     kindDistributionSection
                     if viewModel.selectedItems.count == 1, let item = viewModel.selectedItems.first {

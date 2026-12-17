@@ -180,7 +180,7 @@ struct PhotoInfoSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            VaultList {
                 Section("파일") {
                     LabeledContent("이름", value: item.name)
                     LabeledContent("종류", value: item.kind.koreanTitle)

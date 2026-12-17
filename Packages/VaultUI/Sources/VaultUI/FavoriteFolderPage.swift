@@ -20,6 +20,7 @@ struct FavoriteFolderPage: View {
     @State private var showsRemoving = false
     @State private var showsMissing = false
     @State private var folderName = ""
+    @State private var gridWidth: CGFloat = 0
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
@@ -35,6 +36,8 @@ struct FavoriteFolderPage: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
             .gesture(backSwipeGesture)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
+            .vaultBackground()
             .contentMargins(.bottom, bottomMargin, for: .scrollContent)
             .navigationTitle(folderID.flatMap { viewModel.favorites.folder(id: $0)?.name } ?? "즐겨찾기")
             .navigationBarBackButtonHidden(isSelecting)
@@ -96,18 +99,18 @@ struct FavoriteFolderPage: View {
             } description: {
                 Text("보관함에서 항목을 길게 눌러 즐겨찾기에 추가해 보세요. 이 기기에만 저장돼요.")
             }
-        } else if let cellSize = viewModel.favoritePreferences.viewMode.iconCellSize {
+        } else if let minimumCellSize = viewModel.favoritePreferences.viewMode.iconCellSize {
+            let layout = BrowserGridLayout(width: gridWidth, minimumCellSize: minimumCellSize)
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: cellSize), spacing: 16)], spacing: 16) {
-                    sections(groups: groups, byID: byID) { entryView($0, cellSize: cellSize) }
+                LazyVGrid(columns: layout.columns, spacing: BrowserGridLayout.spacing) {
+                    sections(groups: groups, byID: byID) { entryView($0, cellSize: layout.cellSize) }
                 }
-                .padding()
+                .padding(BrowserGridLayout.margin)
             }
         } else {
-            List {
+            VaultList {
                 sections(groups: groups, byID: byID) { entryView($0, cellSize: nil) }
             }
-            .listStyle(.plain)
         }
     }
 
@@ -225,15 +228,16 @@ struct FavoriteFolderPage: View {
             }
         } else {
             ToolbarItemGroup(placement: .primaryAction) {
-                BrowserViewOptionsMenu(preferences: $viewModel.favoritePreferences)
-                Button("새 폴더", systemImage: "folder.badge.plus") {
+                Button("새 즐겨찾기 폴더", systemImage: "plus") {
                     folderName = ""
                     renamingFolderID = nil
                     showsNaming = true
                 }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
-                Button("선택") { isSelecting = true }
-                    .disabled(entries.isEmpty)
+                BrowserViewOptionsMenu(preferences: $viewModel.favoritePreferences) {
+                    Button("선택", systemImage: "checkmark.circle") { isSelecting = true }
+                        .disabled(entries.isEmpty)
+                }
             }
         }
     }

@@ -95,6 +95,7 @@ struct SetupGoogleLoginStepView: View {
                 .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
+            .foregroundStyle(CloudVaultDesignTokens.onAccent)
             .controlSize(.large)
             .disabled(!viewModel.canStartLogin)
             .accessibilityLabel("Google 계정으로 로그인")
@@ -261,6 +262,7 @@ struct SetupRecoveryKitImportView: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
+            .foregroundStyle(CloudVaultDesignTokens.onAccent)
             .controlSize(.large)
             .disabled(viewModel.recoveryKitText.isEmpty)
             .accessibilityLabel("붙여넣은 복구키트 불러오기")

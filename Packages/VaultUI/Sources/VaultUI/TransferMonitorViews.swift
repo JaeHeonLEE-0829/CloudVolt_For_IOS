@@ -12,7 +12,7 @@ public struct TransferMonitorView: View {
     }
 
     public var body: some View {
-        List {
+        VaultList {
             Section("요약") {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -23,7 +23,7 @@ public struct TransferMonitorView: View {
                             .font(.headline.monospacedDigit())
                     }
                     ProgressView(value: viewModel.overallProgress)
-                        .tint(CloudVaultDesignTokens.primaryAccent(for: colorScheme))
+                        .tint(CloudVaultDesignTokens.primaryAccent)
                         .accessibilityLabel("전체 전송 진행률")
                         .accessibilityValue(
                             "\(Int((viewModel.overallProgress * 100).rounded()))퍼센트"
@@ -78,7 +78,7 @@ public struct TransferMonitorView: View {
                             countStyle: .file
                         ),
                         systemImage: "arrow.up.circle.fill",
-                        color: CloudVaultDesignTokens.primaryAccent(for: colorScheme)
+                        color: CloudVaultDesignTokens.primaryAccent
                     )
                     statCard(
                         title: "다운로드한 양",
@@ -87,7 +87,7 @@ public struct TransferMonitorView: View {
                             countStyle: .file
                         ),
                         systemImage: "arrow.down.circle.fill",
-                        color: CloudVaultDesignTokens.primaryAccent(for: colorScheme)
+                        color: CloudVaultDesignTokens.primaryAccent
                     )
                 }
                 .padding(.vertical, 4)

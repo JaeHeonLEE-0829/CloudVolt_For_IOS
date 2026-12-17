@@ -41,6 +41,7 @@ struct SetupRecoveryKitSaveStepView: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
+            .foregroundStyle(CloudVaultDesignTokens.onAccent)
             .controlSize(.large)
             .accessibilityLabel("복구키트 공유 또는 파일로 저장하기")
             .accessibilityHint("비밀번호가 들어 있는 민감한 텍스트를 공유합니다")
@@ -130,6 +131,7 @@ struct SetupCompletedView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
+                .foregroundStyle(CloudVaultDesignTokens.onAccent)
                 .controlSize(.large)
                 .accessibilityLabel("보관함 비밀번호 저장 다시 시도")
             }

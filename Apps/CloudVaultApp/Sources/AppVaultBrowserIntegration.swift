@@ -157,9 +157,21 @@ extension AppServiceIntegration {
             actions.itemsByID = { itemIDs in
                 try? await index.items(ids: itemIDs)
             }
+            actions.fileCount = { path in
+                try? await index.fileCount(underFolderPath: path)
+            }
             actions.selectionSummary = { itemIDs in
                 try? await index.selectionSummary(selectedIDs: itemIDs)
             }
+        }
+        actions.storageUsage = { [weak self] in
+            guard let quota = try await self?.makeDriveClient()
+                .about(fields: "storageQuota(limit,usage)").storageQuota,
+                let usage = quota.usage
+            else {
+                return nil
+            }
+            return VaultStorageUsage(usedBytes: usage, totalBytes: quota.limit)
         }
         actions.loadFolderItems = { folderID, path in
             try await service.loadFolderItems(folderID: folderID, path: path)

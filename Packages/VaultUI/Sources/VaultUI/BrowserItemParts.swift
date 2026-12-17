@@ -1,7 +1,7 @@
 import SwiftUI
 import VaultCore
 
-/// 종류 아이콘입니다. 보관함과 즐겨찾기가 함께 씁니다.
+/// 옅은 칸 위에 놓은 종류 아이콘입니다. 보관함과 즐겨찾기가 함께 씁니다.
 struct BrowserItemIcon: View {
     let kind: VaultFileKind
     let size: Double
@@ -9,10 +9,16 @@ struct BrowserItemIcon: View {
 
     var body: some View {
         Image(systemName: kind.systemImage)
-            .font(.system(size: size * 0.8))
+            .font(.system(size: size * 0.42))
             .foregroundStyle(tint ?? kind.tintColor)
             .frame(width: size, height: size)
+            .background(CloudVaultDesignTokens.raisedSurface, in: RoundedRectangle(cornerRadius: Self.cornerRadius(size)))
             .accessibilityHidden(true)
+    }
+
+    /// 썸네일과 폴더 그림도 같은 모서리를 씁니다.
+    static func cornerRadius(_ size: Double) -> Double {
+        min(14, size * 0.22)
     }
 }
 

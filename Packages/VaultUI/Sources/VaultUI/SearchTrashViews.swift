@@ -9,7 +9,7 @@ struct VaultSearchView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        List {
+        VaultList {
             if viewModel.showsSampleDataBanner {
                 Section {
                     SampleDataBannerView()
@@ -25,7 +25,11 @@ struct VaultSearchView: View {
             }
         }
         .navigationTitle("검색")
-        .searchable(text: $viewModel.query, prompt: "파일 또는 폴더 이름 검색")
+        .searchable(
+            text: $viewModel.query,
+            placement: .navigationBarDrawer(displayMode: .always),
+            prompt: "파일 또는 폴더 이름 검색"
+        )
         .onSubmit(of: .search) {
             Task { await viewModel.search() }
         }
@@ -82,34 +86,15 @@ struct VaultSearchView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(viewModel.scopeOptions, id: \.koreanTitle) { option in
-                        scopeChip(option)
+                        VaultChip(title: option.koreanTitle, isSelected: viewModel.scope == option) {
+                            Task { await viewModel.selectScope(option) }
+                        }
                     }
                 }
             }
             .accessibilityLabel("검색 범위")
+            .plainListRow()
         }
-    }
-
-    private func scopeChip(_ option: VaultSearchScope) -> some View {
-        let isSelected = viewModel.scope == option
-        return Button {
-            Task { await viewModel.selectScope(option) }
-        } label: {
-            Text(option.koreanTitle)
-                .font(.subheadline.weight(isSelected ? .semibold : .regular))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(
-                    isSelected
-                        ? CloudVaultDesignTokens.primaryAccent
-                        : Color.secondary.opacity(0.15),
-                    in: Capsule()
-                )
-                .foregroundStyle(isSelected ? Color.white : Color.primary)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(option.koreanTitle) 범위")
-        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 
     private var recentSection: some View {
@@ -202,9 +187,7 @@ struct VaultSearchView: View {
 
     private func searchResultRow(_ result: VaultSearchResult) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: result.item.isDirectory ? "folder.fill" : "doc.fill")
-                .foregroundStyle(result.item.kind.tintColor)
-                .accessibilityHidden(true)
+            BrowserItemIcon(kind: result.item.kind, size: 44)
             VStack(alignment: .leading, spacing: 2) {
                 Text(result.item.name)
                     .foregroundStyle(.primary)
@@ -227,7 +210,7 @@ struct VaultTrashView: View {
     @Bindable var viewModel: TrashViewModel
 
     var body: some View {
-        List {
+        VaultList {
             if viewModel.showsSampleDataBanner {
                 Section {
                     SampleDataBannerView()
@@ -363,9 +346,7 @@ struct VaultTrashView: View {
             )
             .foregroundStyle(CloudVaultDesignTokens.primaryAccent)
             .accessibilityHidden(true)
-            Image(systemName: item.isDirectory ? "folder.fill" : "doc.fill")
-                .foregroundStyle(item.kind.tintColor)
-                .accessibilityHidden(true)
+            BrowserItemIcon(kind: item.kind, size: 44)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(item.displayName)
@@ -423,26 +404,18 @@ struct VaultTrashView: View {
     }
 }
 
-/// 더보기 탭입니다. 검색과 휴지통 진입점을 제공합니다.
+/// 더보기 탭입니다. 휴지통과 설정, 도구를 둡니다.
 struct VaultMoreView: View {
-    @Bindable var searchViewModel: SearchViewModel
     @Bindable var trashViewModel: TrashViewModel
     let safetyViewModel: SafetyViewModel
     let browserViewModel: BrowserViewModel
-    var onJump: (SearchJumpTarget) -> Void
     var playbackCacheActions: PlaybackCacheSettingsActions?
     /// 지금 설치된 앱의 버전·빌드·커밋입니다.
     var appBuildInfo = AppBuildInfo(infoDictionary: Bundle.main.infoDictionary)
 
     var body: some View {
-        List {
+        VaultList {
             Section {
-                NavigationLink {
-                    VaultSearchView(viewModel: searchViewModel, onJump: onJump)
-                } label: {
-                    Label("검색", systemImage: "magnifyingglass")
-                }
-                .accessibilityLabel("보관함 검색 열기")
                 NavigationLink {
                     VaultTrashView(viewModel: trashViewModel)
                 } label: {

@@ -30,7 +30,7 @@ public struct SafetyView: View {
     }
 
     public var body: some View {
-        List {
+        VaultList {
             if let statusMessage = viewModel.statusMessage {
                 Section {
                     Label(statusMessage, systemImage: "checkmark.circle.fill")
@@ -54,7 +54,7 @@ public struct SafetyView: View {
             }
         }
         .navigationTitle(page == .settings ? "설정" : "연결 설정")
-        .tint(CloudVaultDesignTokens.primaryAccent(for: colorScheme))
+        .tint(CloudVaultDesignTokens.primaryAccent)
         .task {
             await viewModel.load()
         }

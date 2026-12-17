@@ -12,10 +12,10 @@ extension TransferListView {
                     Spacer()
                     Text("\(Int((viewModel.overallProgress * 100).rounded()))%")
                         .font(.headline.monospacedDigit())
-                        .foregroundStyle(CloudVaultDesignTokens.primaryAccent(for: colorScheme))
+                        .foregroundStyle(CloudVaultDesignTokens.primaryAccent)
                 }
                 ProgressView(value: viewModel.overallProgress)
-                    .tint(CloudVaultDesignTokens.primaryAccent(for: colorScheme))
+                    .tint(CloudVaultDesignTokens.primaryAccent)
                     .accessibilityLabel("전체 전송 진행률")
                     .accessibilityValue(
                         "\(Int((viewModel.overallProgress * 100).rounded()))퍼센트"
@@ -38,6 +38,7 @@ extension TransferListView {
                                 Label("모두 재개", systemImage: "play.fill")
                             }
                             .buttonStyle(.borderedProminent)
+                            .foregroundStyle(CloudVaultDesignTokens.onAccent)
                         } else {
                             Button {
                                 Task { await viewModel.pauseAll() }

@@ -44,8 +44,6 @@ struct SetupModeCard: View {
     let isSelected: Bool
     let action: () -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
-
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
@@ -83,7 +81,7 @@ struct SetupModeCard: View {
     }
 
     private var brandColor: Color {
-        CloudVaultDesignTokens.primaryAccent(for: colorScheme)
+        CloudVaultDesignTokens.primaryAccent
     }
 }
 

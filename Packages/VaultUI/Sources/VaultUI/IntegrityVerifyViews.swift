@@ -13,7 +13,7 @@ struct IntegrityVerifyView: View {
     var body: some View {
         Group {
             if horizontalSizeClass == .compact {
-                List {
+                VaultList {
                     targetSection
                     levelSection
                     runSection
@@ -22,14 +22,14 @@ struct IntegrityVerifyView: View {
                 }
             } else {
                 HStack(alignment: .top, spacing: 0) {
-                    List {
+                    VaultList {
                         targetSection
                         levelSection
                         runSection
                         summarySection
                     }
                     .frame(maxWidth: 460)
-                    List {
+                    VaultList {
                         resultsSection
                     }
                 }
@@ -78,7 +78,7 @@ struct IntegrityVerifyView: View {
                 } label: {
                     HStack(spacing: 12) {
                         Image(systemName: viewModel.level == level ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(CloudVaultDesignTokens.primaryAccent(for: colorScheme))
+                            .foregroundStyle(CloudVaultDesignTokens.primaryAccent)
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(level.koreanTitle)
@@ -320,7 +320,7 @@ private struct IntegrityFolderPickerView: View {
     }
 
     private func folderList(path: String) -> some View {
-        List {
+        VaultList {
             Section {
                 Text("검사할 폴더를 열고 '이 폴더 고르기'를 누르세요.")
                     .font(.footnote)

@@ -79,11 +79,11 @@ final class BrowserScreenTests: XCTestCase {
 
     private func assertGridCentersFolder(_ leave: (BrowserViewModel) -> Void) async throws {
         let scrollView = try await scrollViewAfterReturning(.iconsMedium, leave: leave)
-        // 화면 여백 16, 칸 너비 96, 칸 간격 16입니다. 이름 길이가 같아 줄 높이가 모두 같습니다.
-        let columns = Int((scrollView.bounds.width - 16) / 112)
+        // 화면 여백 16, 칸 간격 10입니다. 이름 길이가 같아 줄 높이가 모두 같습니다.
+        let columns = Int((scrollView.bounds.width - 22) / 112)
         let rows = (Self.folders.count + columns - 1) / columns
-        let pitch = (scrollView.contentSize.height - 16) / CGFloat(rows)
-        let folderMidY = 16 + CGFloat(200 / columns) * pitch + (pitch - 16) / 2
+        let pitch = (scrollView.contentSize.height - 22) / CGFloat(rows)
+        let folderMidY = 16 + CGFloat(200 / columns) * pitch + (pitch - 10) / 2
         XCTAssertEqual(visibleMidY(scrollView), folderMidY, accuracy: pitch / 2)
     }
 

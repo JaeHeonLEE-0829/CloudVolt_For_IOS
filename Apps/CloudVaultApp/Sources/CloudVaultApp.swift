@@ -409,6 +409,7 @@ struct CloudVaultRootView: View {
                 }
             }
             .buttonStyle(.borderedProminent)
+            .foregroundStyle(CloudVaultDesignTokens.onAccent)
             .disabled(safetyIntegration.isAuthenticating)
         }
         .padding(28)

@@ -1,33 +1,67 @@
 import SwiftUI
 import VaultCore
 
-/// 이동 버튼과 현재 경로 줄입니다.
+/// 폴더 이동입니다.
 extension BrowserContentView {
-    var breadcrumbBar: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                navigationButton("뒤로", systemImage: "chevron.left", isEnabled: viewModel.history.canGoBack) {
-                    viewModel.goBack()
+    /// 누르면 뒤로 가고, 길게 누르면 위쪽 폴더를 고릅니다.
+    var backMenu: some View {
+        let title = VaultPath.lastComponent(of: backDestinationPath)
+        return Menu {
+            ForEach(viewModel.breadcrumbs.dropLast().reversed()) { segment in
+                Button(segment.title, systemImage: segment.path == VaultPath.root ? "house" : "folder") {
+                    viewModel.navigate(to: segment.path)
                 }
-                .keyboardShortcut("[", modifiers: .command)
-                navigationButton("앞으로", systemImage: "chevron.right", isEnabled: viewModel.history.canGoForward) {
-                    viewModel.goForward()
-                }
-                .keyboardShortcut("]", modifiers: .command)
-                navigationButton("상위 폴더", systemImage: "arrow.up", isEnabled: viewModel.history.canGoUp) {
-                    viewModel.goUp()
-                }
-                .keyboardShortcut(.upArrow, modifiers: .command)
-                navigationButton("보관함 홈", systemImage: "house", isEnabled: true) {
-                    viewModel.goHome()
-                }
-                Spacer()
             }
-            .padding(.horizontal, 8)
-            if viewModel.currentPath != VaultPath.root {
-                pathScroller
+            if viewModel.history.canGoForward {
+                Divider()
+                Button("앞으로", systemImage: "chevron.right") { viewModel.goForward() }
             }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "chevron.left")
+                    .fontWeight(.semibold)
+                // 이름이 길면 화면 제목과 단추가 밀립니다.
+                if title.count <= 8 {
+                    Text(title)
+                }
+            }
+        } primaryAction: {
+            goBackOrUp()
         }
+        .accessibilityLabel("뒤로, \(title)")
+        .accessibilityHint("길게 누르면 위쪽 폴더를 고를 수 있어요")
+    }
+
+    private var backDestinationPath: String {
+        let history = viewModel.history
+        return history.canGoBack
+            ? history.entries[history.currentIndex - 1].path
+            : VaultPath.parent(of: viewModel.currentPath)
+    }
+
+    private func goBackOrUp() {
+        if viewModel.history.canGoBack {
+            viewModel.goBack()
+        } else {
+            viewModel.goUp()
+        }
+    }
+
+    /// 키보드로 폴더를 옮기는 단축키입니다. 화면에는 보이지 않습니다.
+    var navigationShortcuts: some View {
+        Group {
+            Button("뒤로") { viewModel.goBack() }
+                .keyboardShortcut("[", modifiers: .command)
+                .disabled(!viewModel.history.canGoBack)
+            Button("앞으로") { viewModel.goForward() }
+                .keyboardShortcut("]", modifiers: .command)
+                .disabled(!viewModel.history.canGoForward)
+            Button("상위 폴더") { viewModel.goUp() }
+                .keyboardShortcut(.upArrow, modifiers: .command)
+                .disabled(!viewModel.history.canGoUp)
+        }
+        .opacity(0)
+        .accessibilityHidden(true)
     }
 
     /// 사이드바가 있는 넓은 화면과 선택 모드(끌어서 범위 선택)에서는 쓰지 않습니다.
@@ -51,52 +85,5 @@ extension BrowserContentView {
                 }
             }
         )
-    }
-
-    /// 손가락으로 누르기 쉽게 44pt를 확보합니다(이슈 #23).
-    private func navigationButton(
-        _ title: String,
-        systemImage: String,
-        isEnabled: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.title3.weight(.semibold))
-                .frame(minWidth: 48, minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .disabled(!isEnabled)
-        .accessibilityLabel(title)
-    }
-
-    /// 경로가 길면 가로로 밀어 볼 수 있고, 지금 폴더가 보이도록 끝에 맞춥니다.
-    private var pathScroller: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                ForEach(viewModel.breadcrumbs) { segment in
-                    let isCurrent = segment.path == viewModel.currentPath
-                    Button {
-                        viewModel.navigate(to: segment.path)
-                    } label: {
-                        Text(segment.title)
-                            .font(.subheadline.weight(isCurrent ? .semibold : .regular))
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(segment.title) 폴더로 이동")
-                    if !isCurrent {
-                        Image(systemName: "chevron.right")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
-                    }
-                }
-            }
-            .padding(.horizontal, 16)
-        }
-        .defaultScrollAnchor(.trailing)
-        .id(viewModel.currentPath)
     }
 }

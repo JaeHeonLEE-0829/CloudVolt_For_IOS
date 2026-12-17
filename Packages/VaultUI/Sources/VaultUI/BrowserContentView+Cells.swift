@@ -4,6 +4,78 @@ import VaultCore
 
 /// 아이콘 셀·메뉴·툴바·토스트입니다.
 extension BrowserContentView {
+    func itemRow(_ item: VaultBrowserItem) -> some View {
+        HStack(spacing: 12) {
+            if viewModel.selection.isSelectionMode {
+                Image(systemName: viewModel.selection.isSelected(item.id) ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(CloudVaultDesignTokens.primaryAccent)
+                    .accessibilityHidden(true)
+            }
+            rowLeadingIcon(item)
+            itemTitleBlock(item)
+            Spacer(minLength: 0)
+            if viewModel.recentDownload(for: item) != nil {
+                Image(systemName: "arrow.down.circle.fill")
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("최근 다운로드 위치 있음")
+            }
+            if viewModel.isFavorite(item) {
+                Image(systemName: "star.fill")
+                    .foregroundStyle(CloudVaultDesignTokens.favoriteStar)
+                    .accessibilityLabel("즐겨찾기")
+            }
+            if item.isDirectory {
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(minHeight: 48)
+        .contentShape(Rectangle())
+        .background { frameReporter(for: item) }
+        .onTapGesture { handleTap(item) }
+        .onHover { hovering in
+            updateHover(item, hovering: hovering)
+        }
+        .popover(item: hoverBinding(for: item)) { hovered in
+            hoverPreview(hovered)
+        }
+        // 이슈 #24: 선택 모드에서는 끌어서 옮기기와 밀어서 삭제를 끕니다.
+        // 드래그 범위 선택과 겹쳐 다른 폴더로 옮기거나 지울 수 있었습니다.
+        .browserDragAndDrop(
+            itemID: item.id,
+            isEnabled: !viewModel.selection.isSelectionMode
+        ) { ids in
+            handleDrop(ids: ids, onto: item)
+        }
+        .contextMenu { itemMenu(item) }
+        .swipeActions(edge: .leading) {
+            if !viewModel.selection.isSelectionMode {
+                Button {
+                    viewModel.toggleFavorite(item)
+                } label: {
+                    Label("즐겨찾기", systemImage: "star")
+                }
+                .tint(CloudVaultDesignTokens.favoriteStar)
+            }
+        }
+        // 끝까지 밀어도 바로 지우지 않고, 버튼을 눌러도 확인 창을 거칩니다.
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if !viewModel.selection.isSelectionMode {
+                Button(role: .destructive) {
+                    viewModel.askToDelete(items: [item])
+                } label: {
+                    Label("삭제", systemImage: "trash")
+                }
+                .tint(.red)
+            }
+        }
+        .accessibilityLabel("\(item.name), \(item.kind.koreanTitle)")
+        .accessibilityHint(item.isDirectory ? "두 번 탭하면 폴더가 열려요" : "두 번 탭하면 선택돼요")
+        .accessibilityAddTraits(viewModel.selection.isSelected(item.id) ? .isSelected : [])
+    }
+
     func itemCell(_ item: VaultBrowserItem, cellSize: Double) -> some View {
         VStack(spacing: 8) {
             folderTileOrIcon(item, cellSize: cellSize)
@@ -20,18 +92,22 @@ extension BrowserContentView {
                             .accessibilityHidden(true)
                     }
                 }
-            Text(item.name)
-                .font(.caption)
-                .lineLimit(2, reservesSpace: true)
-                .multilineTextAlignment(.center)
-            HStack(spacing: 4) {
-                if viewModel.recentDownload(for: item) != nil {
-                    Image(systemName: "arrow.down.circle.fill")
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel("최근 다운로드 위치 있음")
+                .overlay(alignment: .bottomLeading) {
+                    if viewModel.recentDownload(for: item) != nil {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .foregroundStyle(.white)
+                            .shadow(radius: 2)
+                            .padding(6)
+                            .accessibilityLabel("최근 다운로드 위치 있음")
+                    }
                 }
+            // 작은 칸에서는 사진과 영상을 이름 없이 이어서 보여 줍니다.
+            if viewModel.preferences.viewMode != .iconsMedium || (item.kind != .image && item.kind != .video) {
+                Text(item.name)
+                    .font(.footnote)
+                    .lineLimit(2, reservesSpace: true)
+                    .multilineTextAlignment(.center)
             }
-            .font(.caption)
         }
         .frame(width: cellSize)
         .contentShape(Rectangle())
@@ -62,12 +138,12 @@ extension BrowserContentView {
             BrowserThumbnailView(
                 viewModel: viewModel,
                 item: item,
-                size: cellSize * 0.72
+                size: cellSize
             )
             .matchedTransitionSource(id: item.id, in: viewerTransition)
             .accessibilityHidden(true)
         } else {
-            BrowserItemIcon(kind: item.kind, size: cellSize * 0.55)
+            BrowserItemIcon(kind: item.kind, size: cellSize)
                 .matchedTransitionSource(id: item.id, in: viewerTransition)
         }
     }
@@ -80,11 +156,11 @@ extension BrowserContentView {
     @ViewBuilder
     func rowLeadingIcon(_ item: VaultBrowserItem) -> some View {
         if !item.isDirectory, item.kind == .image || item.kind == .video {
-            BrowserThumbnailView(viewModel: viewModel, item: item, size: 32)
+            BrowserThumbnailView(viewModel: viewModel, item: item, size: 44)
                 .matchedTransitionSource(id: item.id, in: viewerTransition)
                 .accessibilityHidden(true)
         } else {
-            BrowserItemIcon(kind: item.kind, size: 32)
+            BrowserItemIcon(kind: item.kind, size: 44)
                 .matchedTransitionSource(id: item.id, in: viewerTransition)
         }
     }
@@ -312,7 +388,7 @@ extension BrowserContentView {
         }
         ToolbarItemGroup(placement: .primaryAction) {
             Button("전체 선택") {
-                viewModel.selectAllCurrent()
+                viewModel.selectAllCurrent(displayedItems)
             }
             .keyboardShortcut("a", modifiers: .command)
             Button("전체 해제") {
@@ -367,33 +443,18 @@ extension BrowserContentView {
 
     @ToolbarContentBuilder
     var browsingToolbarContent: some ToolbarContent {
+        if viewModel.history.canGoUp {
+            ToolbarItem(placement: .topBarLeading) { backMenu }
+        }
         ToolbarItemGroup(placement: .primaryAction) {
-            BrowserViewOptionsMenu(
-                preferences: $viewModel.preferences,
-                hoverPreviewSize: horizontalSizeClass == .regular ? $viewModel.hoverPreviewSize : nil
-            )
-
-            Button {
-                searchViewModel.currentFolderPath = viewModel.currentPath
-                showsSearch = true
-            } label: {
-                Label("검색", systemImage: "magnifyingglass")
+            if viewModel.history.canGoUp {
+                Button("선택") {
+                    viewModel.selection.isSelectionMode = true
+                }
             }
-            .keyboardShortcut("f", modifiers: .command)
-            .accessibilityLabel("보관함 검색 열기")
-
             Menu {
                 if viewModel.canUpload {
-                    Button {
-                        Task { await viewModel.upload(from: .photos) }
-                    } label: {
-                        Label("사진·동영상 올리기", systemImage: "photo.on.rectangle")
-                    }
-                    Button {
-                        Task { await viewModel.upload(from: .files) }
-                    } label: {
-                        Label("파일 올리기", systemImage: "doc.badge.plus")
-                    }
+                    BrowserUploadButtons(viewModel: viewModel)
                 }
                 Button {
                     showsCreateFolder = true
@@ -405,16 +466,18 @@ extension BrowserContentView {
                 Label("추가", systemImage: "plus")
             }
 
-            Button("선택") {
-                viewModel.selection.isSelectionMode = true
+            BrowserViewOptionsMenu(
+                preferences: $viewModel.preferences,
+                hoverPreviewSize: horizontalSizeClass == .regular ? $viewModel.hoverPreviewSize : nil
+            ) {
+                Button("선택", systemImage: "checkmark.circle") {
+                    viewModel.selection.isSelectionMode = true
+                }
+                Button("검색", systemImage: "magnifyingglass", action: onSearch)
+                    .keyboardShortcut("f", modifiers: .command)
+                Button("속성", systemImage: "info.circle") { showsInspector.toggle() }
+                    .keyboardShortcut("i", modifiers: .command)
             }
-
-            Button {
-                showsInspector.toggle()
-            } label: {
-                Label("속성", systemImage: "info.circle")
-            }
-            .keyboardShortcut("i", modifiers: .command)
         }
     }
 
@@ -448,10 +511,16 @@ extension BrowserContentView {
         VStack(alignment: .leading, spacing: 2) {
             Text(item.name)
                 .lineLimit(1)
-            Text(item.detailText)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            Group {
+                if item.isDirectory {
+                    BrowserFolderDetail(viewModel: viewModel, folder: item)
+                } else {
+                    Text(item.detailText)
+                }
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
         }
     }
 }
