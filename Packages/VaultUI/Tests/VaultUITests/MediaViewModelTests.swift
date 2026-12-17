@@ -249,7 +249,7 @@ final class MediaViewModelTests: XCTestCase {
         for await id in requested {
             ids.append(id)
         }
-        XCTAssertEqual(ids, ["video", "photo-1"])
+        XCTAssertEqual(ids.sorted(), ["photo-1", "video"])
     }
 
     func testLoadFailureShowsKoreanError() async {

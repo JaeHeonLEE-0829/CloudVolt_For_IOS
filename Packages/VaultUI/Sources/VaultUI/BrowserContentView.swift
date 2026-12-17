@@ -51,6 +51,8 @@ struct BrowserContentView: View {
     @GestureState var isDragging = false
     @State var hoverTask: Task<Void, Never>?
     @Namespace var viewerTransition
+    /// 뒤로 쓰는 동안 목록이 손가락을 따라 움직인 거리입니다.
+    @State var backSwipeOffset: CGFloat = 0
 
     @Environment(\.horizontalSizeClass) var horizontalSizeClass
 
@@ -62,6 +64,10 @@ struct BrowserContentView: View {
             breadcrumbBar
             Divider()
             content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .offset(x: backSwipeOffset)
+                .gesture(backSwipeGesture)
                 // 마지막 줄이 재생 막대에 가리지 않게 합니다.
                 .contentMargins(.bottom, mediaViewModel.music.currentItem == nil ? 0 : 72, for: .scrollContent)
                 .sheet(item: $archiveTarget, onDismiss: refreshAfterExtract) { item in
@@ -77,6 +83,7 @@ struct BrowserContentView: View {
             }
         }
         .task(id: viewModel.currentPath) {
+            viewModel.cancelThumbnailPrefetches()
             viewModel.loadCurrentFolderIfNeeded()
         }
         .searchable(text: $searchText, prompt: "현재 폴더에서 찾기")
@@ -452,6 +459,7 @@ struct BrowserContentView: View {
                     if !group.isCollapsed {
                         ForEach(group.items) { item in
                             itemRow(item)
+                                .onAppear { viewModel.prefetchThumbnails(after: item, in: group.items) }
                         }
                     }
                 } header: {
@@ -477,6 +485,7 @@ struct BrowserContentView: View {
                         if !group.isCollapsed {
                             ForEach(group.items) { item in
                                 itemCell(item, cellSize: cellSize)
+                                    .onAppear { viewModel.prefetchThumbnails(after: item, in: group.items) }
                             }
                         }
                     } header: {

@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import VaultCore
 
 /// 썸네일 JPEG를 메모리와 기기 Caches 폴더에 보관합니다.
 ///
@@ -20,11 +21,15 @@ actor AppThumbnailCache {
     private static let maximumLightBuilds = 12
     /// 동영상과 큰 사진을 동시에 만드는 수의 상한입니다.
     private static let maximumHeavyBuilds = 3
+    /// 뷰어에서 연 사진·동영상을 동시에 만드는 수의 상한입니다.
+    private static let maximumViewerBuilds = 4
     /// 오래 이어질 때의 초당 시작 수입니다. 초당 16장을 넘기면 Google이 1분쯤 계정의 모든 요청을
     /// 거절하므로(PC판 실측), PC 앱과 함께 써도 넘지 않게 잡습니다.
     private static let buildsPerSecond = 8.0
     /// 쉬고 난 뒤 기다리지 않고 바로 시작할 수 있는 수입니다.
     private static let buildBurst = 40.0
+    /// 기기 저장 공간에 두는 썸네일의 상한입니다(기획 기본값 2GB).
+    private static let deviceByteLimit: Int64 = 2 * 1_024 * 1_024 * 1_024
     /// 메모리 캐시 총량 상한(바이트)입니다.
     private static let memoryByteLimit = 48 * 1_024 * 1_024
     /// 만들다 실패한 썸네일을 다시 시도하지 않는 시간(초)입니다.
@@ -34,6 +39,8 @@ actor AppThumbnailCache {
     private let directory: URL
     private let lightLane = BuildLane(limit: AppThumbnailCache.maximumLightBuilds)
     private let heavyLane = BuildLane(limit: AppThumbnailCache.maximumHeavyBuilds)
+    private let viewerLane = BuildLane(limit: AppThumbnailCache.maximumViewerBuilds)
+    private var hasTrimmed = false
     /// 다음 썸네일을 시작해도 되는 시각입니다.
     private var nextBuildTime: TimeInterval = 0
     /// 최근에 실패한 키와 그 시각입니다. 목록을 넘길 때마다 같은 원본을 다시
@@ -43,7 +50,14 @@ actor AppThumbnailCache {
     /// 한 번만 내려받고 결과를 나눠 씁니다(이슈 #12).
     private var inFlight: [String: InFlightBuild] = [:]
 
-    /// 동영상이 사진을 막지 않도록 줄을 나눕니다. 이 actor 안에서만 씁니다.
+    /// 느린 것이 빠른 것을 막지 않도록 나눈 줄입니다.
+    enum Lane {
+        case light
+        case heavy
+        case viewer
+    }
+
+    /// 줄 하나의 상태입니다. 이 actor 안에서만 씁니다.
     private final class BuildLane {
         let limit: Int
         var running = 0
@@ -65,6 +79,20 @@ actor AppThumbnailCache {
         cache.totalCostLimit = Self.memoryByteLimit
         memory = cache
         self.directory = directory ?? Self.defaultDirectory()
+    }
+
+    static func key(for item: VaultBrowserItem, pixelSize: Int) -> String {
+        key(itemID: item.id, size: item.size, modifiedAt: item.modifiedAt, pixelSize: pixelSize)
+    }
+
+    /// 이미 만들어 둔 것 중 가장 선명한 썸네일입니다. 없으면 만들지 않고 `nil`을 돌려줍니다.
+    func sharpestCachedThumbnail(for item: VaultBrowserItem) -> Data? {
+        for size in ThumbnailRenditionSize.allCases.reversed() {
+            if let data = cachedData(forKey: Self.key(for: item, pixelSize: size.pixelSize)) {
+                return data
+            }
+        }
+        return nil
     }
 
     /// 캐시 키입니다. 항목이 바뀌면(크기·수정 시각) 다른 키가 됩니다.
@@ -90,7 +118,7 @@ actor AppThumbnailCache {
     /// 최근에 실패한 키는 `failureRetryInterval` 동안 만들지 않고 `nil`을 돌려줍니다.
     func thumbnail(
         forKey key: String,
-        isHeavy: Bool = false,
+        lane: Lane = .light,
         make: @escaping @Sendable () async throws -> Data?
     ) async throws -> Data? {
         if let cached = cachedData(forKey: key) {
@@ -110,7 +138,7 @@ actor AppThumbnailCache {
                 defer { removeBuild(forKey: key, id: id) }
                 return try await buildThumbnail(
                     forKey: key,
-                    lane: isHeavy ? heavyLane : lightLane,
+                    lane: buildLane(for: lane),
                     make: make
                 )
             }
@@ -121,6 +149,14 @@ actor AppThumbnailCache {
             try await build.task.value
         } onCancel: {
             Task { await self.cancelWaiting(forKey: key, id: build.id) }
+        }
+    }
+
+    private func buildLane(for lane: Lane) -> BuildLane {
+        switch lane {
+        case .light: lightLane
+        case .heavy: heavyLane
+        case .viewer: viewerLane
         }
     }
 
@@ -189,7 +225,7 @@ actor AppThumbnailCache {
 
     // MARK: - 저장소
 
-    private func cachedData(forKey key: String) -> Data? {
+    func cachedData(forKey key: String) -> Data? {
         if let cached = memory.object(forKey: key as NSString) {
             return cached as Data
         }
@@ -200,7 +236,8 @@ actor AppThumbnailCache {
         return data
     }
 
-    private func store(_ data: Data, forKey key: String) {
+    func store(_ data: Data, forKey key: String) {
+        trimOncePerLaunch()
         memory.setObject(data as NSData, forKey: key as NSString, cost: data.count)
         // 디스크에 못 써도 메모리 캐시로 동작하므로 실패는 넘어갑니다.
         try? FileManager.default.createDirectory(
@@ -211,6 +248,15 @@ actor AppThumbnailCache {
             to: fileURL(forKey: key),
             options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
         )
+    }
+
+    private func trimOncePerLaunch() {
+        guard !hasTrimmed else { return }
+        hasTrimmed = true
+        let directory = directory
+        Task.detached(priority: .background) {
+            Self.trim(directory: directory, toByteCount: Self.deviceByteLimit)
+        }
     }
 
     private func fileURL(forKey key: String) -> URL {
@@ -252,6 +298,37 @@ actor AppThumbnailCache {
         nextBuildTime = start + 1 / Self.buildsPerSecond
         if start > now {
             try await Task.sleep(for: .seconds(start - now))
+        }
+    }
+}
+
+extension AppThumbnailCache {
+    private struct StoredFile {
+        let url: URL
+        let size: Int64
+        let date: Date
+    }
+
+    /// 상한을 넘으면 먼저 만든 것부터 상한의 90%까지 지웁니다.
+    static func trim(directory: URL, toByteCount limit: Int64) {
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
+        let files = ((try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: Array(keys)
+        )) ?? []).compactMap { url in
+            (try? url.resourceValues(forKeys: keys)).map { values in
+                StoredFile(
+                    url: url,
+                    size: Int64(values.fileSize ?? 0),
+                    date: values.contentModificationDate ?? .distantPast
+                )
+            }
+        }
+        var total = files.reduce(0) { $0 + $1.size }
+        guard total > limit else { return }
+        for file in files.sorted(by: { $0.date < $1.date }) where total > limit / 10 * 9 {
+            try? FileManager.default.removeItem(at: file.url)
+            total -= file.size
         }
     }
 }

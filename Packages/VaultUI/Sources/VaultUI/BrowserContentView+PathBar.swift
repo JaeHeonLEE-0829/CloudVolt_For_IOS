@@ -30,6 +30,29 @@ extension BrowserContentView {
         }
     }
 
+    /// 사이드바가 있는 넓은 화면과 선택 모드(끌어서 범위 선택)에서는 쓰지 않습니다.
+    var backSwipeGesture: BackSwipeGesture {
+        BackSwipeGesture(
+            isEnabled: horizontalSizeClass == .compact
+                && viewModel.history.canGoBack
+                && !viewModel.selection.isSelectionMode,
+            startsAtEdge: viewModel.preferences.viewMode == .list,
+            onMove: { backSwipeOffset = $0 },
+            onEnd: { goesBack, width in
+                guard goesBack else {
+                    withAnimation(.easeOut(duration: 0.2)) { backSwipeOffset = 0 }
+                    return
+                }
+                withAnimation(.easeOut(duration: 0.15)) {
+                    backSwipeOffset = width
+                } completion: {
+                    viewModel.goBack()
+                    backSwipeOffset = 0
+                }
+            }
+        )
+    }
+
     /// 손가락으로 누르기 쉽게 44pt를 확보합니다(이슈 #23).
     private func navigationButton(
         _ title: String,

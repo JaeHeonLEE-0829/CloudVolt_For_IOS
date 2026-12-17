@@ -28,7 +28,13 @@ public struct MediaActions: Sendable {
     /// 저장 위치의 표시 이름을 돌려주고, 취소했으면 `nil`을 돌려줍니다.
     public var download: (@Sendable (_ item: VaultBrowserItem) async throws -> String?)?
     /// 공유 시트로 내보낼 원본 파일을 기기에 만듭니다(선택). 없으면 사진·동영상의 공유 버튼을 숨깁니다.
-    public var exportFile: (@Sendable (_ item: VaultBrowserItem) async throws -> URL)?
+    /// `onProgress`에는 0...1 진행률을 알립니다.
+    public var exportFile: (@Sendable (
+        _ item: VaultBrowserItem,
+        _ onProgress: @escaping @Sendable (Double) async -> Void
+    ) async throws -> URL)?
+    /// 이미 기기에 있는 썸네일 중 가장 선명한 것입니다(선택). 내려받지 않습니다.
+    public var cachedThumbnailData: (@Sendable (_ item: VaultBrowserItem) async -> Data?)?
     /// 사진 원본 데이터입니다(선택). GIF 재생과 확대에 씁니다. 너무 크면 `nil`입니다.
     public var originalImageData: (@Sendable (_ item: VaultBrowserItem) async throws -> Data?)?
     /// 공유 시트(`ShareLink`)와 QuickLook에 쓸 로컬 파일 URL을 돌려줍니다.
@@ -125,6 +131,8 @@ public final class MediaViewModel {
     public internal(set) var isSavingToPhotos = false
     /// 공유할 원본 파일을 만드는 중인지 여부입니다.
     public internal(set) var isPreparingShare = false
+    /// 공유할 파일을 만든 정도(0...1)입니다.
+    public internal(set) var shareProgress: Double = 0
     /// 텍스트 뷰어 내용입니다.
     public private(set) var textContent: String?
     /// PDF 뷰어 데이터입니다.
@@ -361,15 +369,22 @@ public final class MediaViewModel {
         try? await actions.thumbnailData(item, renditionPixelSize)
     }
 
+    /// 목록에서 본 썸네일입니다. 큰 미리보기가 올 때까지 먼저 보여 줍니다.
+    func cachedThumbnailData(for item: VaultBrowserItem) async -> Data? {
+        await actions.cachedThumbnailData?(item)
+    }
+
     /// 사진을 보는 동안 앞뒤 장을 미리 받아 넘기자마자 보이게 합니다. 동영상은 앞부분도 받습니다.
     ///
     /// 동영상을 볼 때는 지금 재생이 느려지지 않도록 받지 않습니다.
     public func preloadNeighbors() async {
         guard currentItem?.kind == .image else { return }
-        for index in [gallery.index + 1, gallery.index - 1] where items.indices.contains(index) {
-            guard !Task.isCancelled else { return }
-            if items[index].kind == .image || items[index].kind == .video {
-                _ = await thumbnailData(for: items[index])
+        await withTaskGroup(of: Void.self) { group in
+            for offset in [1, -1, 2] where items.indices.contains(gallery.index + offset) {
+                let item = items[gallery.index + offset]
+                if item.kind == .image || item.kind == .video {
+                    group.addTask { _ = await self.thumbnailData(for: item) }
+                }
             }
         }
     }

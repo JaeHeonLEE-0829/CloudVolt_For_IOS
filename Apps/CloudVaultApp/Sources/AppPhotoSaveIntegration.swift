@@ -50,12 +50,16 @@ extension AppServiceIntegration {
 
     /// 사진·동영상 원본을 공유 시트에 넘길 임시 파일로 만듭니다. 공유가 끝나면 화면이 지우고,
     /// 남더라도 다음 저장·공유나 로그아웃 때 지웁니다.
-    func exportItemForSharing(_ item: VaultBrowserItem) async throws -> URL {
+    func exportItemForSharing(
+        _ item: VaultBrowserItem,
+        onProgress: @Sendable (Double) async -> Void
+    ) async throws -> URL {
         do {
             return try await Self.writePhotoExportFile(
                 provider: mediaProvider(),
                 itemID: item.id,
-                fileName: item.name
+                fileName: item.name,
+                onProgress: onProgress
             )
         } catch {
             if !(error is CancellationError) {
@@ -108,7 +112,8 @@ extension AppServiceIntegration {
     nonisolated static func writePhotoExportFile(
         provider: any MediaDataProvider,
         itemID: String,
-        fileName: String
+        fileName: String,
+        onProgress: @Sendable (Double) async -> Void = { _ in }
     ) async throws -> URL {
         let plainSize = try await provider.plainSize(itemID: itemID)
         guard plainSize > 0 else {
@@ -136,50 +141,14 @@ extension AppServiceIntegration {
                 provider: provider,
                 itemID: itemID,
                 plainSize: plainSize,
-                destination: destination
+                destination: destination,
+                onProgress: onProgress
             )
         } catch {
             removePhotoExportFiles()
             throw error
         }
         return destination
-    }
-
-    /// 평문을 구간 단위로 읽어 `destination`에 씁니다. 끝까지 못 읽으면 실패입니다.
-    nonisolated static func writePlainFile(
-        provider: any MediaDataProvider,
-        itemID: String,
-        plainSize: Int64,
-        destination: URL,
-        protection: FileProtectionType = .complete,
-        onProgress: @Sendable (Double) async -> Void = { _ in }
-    ) async throws {
-        let created = FileManager.default.createFile(
-            atPath: destination.path,
-            contents: nil,
-            attributes: [.protectionKey: protection]
-        )
-        guard created else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        let handle = try FileHandle(forWritingTo: destination)
-        defer { try? handle.close() }
-        var offset: Int64 = 0
-        while offset < plainSize {
-            try Task.checkCancellation()
-            let end = min(offset + MediaViewerLimits.readChunkByteCount, plainSize)
-            let chunk = try await provider.readPlainRange(itemID: itemID, range: offset ..< end)
-            guard !chunk.isEmpty else {
-                break
-            }
-            try handle.write(contentsOf: chunk)
-            offset += Int64(chunk.count)
-            await onProgress(Double(offset) / Double(plainSize))
-        }
-        // 잘린 파일을 사진 앱에 넣지 않습니다.
-        guard offset == plainSize else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
     }
 
     /// 임시 폴더가 있는 볼륨의 여유 공간입니다. 알 수 없으면 `nil`입니다.

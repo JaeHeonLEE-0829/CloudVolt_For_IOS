@@ -49,7 +49,7 @@ final class AppThumbnailCacheTests: XCTestCase {
         let cache = AppThumbnailCache(directory: directory)
         let videos = (0 ..< 5).map { index in
             Task {
-                try await cache.thumbnail(forKey: "video-\(index)", isHeavy: true) {
+                try await cache.thumbnail(forKey: "video-\(index)", lane: .heavy) {
                     try await Task.sleep(for: .seconds(60))
                     return Data([1])
                 }
@@ -75,5 +75,28 @@ final class AppThumbnailCacheTests: XCTestCase {
         XCTAssertLessThan(first, .seconds(1))
         let second = try await buildPhotos(30 ..< 50)
         XCTAssertGreaterThan(second, .seconds(1))
+    }
+
+    func testTrimDeletesOldestFirst() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for index in 0 ..< 4 {
+            let url = directory.appendingPathComponent("\(index).jpg")
+            try Data(count: 100).write(to: url)
+            try FileManager.default.setAttributes(
+                [.modificationDate: Date(timeIntervalSince1970: Double(index))],
+                ofItemAtPath: url.path
+            )
+        }
+
+        AppThumbnailCache.trim(directory: directory, toByteCount: 400)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path).count, 4)
+        AppThumbnailCache.trim(directory: directory, toByteCount: 300)
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted(),
+            ["2.jpg", "3.jpg"]
+        )
     }
 }
