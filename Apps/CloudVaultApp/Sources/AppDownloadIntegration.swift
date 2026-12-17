@@ -42,11 +42,8 @@ extension AppServiceIntegration {
                 candidates += try await listing.descendants(of: folder)
             }
         }
-        let location = VaultDownloadPlanner.location(
-            of: folder.path,
-            documentsPath: documents.path,
-            deviceName: UIDevice.current.model
-        )
+        let device = UIDevice.current.model
+        let location = VaultDownloadPlanner.location(of: folder.path, documentsPath: documents.path, deviceName: device)
         var plan = VaultDownloadPlanner.plan(
             roots: roots,
             candidates: candidates,
