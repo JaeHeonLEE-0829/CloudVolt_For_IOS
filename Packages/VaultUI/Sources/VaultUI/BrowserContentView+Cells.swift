@@ -7,6 +7,8 @@ extension BrowserContentView {
     func itemCell(_ item: VaultBrowserItem, cellSize: Double) -> some View {
         VStack(spacing: 8) {
             folderTileOrIcon(item, cellSize: cellSize)
+                // 그림이 늦게 도착해도 줄 높이가 바뀌지 않아야 스크롤 위치가 밀리지 않습니다.
+                .frame(width: cellSize, height: cellSize)
                 // 선택 표시는 그림 위에 겹쳐, 고를 때 줄이 밀리지 않게 합니다.
                 .overlay(alignment: .topTrailing) {
                     if viewModel.selection.isSelectionMode {
@@ -20,7 +22,7 @@ extension BrowserContentView {
                 }
             Text(item.name)
                 .font(.caption)
-                .lineLimit(2)
+                .lineLimit(2, reservesSpace: true)
                 .multilineTextAlignment(.center)
             HStack(spacing: 4) {
                 if viewModel.recentDownload(for: item) != nil {
