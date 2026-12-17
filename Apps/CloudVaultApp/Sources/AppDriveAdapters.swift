@@ -74,6 +74,12 @@ actor DriveMediaDataProvider: MediaDataProvider {
         return plain.subdata(in: inBlockOffset ..< inBlockOffset + length)
     }
 
+    /// 작은 파일을 요청 하나로 받아 통째로 복호화합니다. 크기를 먼저 묻지 않아 왕복이 한 번 줄고,
+    /// actor 밖에서 돌아 여러 장을 동시에 풉니다.
+    nonisolated func readWholeFile(itemID: String) async throws -> Data {
+        try await crypt.decrypt(client.downloadWhole(fileID: itemID))
+    }
+
     /// 파일 헤더와 암호문 구간을 내려받습니다.
     private func downloadCipher(
         itemID: String,

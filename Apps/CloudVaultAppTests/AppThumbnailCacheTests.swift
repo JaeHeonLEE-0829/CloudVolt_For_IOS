@@ -40,4 +40,40 @@ final class AppThumbnailCacheTests: XCTestCase {
         let buildCount = await counter.value
         XCTAssertEqual(buildCount, 1)
     }
+
+    /// 느린 동영상이 자리를 다 차지해도 작은 사진은 바로 만들고, 한꺼번에 몰리면 속도를 늦춥니다.
+    func testSlowVideosDoNotBlockPhotosAndBurstIsLimited() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = AppThumbnailCache(directory: directory)
+        let videos = (0 ..< 5).map { index in
+            Task {
+                try await cache.thumbnail(forKey: "video-\(index)", isHeavy: true) {
+                    try await Task.sleep(for: .seconds(60))
+                    return Data([1])
+                }
+            }
+        }
+        defer { videos.forEach { $0.cancel() } }
+        try await Task.sleep(for: .milliseconds(200))
+
+        func buildPhotos(_ range: Range<Int>) async throws -> Duration {
+            try await ContinuousClock().measure {
+                try await withThrowingTaskGroup(of: Void.self) { group in
+                    for index in range {
+                        group.addTask {
+                            _ = try await cache.thumbnail(forKey: "photo-\(index)") { Data([2]) }
+                        }
+                    }
+                    try await group.waitForAll()
+                }
+            }
+        }
+
+        let first = try await buildPhotos(0 ..< 30)
+        XCTAssertLessThan(first, .seconds(1))
+        let second = try await buildPhotos(30 ..< 50)
+        XCTAssertGreaterThan(second, .seconds(1))
+    }
 }

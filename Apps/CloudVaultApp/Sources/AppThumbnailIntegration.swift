@@ -31,7 +31,8 @@ extension AppServiceIntegration {
             pixelSize: renditionPixelSize
         )
         do {
-            return try await AppThumbnailCache.shared.thumbnail(forKey: key) { [weak self] in
+            let isHeavy = item.kind == .video || item.size > AppThumbnailCache.lightSourceByteLimit
+            return try await AppThumbnailCache.shared.thumbnail(forKey: key, isHeavy: isHeavy) { [weak self] in
                 guard let self else {
                     return nil
                 }
@@ -66,7 +67,6 @@ extension AppServiceIntegration {
             return try await Self.makeImageThumbnail(
                 provider: provider,
                 itemID: item.id,
-                plainSize: plainSize,
                 maxPixelSize: renditionPixelSize
             )
         case .video:
@@ -127,14 +127,13 @@ extension AppServiceIntegration {
 extension AppServiceIntegration {
     /// 원본을 읽고 줄이는 일을 메인 스레드 밖에서 합니다. 목록에서 사진 여러
     /// 장의 썸네일을 한꺼번에 만들 때 화면이 멈추지 않게 하기 위해서입니다.
-    /// 구간을 나눠 읽으므로 행이 화면에서 사라지면 남은 구간은 받지 않습니다.
+    /// 행이 화면에서 사라지면 받던 것도 바로 멈춥니다.
     nonisolated static func makeImageThumbnail(
         provider: DriveMediaDataProvider,
         itemID: String,
-        plainSize: Int64,
         maxPixelSize: Int
     ) async throws -> Data {
-        let data = try await readPlain(provider: provider, itemID: itemID, byteCount: plainSize)
+        let data = try await provider.readWholeFile(itemID: itemID)
         try Task.checkCancellation()
         return try ThumbnailImageGenerator.makeThumbnail(data: data, maxPixelSize: maxPixelSize)
     }

@@ -90,6 +90,16 @@ private func jsonBody(of request: DriveHTTPRequest) -> [String: Any] {
 }
 
 final class DriveClientTests: XCTestCase {
+    func testDownloadWholeIsOneCancellableRequestWithoutRange() async throws {
+        let transport = MockTransport(responses: [DriveHTTPResponse(statusCode: 200, body: Data([7, 8]))])
+        _ = try await makeClient(transport).downloadWhole(fileID: "file-1")
+        XCTAssertEqual(transport.requests.count, 1)
+        let request = try XCTUnwrap(transport.requests.first)
+        XCTAssertTrue(request.stopsWhenCancelled)
+        XCTAssertNil(request.header(forField: "Range"))
+        XCTAssertEqual(queryItems(of: request)["alt"], "media")
+    }
+
     func testDefaultConfigurationUsesVaultFolder() {
         let configuration = DriveClientConfiguration()
         XCTAssertEqual(configuration.vaultFolderName, "vault")

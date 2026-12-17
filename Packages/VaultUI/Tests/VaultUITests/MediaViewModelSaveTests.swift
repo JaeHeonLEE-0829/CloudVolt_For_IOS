@@ -43,6 +43,32 @@ final class MediaViewModelSaveTests: XCTestCase {
         XCTAssertFalse(viewModel.isSavingToPhotos)
     }
 
+    func testPrepareShareFileDeletesFileWhenViewerClosedMeanwhile() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data([1]).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var actions = MediaActions.mock
+        actions.exportFile = { _ in
+            try await Task.sleep(for: .milliseconds(200))
+            return url
+        }
+        let viewModel = MediaViewModel(actions: actions)
+        let item = photo
+
+        viewModel.open(item: item, in: [item])
+        let shared = await viewModel.prepareShareFile()
+        XCTAssertEqual(shared, url)
+
+        async let closedMeanwhile = viewModel.prepareShareFile()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(viewModel.isPreparingShare)
+        viewModel.close()
+        let result = await closedMeanwhile
+        XCTAssertNil(result)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertFalse(viewModel.isPreparingShare)
+    }
+
     func testSaveToPhotosWithoutItemSavesNothing() async {
         let viewModel = MediaViewModel(actions: MediaActions(saveToPhotos: { _ in }))
 

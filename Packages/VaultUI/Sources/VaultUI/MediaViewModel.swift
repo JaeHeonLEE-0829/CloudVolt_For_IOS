@@ -27,6 +27,8 @@ public struct MediaActions: Sendable {
     /// 파일을 기기로 내려받는 전송을 시작합니다(선택). 없으면 버튼을 숨깁니다.
     /// 저장 위치의 표시 이름을 돌려주고, 취소했으면 `nil`을 돌려줍니다.
     public var download: (@Sendable (_ item: VaultBrowserItem) async throws -> String?)?
+    /// 공유 시트로 내보낼 원본 파일을 기기에 만듭니다(선택). 없으면 사진·동영상의 공유 버튼을 숨깁니다.
+    public var exportFile: (@Sendable (_ item: VaultBrowserItem) async throws -> URL)?
     /// 사진 원본 데이터입니다(선택). GIF 재생과 확대에 씁니다. 너무 크면 `nil`입니다.
     public var originalImageData: (@Sendable (_ item: VaultBrowserItem) async throws -> Data?)?
     /// 공유 시트(`ShareLink`)와 QuickLook에 쓸 로컬 파일 URL을 돌려줍니다.
@@ -116,11 +118,13 @@ public final class MediaViewModel {
     /// 이어보기 위치 저장소입니다.
     public private(set) var resumeStore = PlaybackResumeStore()
     /// 사용자에게 그대로 보여줄 수 있는 한국어 오류입니다.
-    public private(set) var errorMessage: String?
+    public internal(set) var errorMessage: String?
     /// 현재 항목 내용을 불러오는 중인지 여부입니다.
     public private(set) var isLoading = false
     /// 사진 앱에 저장하는 중인지 여부입니다. 큰 동영상은 몇 분이 걸릴 수 있습니다.
-    public private(set) var isSavingToPhotos = false
+    public internal(set) var isSavingToPhotos = false
+    /// 공유할 원본 파일을 만드는 중인지 여부입니다.
+    public internal(set) var isPreparingShare = false
     /// 텍스트 뷰어 내용입니다.
     public private(set) var textContent: String?
     /// PDF 뷰어 데이터입니다.
@@ -393,31 +397,6 @@ public final class MediaViewModel {
         }
     }
 
-    /// 현재 사진·동영상을 사진 앱에 저장합니다.
-    ///
-    /// 실제로 저장됐을 때만 `true`를 돌려줍니다. 화면은 이 값으로만 "저장했어요"를
-    /// 띄워야 합니다. 저장이 도는 동안 다시 누른 요청은 무시합니다.
-    @discardableResult
-    public func saveToPhotos() async -> Bool {
-        guard let item = currentItem, !isSavingToPhotos else {
-            return false
-        }
-        isSavingToPhotos = true
-        defer { isSavingToPhotos = false }
-        do {
-            try await actions.saveToPhotos(item)
-            return true
-        } catch is CancellationError {
-            return false
-        } catch {
-            errorMessage = Self.userMessage(
-                for: error,
-                fallback: "사진 앱에 저장하지 못했어요. 사진 접근 권한을 확인해 주세요."
-            )
-            return false
-        }
-    }
-
     public var canDownload: Bool {
         actions.download != nil
     }
@@ -437,7 +416,7 @@ public final class MediaViewModel {
     }
 
     /// 어댑터가 문구를 지정한 오류면 그 문구를, 아니면 일반 문구를 씁니다.
-    private static func userMessage(for error: Error, fallback: String) -> String {
+    static func userMessage(for error: Error, fallback: String) -> String {
         (error as? MediaActionUserError)?.message ?? fallback
     }
 
