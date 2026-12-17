@@ -379,13 +379,12 @@ public final class MediaViewModel {
     /// 동영상을 볼 때는 지금 재생이 느려지지 않도록 받지 않습니다.
     public func preloadNeighbors() async {
         guard currentItem?.kind == .image else { return }
-        let nearby = [gallery.index + 1, gallery.index - 1, gallery.index + 2]
-            .filter(items.indices.contains)
-            .map { items[$0] }
-            .filter { $0.kind == .image || $0.kind == .video }
         await withTaskGroup(of: Void.self) { group in
-            for item in nearby {
-                group.addTask { _ = await self.thumbnailData(for: item) }
+            for offset in [1, -1, 2] where items.indices.contains(gallery.index + offset) {
+                let item = items[gallery.index + offset]
+                if item.kind == .image || item.kind == .video {
+                    group.addTask { _ = await self.thumbnailData(for: item) }
+                }
             }
         }
     }
