@@ -11,7 +11,6 @@ public struct VaultBrowserRootView: View {
     @State private var mediaViewModel: MediaViewModel
     @State private var safetyViewModel: SafetyViewModel
     @State private var selectedTab: BrowserTab = .vault
-    @State private var showsInspector = false
     @State private var showsMusic = false
 
     /// 재생 캐시 설정 화면에 넘길 실제 저장소 경계입니다.
@@ -114,7 +113,6 @@ public struct VaultBrowserRootView: View {
         BrowserContentView(
             viewModel: viewModel,
             mediaViewModel: mediaViewModel,
-            showsInspector: $showsInspector,
             activeTransferCount: transferViewModel.hasActiveTransfers ? transferViewModel.remainingItemCount : 0,
             onSearch: { selectedTab = .search },
             onShowTransfers: { selectedTab = .transfers },
@@ -202,13 +200,8 @@ public struct VaultBrowserRootView: View {
             }
             .navigationTitle("CloudVault")
         } detail: {
-            // 좁은 칸으로 분류되면 아이폰용 속성 시트가 함께 열립니다.
             tabContent(selectedTab)
                 .environment(\.horizontalSizeClass, .regular)
-        }
-        .inspector(isPresented: $showsInspector) {
-            BrowserInspectorPanel(viewModel: viewModel, isPresented: $showsInspector)
-                .inspectorColumnWidth(min: 240, ideal: 300, max: 420)
         }
     }
 }
@@ -228,24 +221,7 @@ struct BrowserPlaceholderView: View {
     }
 }
 
-/// 닫기 버튼이 있는 속성 화면입니다. iPhone은 시트로, iPad는 오른쪽 칸으로 띄웁니다.
-struct BrowserInspectorPanel: View {
-    let viewModel: BrowserViewModel
-    @Binding var isPresented: Bool
-
-    var body: some View {
-        NavigationStack {
-            BrowserInspectorView(viewModel: viewModel)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("닫기") { isPresented = false }
-                    }
-                }
-        }
-    }
-}
-
-/// 속성 시트/인스펙터입니다. 선택 항목 수, 하위 포함 총
+/// 속성 시트입니다. 선택 항목 수, 하위 포함 총
 /// 파일·폴더·바이트, 종류별 분포, 색인 기준 시각과 항목별
 /// 최근 다운로드 위치를 보여줍니다. (PRD 5.2)
 struct BrowserInspectorView: View {
