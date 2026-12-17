@@ -333,7 +333,8 @@ struct BrowserContentView: View {
             .onPreferenceChange(BrowserItemFramePreferenceKey.self) { frames in
                 itemFrames.frames = frames
             }
-            .simultaneousGesture(dragSelectionGesture)
+            // 평소에도 켜 두면 빠르게 쓸 때 뒤로 쓸기를 가로챕니다.
+            .simultaneousGesture(dragSelectionGesture, isEnabled: viewModel.selection.isSelectionMode)
             .onChange(of: isDragging) { _, dragging in
                 if !dragging {
                     dragStart = nil
