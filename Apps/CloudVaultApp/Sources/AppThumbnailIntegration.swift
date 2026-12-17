@@ -24,6 +24,10 @@ extension AppServiceIntegration {
         if item.kind != .image, item.kind != .video {
             return nil
         }
+        // 사진을 풀다가 꺼지는 것일 수 있어 안전 모드에서는 아이콘만 보여 줍니다.
+        if AppRecovery.shared.isSafeMode {
+            return nil
+        }
         let cache = AppThumbnailCache.shared
         let key = AppThumbnailCache.key(for: item, pixelSize: renditionPixelSize)
         if let cached = await cache.cachedData(forKey: key) {

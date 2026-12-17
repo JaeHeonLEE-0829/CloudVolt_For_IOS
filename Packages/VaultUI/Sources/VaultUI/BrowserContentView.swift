@@ -281,7 +281,11 @@ struct BrowserContentView: View {
             ContentUnavailableView {
                 Label("불러오지 못했어요", systemImage: "exclamationmark.triangle")
             } description: {
-                Text("이 폴더를 불러오지 못했어요. 연결을 확인하고 다시 시도해 주세요.")
+                Text(
+                    NetworkStatus.shared.isOnline
+                        ? "연결을 확인하고 다시 시도해 주세요."
+                        : "인터넷에 다시 연결되면 저절로 불러와요."
+                )
             } actions: {
                 Button("다시 시도") {
                     Task { await viewModel.refreshCurrentFolder() }

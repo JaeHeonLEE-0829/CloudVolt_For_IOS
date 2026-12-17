@@ -204,6 +204,11 @@ actor AppThumbnailCache {
         }
     }
 
+    /// 메모리가 모자랄 때 비웁니다. 기기에 저장한 것은 그대로라 다시 받지 않습니다.
+    func releaseMemory() {
+        memory.removeAllObjects()
+    }
+
     /// 메모리와 디스크의 썸네일을 모두 지웁니다(로그아웃 시).
     func removeAll() {
         memory.removeAllObjects()

@@ -244,6 +244,7 @@ final class AppServiceIntegration {
         invalidateCaches()
         // 다음에 로그인하는 계정이 이전 보관함의 썸네일을 보지 않도록 지웁니다.
         await AppThumbnailCache.shared.removeAll()
+        try? FileManager.default.removeItem(at: transferQueueURL().appendingPathExtension("damaged"))
         if let firstError {
             throw firstError
         }

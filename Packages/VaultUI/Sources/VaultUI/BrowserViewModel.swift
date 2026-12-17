@@ -230,6 +230,13 @@ public final class BrowserViewModel {
     public internal(set) var hasLoadedLiveItems = false
     /// 폴더별 바로 불러오기 상태입니다(키는 폴더 경로).
     public internal(set) var folderLoadStates: [String: BrowserFolderLoadState] = [:]
+    /// 잠깐의 문제로 실패한 폴더를 저절로 다시 불러온 횟수와 그 간격입니다.
+    @ObservationIgnored
+    var automaticReloadCounts: [String: Int] = [:]
+    @ObservationIgnored
+    var automaticReloadDelays: [Duration] = [.seconds(5), .seconds(20), .seconds(60)]
+    /// 즐겨찾기가 깨져 있어 되살렸다는 안내입니다. 앱을 켤 때 한 번 알립니다.
+    public let recoveryNotice: String?
     /// 로컬 이름 색인 기준 시각입니다. 속성 시트가 함께 표시합니다.
     public internal(set) var indexAsOf: Date?
     /// 항목별 최근 다운로드 위치 기록입니다. 기기 로컬 메타데이터입니다.
@@ -291,7 +298,9 @@ public final class BrowserViewModel {
         // 명시 값이 없으면 저장된 설정을 복원합니다(이슈 #27).
         self.preferences = preferences ?? .restoredFromStorage(if: persistsPreferences)
         selection = BrowserSelection()
-        self.favorites = favorites ?? .restoredFromStorage(if: persistsPreferences)
+        let stored = FavoritesEngine.restoredFromStorage(if: persistsPreferences)
+        self.favorites = favorites ?? stored.value ?? FavoritesEngine()
+        recoveryNotice = stored.wasDamaged ? "저장된 즐겨찾기가 깨져 있어 마지막으로 잘 열렸던 상태로 되돌렸어요." : nil
         favoritePreferences = .restoredFromStorage(if: persistsPreferences, key: Self.favoritePreferencesKey)
         pendingDeletions = PendingDeletionManager()
         self.deleteUndoDuration = deleteUndoDuration
@@ -317,12 +326,6 @@ public final class BrowserViewModel {
 
     public var breadcrumbs: [BreadcrumbSegment] {
         BreadcrumbSegment.trail(for: currentPath)
-    }
-
-    public var folderTree: [VaultBrowserItem] {
-        allItems
-            .filter(\.isDirectory)
-            .sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
     }
 
     public var selectedItems: [VaultBrowserItem] {
@@ -524,6 +527,8 @@ extension BrowserDisplayPreferences {
 
 extension FavoritesEngine {
     private static let storageKey = "browser.favorites"
+    private static let backupKey = "browser.favorites.backup"
+    private static let damagedKey = "browser.favorites.damaged"
 
     /// 기기 로컬(UserDefaults)에 저장합니다. `enabled`가 `false`이면
     /// (테스트·미리보기) 아무것도 하지 않습니다.
@@ -533,14 +538,31 @@ extension FavoritesEngine {
         }
     }
 
-    /// 기기 로컬에 저장된 즐겨찾기를 복원합니다. 없으면 비어 있습니다.
-    static func restoredFromStorage(if enabled: Bool) -> FavoritesEngine {
-        guard enabled,
-              let data = UserDefaults.standard.data(forKey: storageKey),
-              let document = try? JSONDecoder().decode(FavoritesDocument.self, from: data)
-        else {
-            return FavoritesEngine()
+    /// 기기 로컬에 저장된 즐겨찾기를 복원합니다. 깨져 있으면 지난번에 잘 읽힌 사본을 씁니다.
+    static func restoredFromStorage(if enabled: Bool) -> HealedState<FavoritesEngine> {
+        guard enabled else {
+            return HealedState()
         }
-        return FavoritesEngine(document: document)
+        let defaults = UserDefaults.standard
+        let stored = loadHealing(
+            FavoritesDocument.self,
+            current: defaults.data(forKey: storageKey),
+            backup: defaults.data(forKey: backupKey),
+            saveBackup: { defaults.set($0, forKey: backupKey) },
+            keepDamaged: { defaults.set($0, forKey: damagedKey) }
+        )
+        let engine = FavoritesEngine(document: stored.value ?? FavoritesDocument())
+        if stored.wasDamaged {
+            engine.saveToStorage(if: true)
+        }
+        return HealedState(value: engine, wasDamaged: stored.wasDamaged)
+    }
+
+    /// 로그아웃하면 이전 계정의 사본도 남기지 않습니다.
+    static func forgetStoredCopies(if enabled: Bool) {
+        if enabled {
+            UserDefaults.standard.removeObject(forKey: backupKey)
+            UserDefaults.standard.removeObject(forKey: damagedKey)
+        }
     }
 }

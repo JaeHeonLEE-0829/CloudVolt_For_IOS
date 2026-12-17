@@ -191,6 +191,9 @@ struct CloudVaultRootView: View {
                     presentation.showsSafety = true
                 }
             }
+            if let notice = browserViewModel.recoveryNotice {
+                AppRecovery.shared.report(notice)
+            }
             await extensionIntegration.restoreOnLaunch()
             await fallBackToSetupIfCredentialsMissing()
             await safetyIntegration.checkShareQueueHandoff()
@@ -212,6 +215,17 @@ struct CloudVaultRootView: View {
                 // 이전 계정의 탐색기 목록도 비웁니다.
                 presentation.showsSafety = false
                 browserViewModel.clearItems()
+            }
+        }
+        .alert("저절로 고친 것이 있어요", isPresented: recoveryNoticePresented) {
+            Button("확인") { AppRecovery.shared.dismissNotice() }
+        } message: {
+            Text(AppRecovery.shared.notice ?? "")
+        }
+        .onChange(of: NetworkStatus.shared.isOnline) { _, isOnline in
+            if isOnline, extensionIntegration.isAuthenticated {
+                services.syncIndexInBackground()
+                Task { await safetyIntegration.checkShareQueueHandoff() }
             }
         }
         .onChange(of: browserViewModel.publishableFolderPaths) { _, folderPaths in
@@ -242,6 +256,23 @@ struct CloudVaultRootView: View {
         }
     }
 
+    private var recoveryNoticePresented: Binding<Bool> {
+        Binding(
+            get: { AppRecovery.shared.notice != nil },
+            set: { if !$0 { AppRecovery.shared.dismissNotice() } }
+        )
+    }
+
+    /// 쉬던 작업을 다시 시작합니다.
+    private func leaveSafeMode() {
+        AppRecovery.shared.leaveSafeMode()
+        services.syncIndexInBackground()
+        Task {
+            await transferViewModel.resumeAll()
+            await browserViewModel.refreshItems()
+        }
+    }
+
     @ViewBuilder
     private var mainContent: some View {
         if extensionIntegration.isAuthenticated {
@@ -256,7 +287,12 @@ struct CloudVaultRootView: View {
             )
             .environment(\.fallbackVideoPlayer, .vlc)
             .overlay(alignment: .top) {
-                pendingShareBanner
+                VStack(spacing: 8) {
+                    if AppRecovery.shared.isSafeMode {
+                        SafeModeBanner(onLeave: leaveSafeMode)
+                    }
+                    pendingShareBanner
+                }
             }
         } else {
             SetupView(

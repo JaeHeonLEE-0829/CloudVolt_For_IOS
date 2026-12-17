@@ -3,9 +3,12 @@ import Foundation
 /// JSON 파일 기반 전송 큐 저장소입니다. 쓰기는 원자적으로 수행됩니다.
 public struct JSONTransferQueueStore: TransferQueueStoring {
     public let fileURL: URL
+    private let onDamaged: @Sendable () -> Void
 
-    public init(fileURL: URL) {
+    /// - Parameter onDamaged: 저장된 큐가 깨져 빈 큐로 시작할 때 부릅니다.
+    public init(fileURL: URL, onDamaged: @escaping @Sendable () -> Void = {}) {
         self.fileURL = fileURL
+        self.onDamaged = onDamaged
     }
 
     public func load() async throws -> TransferQueueSnapshot? {
@@ -16,7 +19,16 @@ public struct JSONTransferQueueStore: TransferQueueStoring {
         guard !data.isEmpty else {
             return nil
         }
-        return try JSONDecoder().decode(TransferQueueSnapshot.self, from: data)
+        do {
+            return try JSONDecoder().decode(TransferQueueSnapshot.self, from: data)
+        } catch {
+            // 옛 큐를 되살리면 이미 올린 파일을 또 올릴 수 있어, 깨진 것은 옆에 두고 새로 시작합니다.
+            let damagedURL = fileURL.appendingPathExtension("damaged")
+            try? FileManager.default.removeItem(at: damagedURL)
+            try FileManager.default.moveItem(at: fileURL, to: damagedURL)
+            onDamaged()
+            return nil
+        }
     }
 
     public func save(_ snapshot: TransferQueueSnapshot) async throws {

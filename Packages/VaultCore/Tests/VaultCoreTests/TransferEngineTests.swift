@@ -454,7 +454,7 @@ final class TransferEnginePersistenceTests: XCTestCase {
             .appendingPathComponent("queue.json")
     }
 
-    func testRestoreTurnsRunningIntoWaitingAndKeepsAskingPaused() async {
+    func testRestoreTurnsRunningIntoWaitingAndKeepsAskingPaused() async throws {
         let storeURL = temporaryStoreURL()
         defer { try? FileManager.default.removeItem(at: storeURL.deletingLastPathComponent()) }
         let store = JSONTransferQueueStore(fileURL: storeURL)
@@ -471,7 +471,7 @@ final class TransferEnginePersistenceTests: XCTestCase {
         ]))
 
         let second = TransferEngine(executor: makeProbeExecutor(probe: probe), store: store, sleeper: instantSleeper)
-        await second.restore()
+        try await second.restore()
         let snapshot = await second.snapshot()
         XCTAssertTrue(snapshot.isPaused)
         XCTAssertEqual(snapshot.perfLevel, .fast)
@@ -496,7 +496,7 @@ final class TransferEnginePersistenceTests: XCTestCase {
 
         let probe = TransferProbe()
         let engine = TransferEngine(executor: makeProbeExecutor(probe: probe), store: store, sleeper: instantSleeper)
-        await engine.restore()
+        try await engine.restore()
         let finished = await waitUntil { await engine.snapshot().batches.first?.state == .done }
         XCTAssertTrue(finished)
         let calls = await probe.callCount(id: "a")

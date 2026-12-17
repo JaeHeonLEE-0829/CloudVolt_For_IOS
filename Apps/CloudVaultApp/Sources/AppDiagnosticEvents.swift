@@ -17,6 +17,7 @@ enum AppDiagnosticEvents {
     static func start() {
         let previous = UserDefaults.standard.string(forKey: runStateKey).flatMap(AppRunState.init(rawValue:))
         setRunState(.launching)
+        AppRecovery.shared.begin()
         if let previous {
             previousRunText = previous.previousRunText
         }
@@ -40,10 +41,12 @@ enum AppDiagnosticEvents {
         }
         observe(UIApplication.didEnterBackgroundNotification) {
             setRunState(.background)
+            AppRecovery.shared.markStable()
             AppActivityLog.log(category: .app, message: "앱이 뒤로 감, \(conditionText())")
         }
         observe(UIApplication.willTerminateNotification) {
             setRunState(.terminated)
+            AppRecovery.shared.markStable()
         }
     }
 
@@ -51,6 +54,7 @@ enum AppDiagnosticEvents {
         observe(UIApplication.didReceiveMemoryWarningNotification) {
             // 메모리 경고는 강제 종료 직전 신호라 사용량과 함께 남깁니다(이슈 #12, #21).
             AppActivityLog.log(category: .app, level: .warning, message: "메모리 경고 받음, \(conditionText())")
+            Task { await AppThumbnailCache.shared.releaseMemory() }
         }
         observe(ProcessInfo.thermalStateDidChangeNotification) {
             AppActivityLog.log(category: .app, level: .warning, message: "발열 상태 바뀜, \(conditionText())")

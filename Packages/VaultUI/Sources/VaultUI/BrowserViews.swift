@@ -62,6 +62,13 @@ public struct VaultBrowserRootView: View {
         .tint(CloudVaultDesignTokens.primaryAccent(for: colorScheme))
         .overlay(alignment: .bottom) {
             VStack(spacing: 8) {
+                if !NetworkStatus.shared.isOnline {
+                    Label("인터넷에 연결되어 있지 않아요", systemImage: "wifi.slash")
+                        .font(.footnote)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.regularMaterial, in: Capsule())
+                }
                 // 전송 탭 밖에서도 진행 상황을 볼 수 있는 미니 바입니다.
                 if selectedTab != .transfers, transferViewModel.miniBarState.isVisible {
                     MiniTransferBar(state: transferViewModel.miniBarState) {
@@ -84,6 +91,11 @@ public struct VaultBrowserRootView: View {
         }
         .animation(.easeInOut(duration: 0.2), value: transferViewModel.miniBarState.isVisible)
         .animation(.easeInOut(duration: 0.2), value: mediaViewModel.music.currentItem == nil)
+        .onChange(of: NetworkStatus.shared.isOnline) { _, isOnline in
+            if isOnline {
+                Task { await viewModel.reloadAfterReconnect() }
+            }
+        }
         .onChange(of: transferViewModel.finishedUploadCount) { old, new in
             if new > old {
                 Task { await viewModel.refreshCurrentFolder() }
