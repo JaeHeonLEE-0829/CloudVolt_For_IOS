@@ -37,7 +37,8 @@ struct BrowserThumbnailView: View {
             #if canImport(UIKit)
                 await load(renditionPixelSize)
                 // 큰 칸에서는 저장된 작은 썸네일을 먼저 보여 주고 선명한 것으로 바꿉니다.
-                let sharp = ThumbnailRenditionSize.fitting(targetPixelSize: Int(size * displayScale)).pixelSize
+                // 1.5배쯤 늘려도 흐려 보이지 않으므로, 뷰어와 같은 큰 그림은 한 줄에 하나일 때만 씁니다.
+                let sharp = ThumbnailRenditionSize.fitting(targetPixelSize: Int(size * displayScale * 0.65)).pixelSize
                 if image != nil, sharp > renditionPixelSize {
                     await load(sharp)
                 }
