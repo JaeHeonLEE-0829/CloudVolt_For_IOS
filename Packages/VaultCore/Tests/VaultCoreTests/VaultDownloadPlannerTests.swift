@@ -57,6 +57,10 @@ final class VaultDownloadPlannerTests: XCTestCase {
         XCTAssertEqual(location(local), ["나의 iPhone › Downloads", local])
         let other = "/private/var/mobile/Containers/Data/Application/C/Documents"
         XCTAssertEqual(location(other), ["Documents", other])
+        XCTAssertEqual(
+            VaultDownloadPlanner.location(of: local, documentsPath: documents, deviceName: "iPad").display,
+            "나의 iPad › Downloads"
+        )
     }
 
     func testOpenPathUsesDownloadedItemAtAppRoot() {

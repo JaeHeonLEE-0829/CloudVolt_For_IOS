@@ -127,15 +127,8 @@ struct BrowserContentView: View {
                 .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: compactInspectorPresented) {
-            NavigationStack {
-                BrowserInspectorView(viewModel: viewModel)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("닫기") { showsInspector = false }
-                        }
-                    }
-            }
-            .presentationDetents([.medium, .large])
+            BrowserInspectorPanel(viewModel: viewModel, isPresented: $showsInspector)
+                .presentationDetents([.medium, .large])
         }
         .onChange(of: mediaViewModel.isPlaying) { _, isPlaying in
             if isPlaying {

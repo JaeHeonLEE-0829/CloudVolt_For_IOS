@@ -64,7 +64,12 @@ public enum VaultDownloadPlanner {
     /// 고른 폴더의 표시 이름과, 나중에 다시 열 때 쓸 경로입니다.
     ///
     /// 앱을 업데이트하면 앱 문서 폴더의 절대 경로가 바뀌므로 그 안은 상대 경로로 남깁니다.
-    public static func location(of path: String, documentsPath: String) -> (display: String, path: String) {
+    /// `deviceName`은 파일 앱의 "나의 iPhone"·"나의 iPad"에 맞춥니다.
+    public static func location(
+        of path: String,
+        documentsPath: String,
+        deviceName: String = "iPhone"
+    ) -> (display: String, path: String) {
         func canonical(_ path: String) -> String {
             let trimmed = path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
             return trimmed.hasPrefix("/private/var/") ? String(trimmed.dropFirst("/private".count)) : trimmed
@@ -76,11 +81,11 @@ public enum VaultDownloadPlanner {
         let documents = canonical(documentsPath)
         if folder == documents || folder.hasPrefix(documents + "/") {
             let relative = folder.dropFirst(documents.count + 1)
-            return (display("나의 iPhone › CloudVault", relative), String(relative))
+            return (display("나의 \(deviceName) › CloudVault", relative), String(relative))
         }
         let roots = [
             ("/Mobile Documents/com~apple~CloudDocs", "iCloud Drive"),
-            ("/File Provider Storage", "나의 iPhone"),
+            ("/File Provider Storage", "나의 \(deviceName)"),
         ]
         for (marker, name) in roots {
             if let range = folder.range(of: marker) {

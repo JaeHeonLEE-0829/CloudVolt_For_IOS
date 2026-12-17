@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import VaultCore
 
 /// 전송 목록의 요약·설정·배치 섹션입니다.
@@ -170,7 +171,7 @@ extension TransferListView {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         // 위치 기록이 없는 배치는 0.2.7이 앱 문서 폴더에 받은 것입니다.
-                        Text(batch.destinationDisplay ?? "나의 iPhone › CloudVault")
+                        Text(batch.destinationDisplay ?? "나의 \(UIDevice.current.model) › CloudVault")
                             .foregroundStyle(.primary)
                     }
                 } icon: {
