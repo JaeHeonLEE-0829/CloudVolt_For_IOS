@@ -25,12 +25,27 @@ struct BrowserFolderTileView: View {
         Group {
             if previews.isEmpty {
                 Image(systemName: folder.kind.systemImage)
-                    .font(.system(size: cellSize * 0.44))
+                    .font(.system(size: cellSize * 0.34))
                     .foregroundStyle(tint)
-                    .frame(width: cellSize * 0.55, height: cellSize * 0.55)
                     .accessibilityHidden(true)
+            } else if previews.count < 4 {
+                // 네 칸을 다 채우지 못하면 빈칸 대신 첫 그림을 표지로 씁니다.
+                thumbnail(previews[0], size: cellSize)
             } else {
                 previewGrid
+            }
+        }
+        .frame(width: cellSize, height: cellSize)
+        .background(CloudVaultDesignTokens.raisedSurface)
+        .clipShape(RoundedRectangle(cornerRadius: BrowserItemIcon.cornerRadius(cellSize)))
+        .overlay(alignment: .bottomLeading) {
+            if !previews.isEmpty {
+                Image(systemName: "folder.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.white)
+                    .shadow(radius: 2)
+                    .padding(8)
+                    .accessibilityHidden(true)
             }
         }
         .task(id: folder.id) {
@@ -40,27 +55,19 @@ struct BrowserFolderTileView: View {
     }
 
     private var previewGrid: some View {
-        let slotSize = cellSize / 2 - 4
-        return LazyVGrid(
-            columns: [GridItem(.fixed(slotSize)), GridItem(.fixed(slotSize))],
-            spacing: 4
-        ) {
-            ForEach(0 ..< 4, id: \.self) { index in
-                if index < previews.count {
-                    BrowserThumbnailView(
-                        viewModel: viewModel,
-                        item: previews[index],
-                        size: slotSize
-                    )
-                    .accessibilityHidden(true)
-                } else {
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(Color.secondary.opacity(0.08))
-                        .frame(width: slotSize, height: slotSize)
-                        .accessibilityHidden(true)
+        let slotSize = (cellSize - 2) / 2
+        return Grid(horizontalSpacing: 2, verticalSpacing: 2) {
+            ForEach([0, 2], id: \.self) { row in
+                GridRow {
+                    thumbnail(previews[row], size: slotSize)
+                    thumbnail(previews[row + 1], size: slotSize)
                 }
             }
         }
-        .accessibilityLabel("\(folder.name) 폴더, 미리보기 \(previews.count)개")
+    }
+
+    private func thumbnail(_ item: VaultBrowserItem, size: Double) -> some View {
+        BrowserThumbnailView(viewModel: viewModel, item: item, size: size, cornerRadius: 0)
+            .accessibilityHidden(true)
     }
 }

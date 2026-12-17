@@ -206,7 +206,7 @@ struct MiniMusicBar: View {
         }
         .buttonStyle(.plain)
         .padding(8)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .background(CloudVaultDesignTokens.raisedSurface, in: RoundedRectangle(cornerRadius: 20))
         .shadow(radius: 6, y: 2)
     }
 

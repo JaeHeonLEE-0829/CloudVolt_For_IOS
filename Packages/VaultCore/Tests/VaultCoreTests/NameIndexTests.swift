@@ -32,6 +32,22 @@ final class NameIndexTests: XCTestCase {
         ]
     }
 
+    func testFileCountCoversOnlyFilesUnderFolder() async throws {
+        let index = try VaultNameIndex(databaseURL: nil)
+        let beforeReady = try await index.fileCount(underFolderPath: "/문서")
+        XCTAssertNil(beforeReady)
+        try await index.rebuild(items: sampleItems + [
+            item("sub", "하위", directory: true, path: "/문서/하위"),
+            item("deep", "깊은.txt", path: "/문서/하위/깊은.txt"),
+            item("similar", "문서2", directory: true),
+            item("other", "다른.txt", path: "/문서2/다른.txt"),
+        ])
+        let documents = try await index.fileCount(underFolderPath: "/문서")
+        XCTAssertEqual(documents, 3)
+        let everything = try await index.fileCount(underFolderPath: "/")
+        XCTAssertEqual(everything, 8)
+    }
+
     func testFTS5KoreanSubstringSearch() async throws {
         let index = try VaultNameIndex(databaseURL: nil)
         // 이 환경의 시스템 SQLite는 FTS5를 포함합니다. 포함하지 않는

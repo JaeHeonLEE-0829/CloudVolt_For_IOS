@@ -56,7 +56,7 @@ public struct SetupView: View {
     }
 
     private var brandColor: Color {
-        CloudVaultDesignTokens.primaryAccent(for: colorScheme)
+        CloudVaultDesignTokens.primaryAccent
     }
 
     private var headerView: some View {
@@ -143,6 +143,7 @@ public struct SetupView: View {
                     viewModel.advance()
                 }
                 .buttonStyle(.borderedProminent)
+                .foregroundStyle(CloudVaultDesignTokens.onAccent)
                 .controlSize(.large)
                 .accessibilityLabel("\(viewModel.nextButtonTitle) 단계로 이동")
                 .accessibilityHint(

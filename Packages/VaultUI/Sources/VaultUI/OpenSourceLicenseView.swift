@@ -19,7 +19,7 @@ private struct OpenSourceLicenseView: View {
     @State private var licenseText = ""
 
     var body: some View {
-        List {
+        VaultList {
             Section {
                 Text("MKV, AVI, WMV, FLV, WEBM 동영상은 VideoLAN의 MobileVLCKit 3.7.5로 재생해요. GNU LGPL 2.1 라이선스를 따르고, 코드를 고치지 않고 별도 프레임워크로 넣었어요.")
                 if let sourceURL = Self.sourceURL {

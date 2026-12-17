@@ -119,7 +119,7 @@ public struct PlaybackCacheSettingsView: View {
     }
 
     public var body: some View {
-        Form {
+        VaultList {
             if let errorMessage {
                 Section {
                     Label(errorMessage, systemImage: "exclamationmark.octagon.fill")

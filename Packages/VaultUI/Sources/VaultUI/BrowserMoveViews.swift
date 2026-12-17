@@ -30,7 +30,7 @@ struct MoveDestinationPickerView: View {
         let folders = viewModel.children(of: path)
             .filter { $0.isDirectory && !movingIDs.contains($0.id) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        return List {
+        return VaultList {
             Section {
                 Text(
                     "\(request.items.count)개 항목을 \(request.operation.koreanTitle)할 폴더를 여세요. "
@@ -84,7 +84,7 @@ struct MoveConflictDialogView: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            VaultList {
                 Section {
                     Text(
                         "'\(conflict.destinationTitle)' 폴더에 같은 이름이 "

@@ -56,6 +56,18 @@ public extension BrowserViewModel {
         return listingCache.childrenByPath?[path] ?? []
     }
 
+    /// 폴더 하위의 파일 수입니다. 목록이 바뀔 때까지 기억합니다.
+    internal func fileCount(inFolder path: String) async -> Int? {
+        if let cached = listingCache.fileCounts[path] {
+            return cached
+        }
+        let count = await actions.fileCount(path)
+        if let count {
+            listingCache.fileCounts[path] = count
+        }
+        return count
+    }
+
     /// 폴더 타일 2×2 미리보기용 첫 4개 미디어 항목입니다.
     func folderPreviewItems(for folder: VaultBrowserItem) -> [VaultBrowserItem] {
         guard preferences.folderPreviewsEnabled, folder.isDirectory else {
@@ -83,5 +95,6 @@ struct BrowserListingCache {
 
     var childrenByPath: [String: [VaultBrowserItem]]?
     var folderPreviews: [String: [VaultBrowserItem]] = [:]
+    var fileCounts: [String: Int] = [:]
     var groups: (key: GroupsKey, groups: [BrowserItemGroup])?
 }

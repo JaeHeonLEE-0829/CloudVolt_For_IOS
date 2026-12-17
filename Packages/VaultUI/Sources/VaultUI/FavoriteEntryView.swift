@@ -24,12 +24,12 @@ struct FavoriteEntryView: View {
                 .frame(width: cellSize, height: cellSize)
                 .overlay(alignment: .topTrailing) { selectionMark.padding(4) }
             Text(entry.item.name)
-                .font(.caption)
+                .font(.footnote)
                 .lineLimit(2, reservesSpace: true)
                 .multilineTextAlignment(.center)
             if entry.isMissing {
                 Text("찾을 수 없음")
-                    .font(.caption2)
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
             }
         }
@@ -40,26 +40,27 @@ struct FavoriteEntryView: View {
         HStack(spacing: 12) {
             selectionMark
             if hasThumbnail {
-                BrowserThumbnailView(viewModel: viewModel, item: entry.item, size: 32)
+                BrowserThumbnailView(viewModel: viewModel, item: entry.item, size: 44)
                     .matchedTransitionSource(id: entry.id, in: transition)
             } else {
-                icon(size: 32)
+                icon(size: 44)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.item.name)
                     .lineLimit(1)
                 Text(rowDetail)
-                    .font(.caption)
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            Spacer()
-            if entry.folderID != nil {
+            Spacer(minLength: 0)
+            if entry.item.isDirectory {
                 Image(systemName: "chevron.right")
-                    .font(.caption)
+                    .font(.footnote.weight(.semibold))
                     .foregroundStyle(.tertiary)
             }
         }
+        .frame(minHeight: 48)
     }
 
     @ViewBuilder
@@ -75,10 +76,10 @@ struct FavoriteEntryView: View {
         } else if entry.item.isDirectory {
             BrowserFolderTileView(viewModel: viewModel, folder: entry.item, cellSize: cellSize)
         } else if hasThumbnail {
-            BrowserThumbnailView(viewModel: viewModel, item: entry.item, size: cellSize * 0.72)
+            BrowserThumbnailView(viewModel: viewModel, item: entry.item, size: cellSize)
                 .matchedTransitionSource(id: entry.id, in: transition)
         } else {
-            icon(size: cellSize * 0.55)
+            icon(size: cellSize)
         }
     }
 

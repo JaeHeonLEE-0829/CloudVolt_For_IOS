@@ -1,4 +1,4 @@
-// swiftlint:disable type_body_length function_body_length
+// swiftlint:disable type_body_length
 import SwiftUI
 import VaultCore
 
@@ -20,11 +20,12 @@ struct BrowserItemFramePreferenceKey: PreferenceKey {
 /// 현재 폴더 내용입니다. 목록/아이콘, 분류 헤더, 다중 선택, Undo 토스트를 담습니다.
 struct BrowserContentView: View {
     @Bindable var viewModel: BrowserViewModel
-    @Bindable var searchViewModel: SearchViewModel
     /// 인앱 미디어 뷰어 뷰 모델입니다. 루트가 실연동 액션으로 만들어 넘깁니다.
     @Bindable var mediaViewModel: MediaViewModel
     @Binding var showsInspector: Bool
-    var onJump: (SearchJumpTarget) -> Void
+    let activeTransferCount: Int
+    let onSearch: () -> Void
+    let onShowTransfers: () -> Void
     var onOpenMusic: () -> Void
 
     @State var searchText = ""
@@ -33,7 +34,6 @@ struct BrowserContentView: View {
     @State var renameTarget: VaultBrowserItem?
     @State var renameText = ""
     @State var hoveredItem: VaultBrowserItem?
-    @State var showsSearch = false
     @State var showsIntegrity = false
     @State var showsMediaViewer = false
     @State var destinationRequest: MoveDestinationRequest?
@@ -49,6 +49,10 @@ struct BrowserContentView: View {
     @State var scrollDragStart: CGPoint?
     /// 손을 떼거나 시스템이 끊어도 저절로 `false`가 됩니다.
     @GestureState var isDragging = false
+    /// 폴더 안에서 한 종류만 볼 때 고른 종류입니다.
+    @State var kindFilter: VaultFileKind?
+    @State var storageUsage: VaultStorageUsage?
+    @State private var gridWidth: CGFloat = 0
     @State var hoverTask: Task<Void, Never>?
     @Namespace var viewerTransition
     /// 뒤로 쓰는 동안 목록이 손가락을 따라 움직인 거리입니다.
@@ -61,13 +65,12 @@ struct BrowserContentView: View {
             if viewModel.showsSampleDataBanner {
                 SampleDataBannerView()
             }
-            breadcrumbBar
-            Divider()
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .offset(x: backSwipeOffset)
                 .gesture(backSwipeGesture)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
                 // 마지막 줄이 재생 막대에 가리지 않게 합니다.
                 .contentMargins(.bottom, mediaViewModel.music.currentItem == nil ? 0 : 72, for: .scrollContent)
                 .sheet(item: $archiveTarget, onDismiss: refreshAfterExtract) { item in
@@ -76,17 +79,25 @@ struct BrowserContentView: View {
                     }
                 }
         }
+        .vaultBackground()
+        .background { navigationShortcuts }
         .navigationTitle(VaultPath.lastComponent(of: viewModel.currentPath))
         .task {
             if !viewModel.hasLoadedLiveItems {
                 await viewModel.refreshItems()
             }
         }
+        .task { await loadStorageUsage() }
+        .onChange(of: viewModel.currentPath) { kindFilter = nil }
         .task(id: viewModel.currentPath) {
             viewModel.cancelThumbnailPrefetches()
             viewModel.loadCurrentFolderIfNeeded()
         }
-        .searchable(text: $searchText, prompt: "현재 폴더에서 찾기")
+        .searchable(
+            text: $searchText,
+            placement: .navigationBarDrawer(displayMode: .automatic),
+            prompt: "현재 폴더에서 찾기"
+        )
         .toolbar { toolbarContent }
         .overlay(alignment: .bottom) {
             VStack(spacing: 8) {
@@ -140,11 +151,6 @@ struct BrowserContentView: View {
             // 누른 썸네일에서 커지며 열리고, 아래로 쓸어내리면 그 자리로 닫힙니다.
             .navigationTransition(.zoom(sourceID: mediaViewModel.currentItem?.id ?? "", in: viewerTransition))
         })
-        .sheet(isPresented: $showsSearch) {
-            NavigationStack {
-                VaultSearchView(viewModel: searchViewModel, onJump: onJump)
-            }
-        }
         .sheet(isPresented: $showsIntegrity) {
             integritySheet
         }
@@ -251,17 +257,53 @@ struct BrowserContentView: View {
 
     var filteredGroups: [BrowserItemGroup] {
         let query = searchText.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else {
+        guard !query.isEmpty || kindFilter != nil else {
             return viewModel.groups
         }
-        return viewModel.groups.map { group in
+        let filtered = viewModel.groups.map { group in
             BrowserItemGroup(
                 id: group.id,
                 title: group.title,
-                items: group.items.filter { $0.name.localizedCaseInsensitiveContains(query) },
+                items: group.items.filter { item in
+                    (query.isEmpty || item.name.localizedCaseInsensitiveContains(query))
+                        && (kindFilter == nil || item.kind == kindFilter)
+                },
                 isCollapsed: group.isCollapsed
             )
         }.filter { !$0.items.isEmpty }
+        // 고른 종류를 모두 지우거나 옮기면 나머지를 보여 줍니다.
+        return filtered.isEmpty && query.isEmpty ? viewModel.groups : filtered
+    }
+
+    /// 목록 맨 위에 함께 스크롤되는 부분입니다.
+    @ViewBuilder
+    var header: some View {
+        if viewModel.currentPath != VaultPath.root {
+            BrowserFolderHeader(viewModel: viewModel, kindFilter: $kindFilter)
+        } else if viewModel.actions.storageUsage != nil {
+            VaultHomeHeader(
+                viewModel: viewModel,
+                usage: storageUsage,
+                activeTransferCount: activeTransferCount,
+                onCreateFolder: { showsCreateFolder = true },
+                onSearch: onSearch,
+                onShowTransfers: onShowTransfers
+            )
+        }
+    }
+
+    func refresh() async {
+        await viewModel.refreshCurrentFolder()
+        if viewModel.currentPath == VaultPath.root {
+            await loadStorageUsage()
+        }
+    }
+
+    /// 용량을 못 읽어도 탐색에는 지장이 없어 알리지 않고, 전에 읽은 값을 둡니다.
+    private func loadStorageUsage() async {
+        if let usage = try? await viewModel.actions.storageUsage?() {
+            storageUsage = usage
+        }
     }
 
     // MARK: - 내용
@@ -309,7 +351,12 @@ struct BrowserContentView: View {
     @ViewBuilder
     var content: some View {
         if filteredGroups.allSatisfy(\.items.isEmpty) {
-            emptyContent
+            VStack(spacing: 0) {
+                if viewModel.currentPath == VaultPath.root {
+                    header.padding(BrowserGridLayout.margin)
+                }
+                emptyContent
+            }
         } else {
             // 선택 모드에서 옆으로 끌면 드래그 사각형으로 범위를 고르고,
             // 위아래로 밀면 그대로 스크롤합니다.
@@ -458,7 +505,10 @@ struct BrowserContentView: View {
     }
 
     var listContent: some View {
-        List {
+        VaultList {
+            Section {
+                header.plainListRow()
+            }
             ForEach(filteredGroups) { group in
                 Section {
                     if !group.isCollapsed {
@@ -472,102 +522,39 @@ struct BrowserContentView: View {
                 }
             }
         }
-        .listStyle(.plain)
-        .refreshable { await viewModel.refreshCurrentFolder() }
+        .refreshable { await refresh() }
         .scrollDisabled(dragStart != nil)
     }
 
     var gridContent: some View {
-        let cellSize = viewModel.preferences.viewMode.iconCellSize ?? 96
+        let layout = BrowserGridLayout(
+            width: gridWidth,
+            minimumCellSize: viewModel.preferences.viewMode.iconCellSize ?? 96
+        )
         return ScrollView {
-            // 그룹마다 격자를 따로 두면 화면 밖 그룹의 항목으로는 스크롤하지 못합니다.
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: cellSize), spacing: 16)],
-                spacing: 16
-            ) {
-                ForEach(filteredGroups) { group in
-                    Section {
-                        if !group.isCollapsed {
-                            ForEach(group.items) { item in
-                                itemCell(item, cellSize: cellSize)
-                                    .onAppear { viewModel.prefetchThumbnails(after: item, in: group.items) }
+            VStack(spacing: BrowserGridLayout.margin) {
+                header
+                // 그룹마다 격자를 따로 두면 화면 밖 그룹의 항목으로는 스크롤하지 못합니다.
+                LazyVGrid(columns: layout.columns, spacing: BrowserGridLayout.spacing) {
+                    ForEach(filteredGroups) { group in
+                        Section {
+                            if !group.isCollapsed {
+                                ForEach(group.items) { item in
+                                    itemCell(item, cellSize: layout.cellSize)
+                                        .onAppear { viewModel.prefetchThumbnails(after: item, in: group.items) }
+                                }
                             }
+                        } header: {
+                            BrowserGroupHeader(group: group) { viewModel.preferences.toggleGroupCollapsed(group.id) }
                         }
-                    } header: {
-                        BrowserGroupHeader(group: group) { viewModel.preferences.toggleGroupCollapsed(group.id) }
                     }
                 }
             }
-            .padding()
+            .padding(BrowserGridLayout.margin)
         }
-        .refreshable { await viewModel.refreshCurrentFolder() }
+        .refreshable { await refresh() }
         .scrollDisabled(dragStart != nil)
-    }
-
-    func itemRow(_ item: VaultBrowserItem) -> some View {
-        HStack(spacing: 12) {
-            if viewModel.selection.isSelectionMode {
-                Image(systemName: viewModel.selection.isSelected(item.id) ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(CloudVaultDesignTokens.primaryAccent)
-                    .accessibilityHidden(true)
-            }
-            rowLeadingIcon(item)
-            itemTitleBlock(item)
-            Spacer()
-            if viewModel.recentDownload(for: item) != nil {
-                Image(systemName: "arrow.down.circle.fill")
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel("최근 다운로드 위치 있음")
-            }
-            if viewModel.isFavorite(item) {
-                Image(systemName: "star.fill")
-                    .foregroundStyle(CloudVaultDesignTokens.favoriteStar)
-                    .accessibilityLabel("즐겨찾기")
-            }
-        }
-        .contentShape(Rectangle())
-        .background { frameReporter(for: item) }
-        .onTapGesture { handleTap(item) }
-        .onHover { hovering in
-            updateHover(item, hovering: hovering)
-        }
-        .popover(item: hoverBinding(for: item)) { hovered in
-            hoverPreview(hovered)
-        }
-        // 이슈 #24: 선택 모드에서는 끌어서 옮기기와 밀어서 삭제를 끕니다.
-        // 드래그 범위 선택과 겹쳐 다른 폴더로 옮기거나 지울 수 있었습니다.
-        .browserDragAndDrop(
-            itemID: item.id,
-            isEnabled: !viewModel.selection.isSelectionMode
-        ) { ids in
-            handleDrop(ids: ids, onto: item)
-        }
-        .contextMenu { itemMenu(item) }
-        .swipeActions(edge: .leading) {
-            if !viewModel.selection.isSelectionMode {
-                Button {
-                    viewModel.toggleFavorite(item)
-                } label: {
-                    Label("즐겨찾기", systemImage: "star")
-                }
-                .tint(CloudVaultDesignTokens.favoriteStar)
-            }
-        }
-        // 끝까지 밀어도 바로 지우지 않고, 버튼을 눌러도 확인 창을 거칩니다.
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            if !viewModel.selection.isSelectionMode {
-                Button(role: .destructive) {
-                    viewModel.askToDelete(items: [item])
-                } label: {
-                    Label("삭제", systemImage: "trash")
-                }
-                .tint(.red)
-            }
-        }
-        .accessibilityLabel("\(item.name), \(item.kind.koreanTitle)")
-        .accessibilityHint(item.isDirectory ? "두 번 탭하면 폴더가 열려요" : "두 번 탭하면 선택돼요")
-        .accessibilityAddTraits(viewModel.selection.isSelected(item.id) ? .isSelected : [])
     }
 }
 
-// swiftlint:enable type_body_length function_body_length
+// swiftlint:enable type_body_length

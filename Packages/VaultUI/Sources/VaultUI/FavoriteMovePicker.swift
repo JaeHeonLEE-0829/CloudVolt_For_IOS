@@ -21,7 +21,7 @@ struct FavoriteMovePicker: View {
     var body: some View {
         let options = viewModel.favorites.folderOptions(moving: Set(entries.compactMap(\.folderID)))
         NavigationStack {
-            List {
+            VaultList {
                 destination("맨 위", systemImage: "star", folderID: nil, depth: 0)
                 ForEach(options) { option in
                     destination(option.folder.name, systemImage: "folder.fill", folderID: option.id, depth: option.depth)

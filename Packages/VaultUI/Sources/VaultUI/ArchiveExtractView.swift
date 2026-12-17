@@ -13,7 +13,7 @@ struct ArchiveExtractView: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            VaultList {
                 statusSection
                 if viewModel.startedFileCount == nil {
                     optionsSection
@@ -130,7 +130,7 @@ struct ArchiveExtractView: View {
     private func previewRow(_ entry: ArchiveEntrySummary) -> some View {
         HStack(spacing: 12) {
             Image(systemName: entry.isDirectory ? "folder.fill" : "doc.fill")
-                .foregroundStyle(CloudVaultDesignTokens.primaryAccent(for: colorScheme))
+                .foregroundStyle(CloudVaultDesignTokens.primaryAccent)
                 .accessibilityLabel(entry.isDirectory ? "폴더" : "파일")
             Text(entry.path)
             Spacer()

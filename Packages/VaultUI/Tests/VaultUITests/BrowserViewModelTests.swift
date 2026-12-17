@@ -100,7 +100,7 @@ final class BrowserViewModelTests: XCTestCase {
         XCTAssertEqual(VaultFileKind.image.tintHex, "#1F8A4C")
         XCTAssertEqual(VaultFileKind.video.tintHex, "#7A4FD0")
         XCTAssertEqual(VaultFileKind.archive.tintHex, "#A8690A")
-        XCTAssertEqual(BrowserTab.allCases.count, 4)
+        XCTAssertEqual(BrowserTab.allCases.count, 5)
     }
 
     // MARK: - 폴더 미리보기/드래그 선택/속성/다운로드

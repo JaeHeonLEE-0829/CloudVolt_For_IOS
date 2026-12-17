@@ -20,6 +20,7 @@ public struct TransferListView: View {
             }
             transferContent
         }
+        .vaultBackground()
     }
 
     private var transferContent: some View {
@@ -111,7 +112,7 @@ public struct TransferListView: View {
     }
 
     private var transferList: some View {
-        List {
+        VaultList {
             summarySection
             if viewModel.conflictItem != nil {
                 Section {
@@ -158,7 +159,7 @@ struct TransferItemRow: View {
                     .lineLimit(1)
                 if item.state == .running || item.state == .paused || item.state == .waiting {
                     ProgressView(value: item.progress)
-                        .tint(CloudVaultDesignTokens.primaryAccent(for: colorScheme))
+                        .tint(CloudVaultDesignTokens.primaryAccent)
                         .accessibilityLabel("\(item.name) 진행률")
                         .accessibilityValue(
                             "\(Int((item.progress * 100).rounded()))퍼센트"
@@ -202,7 +203,7 @@ struct TransferItemRow: View {
         case .asking:
             CloudVaultDesignTokens.warning(for: colorScheme)
         case .waiting, .running, .paused, .skipped:
-            CloudVaultDesignTokens.primaryAccent(for: colorScheme)
+            CloudVaultDesignTokens.primaryAccent
         }
     }
 
@@ -273,7 +274,7 @@ struct TransferItemRow: View {
             } label: {
                 Label("재시도", systemImage: "arrow.clockwise")
             }
-            .tint(CloudVaultDesignTokens.primaryAccent(for: colorScheme))
+            .tint(CloudVaultDesignTokens.primaryAccent)
         case .asking, .done, .skipped:
             EmptyView()
         }
@@ -332,8 +333,6 @@ public struct MiniTransferBar: View {
     public var state: TransferMiniBarState
     public var onTap: () -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
-
     public init(state: TransferMiniBarState, onTap: @escaping () -> Void) {
         self.state = state
         self.onTap = onTap
@@ -344,7 +343,7 @@ public struct MiniTransferBar: View {
             HStack(spacing: 12) {
                 Image(systemName: "arrow.up.arrow.down.circle.fill")
                     .font(.title2)
-                    .foregroundStyle(CloudVaultDesignTokens.primaryAccent(for: colorScheme))
+                    .foregroundStyle(CloudVaultDesignTokens.primaryAccent)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
@@ -357,7 +356,7 @@ public struct MiniTransferBar: View {
                             .foregroundStyle(.secondary)
                     }
                     ProgressView(value: state.progress)
-                        .tint(CloudVaultDesignTokens.primaryAccent(for: colorScheme))
+                        .tint(CloudVaultDesignTokens.primaryAccent)
                     Text("남은 파일 \(state.remainingCount)개 · 눌러서 전송 보기")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -365,7 +364,7 @@ public struct MiniTransferBar: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .background(CloudVaultDesignTokens.raisedSurface, in: RoundedRectangle(cornerRadius: 20))
             .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
         }
         .buttonStyle(.plain)

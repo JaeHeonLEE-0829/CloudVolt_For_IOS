@@ -7,6 +7,7 @@ public enum BrowserTab: String, CaseIterable, Equatable, Sendable {
     case vault
     case favorites
     case transfers
+    case search
     case more
 
     public var koreanTitle: String {
@@ -14,16 +15,18 @@ public enum BrowserTab: String, CaseIterable, Equatable, Sendable {
         case .vault: "보관함"
         case .favorites: "즐겨찾기"
         case .transfers: "전송"
+        case .search: "검색"
         case .more: "더보기"
         }
     }
 
     public var systemImage: String {
         switch self {
-        case .vault: "lock.shield"
+        case .vault: "folder"
         case .favorites: "star"
         case .transfers: "arrow.up.arrow.down"
-        case .more: "ellipsis.circle"
+        case .search: "magnifyingglass"
+        case .more: "ellipsis"
         }
     }
 }
@@ -48,6 +51,10 @@ public struct BrowserActions: Sendable {
     public var folderPreviewItems: @Sendable (_ folderPath: String) async -> [VaultBrowserItem] = { _ in [] }
     /// 고른 항목의 하위까지 더한 합계입니다(기기 색인에서 셉니다). 없으면 `nil`입니다.
     public var selectionSummary: @Sendable (_ itemIDs: [String]) async -> BrowserSelectionSummary? = { _ in nil }
+    /// 폴더 하위의 파일 수입니다(기기 색인에서 셉니다). 색인이 아직 없으면 `nil`입니다.
+    public var fileCount: @Sendable (_ folderPath: String) async -> Int? = { _ in nil }
+    /// Google 저장 공간 사용량입니다(선택). 없으면 첫 화면의 상태 카드를 숨깁니다.
+    public var storageUsage: (@Sendable () async throws -> VaultStorageUsage?)?
     /// 식별자로 찾은 항목들입니다(기기 색인에서 찾습니다). 색인이 아직 없으면 `nil`입니다.
     public var itemsByID: @Sendable (_ itemIDs: [String]) async -> [VaultBrowserItem]? = { _ in nil }
     /// 항목을 기기로 내려받는 전송을 시작합니다(선택). 없으면 메뉴를 숨깁니다.
@@ -408,9 +415,10 @@ public final class BrowserViewModel {
         selection.toggle(item.id)
     }
 
-    public func selectAllCurrent() {
+    /// `items`를 넘기면 화면에 보이는 것만 고릅니다.
+    public func selectAllCurrent(_ items: [VaultBrowserItem]? = nil) {
         selection.isSelectionMode = true
-        selection.selectAll(currentItems.map(\.id))
+        selection.selectAll((items ?? currentItems).map(\.id))
     }
 
     public func endSelection() {
