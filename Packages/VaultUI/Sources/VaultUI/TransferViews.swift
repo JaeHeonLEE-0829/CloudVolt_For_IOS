@@ -9,8 +9,11 @@ public struct TransferListView: View {
     @State var uploadLimitText = ""
     @State var downloadLimitText = ""
 
-    public init(viewModel: TransferViewModel) {
+    let onOpenVaultFolder: (String) -> Void
+
+    public init(viewModel: TransferViewModel, onOpenVaultFolder: @escaping (String) -> Void = { _ in }) {
         self.viewModel = viewModel
+        self.onOpenVaultFolder = onOpenVaultFolder
     }
 
     public var body: some View {

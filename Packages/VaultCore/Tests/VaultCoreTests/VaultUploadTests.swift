@@ -101,6 +101,30 @@ final class VaultUploadTests: XCTestCase {
         XCTAssertTrue(batch.items.allSatisfy { $0.destinationParentID == "parent" && $0.direction == .upload })
     }
 
+    func testUploadFolderPathOpensNewAndOldRecords() {
+        func batch(_ folderPath: String) -> TransferBatch {
+            VaultUploadPlanner.batch(files: [], folderPath: folderPath, folderID: "parent", existingNames: [])
+        }
+        for path in ["/", "/사진/여행"] {
+            var record = batch(path)
+            XCTAssertEqual(record.uploadFolderPath, path)
+            record.destinationPath = nil
+            XCTAssertEqual(record.uploadFolderPath, path, "경로가 없는 옛 기록")
+        }
+        XCTAssertEqual(batch("/가 › 나").uploadFolderPath, "/가 › 나")
+        XCTAssertNil(TransferBatch(direction: .download, title: "받기").uploadFolderPath)
+    }
+
+    func testMovingBatchesSkipStoppedOnes() {
+        let states: [TransferBatchState] = [
+            .scanning, .asking, .waiting, .running, .paused, .offline, .waitingQuota, .done, .failed, .cancelled,
+        ]
+        let snapshot = TransferQueueSnapshot(
+            batches: states.map { TransferBatch(direction: .upload, title: "", state: $0) }
+        )
+        XCTAssertEqual(snapshot.movingBatches.map(\.state), [.waiting, .running, .offline, .waitingQuota])
+    }
+
     func testUploadRemovesStagedCopyAfterSuccess() async throws {
         let plain = Data("올릴 내용".utf8)
         let transport = UploadTransport()

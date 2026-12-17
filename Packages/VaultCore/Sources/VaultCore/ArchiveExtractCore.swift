@@ -395,6 +395,7 @@ public enum ArchiveExtractPlanner {
             conflictPolicy: plan.conflictPolicy
         )
         batch.destinationDisplay = VaultUploadPlanner.destinationDisplay(of: folderPath)
+        batch.destinationPath = folderPath
         batch.items = try plan.entries
             .filter { $0.action != .skip && !$0.isDirectory }
             .map { entry in

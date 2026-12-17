@@ -141,7 +141,14 @@ public struct VaultBrowserRootView: View {
         case .favorites:
             favoritesView
         case .transfers:
-            NavigationStack { TransferListView(viewModel: transferViewModel) }
+            NavigationStack {
+                TransferListView(viewModel: transferViewModel) { path in
+                    selectedTab = .vault
+                    viewModel.navigate(to: path)
+                    // 전에 열어 둔 폴더면 방금 올린 파일이 빠진 목록이 남아 있습니다.
+                    Task { await viewModel.refreshCurrentFolder() }
+                }
+            }
         case .search:
             NavigationStack { VaultSearchView(viewModel: searchViewModel, onJump: handleJump) }
         case .more:

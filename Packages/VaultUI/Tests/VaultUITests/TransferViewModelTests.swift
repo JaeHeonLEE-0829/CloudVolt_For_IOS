@@ -117,6 +117,8 @@ final class TransferViewModelTests: XCTestCase {
 
     func testPollingStartStop() async {
         let viewModel = TransferViewModel()
+        var reportedBatchCount = 0
+        viewModel.onRefresh = { reportedBatchCount = $0.batches.count }
         viewModel.startPolling()
         XCTAssertTrue(viewModel.isPolling)
         viewModel.startPolling()
@@ -126,6 +128,7 @@ final class TransferViewModelTests: XCTestCase {
             try? await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertFalse(viewModel.snapshot.batches.isEmpty)
+        XCTAssertEqual(reportedBatchCount, viewModel.snapshot.batches.count)
         viewModel.stopPolling()
         XCTAssertFalse(viewModel.isPolling)
     }

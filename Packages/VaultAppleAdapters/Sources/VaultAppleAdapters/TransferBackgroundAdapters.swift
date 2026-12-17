@@ -1,11 +1,5 @@
 import Foundation
 import VaultCore
-#if canImport(BackgroundTasks) && os(iOS)
-    // BGTask/BGTaskScheduler는 아직 Sendable로 선언되지 않았습니다.
-    // 작업 객체는 등록 핸들러 안에서만 쓰고 잠금 박스로 감싸므로
-    // @preconcurrency로 격리 경고를 낮춥니다.
-    @preconcurrency import BackgroundTasks
-#endif
 #if canImport(ActivityKit) && os(iOS)
     // Activity는 Sendable이 아니지만 어댑터 액터 안에만 보관합니다.
     @preconcurrency import ActivityKit
@@ -102,21 +96,6 @@ public struct TransferLiveActivityState: Codable, Equatable, Sendable {
     }
 }
 
-/// 백그라운드 전송 연장 예약 경계입니다.
-public protocol TransferBackgroundScheduling: Sendable {
-    /// 백그라운드 계속 작업을 예약합니다. 이미 예약돼 있으면 교체됩니다.
-    func scheduleContinuation()
-    /// 예약된 백그라운드 계속 작업을 취소합니다.
-    func cancelContinuation()
-}
-
-/// 아무것도 하지 않는 스케줄러입니다(macOS·Linux·미지원 환경 폴백).
-public struct NoopTransferBackgroundScheduler: TransferBackgroundScheduling {
-    public init() {}
-    public func scheduleContinuation() {}
-    public func cancelContinuation() {}
-}
-
 /// Live Activity 제어 경계입니다.
 public protocol TransferLiveActivityControlling: Sendable {
     func start(state: TransferLiveActivityState) async
@@ -130,66 +109,6 @@ public struct NoopTransferLiveActivityController: TransferLiveActivityControllin
     public func start(state _: TransferLiveActivityState) async {}
     public func update(state _: TransferLiveActivityState) async {}
     public func end(state _: TransferLiveActivityState) async {}
-}
-
-/// 전송 상태 변화를 Live Activity와 백그라운드 예약에 함께 반영합니다.
-///
-/// 남은 작업이 있으면 Live Activity를 시작(또는 갱신)하고 백그라운드
-/// 계속 작업을 예약합니다. 남은 작업이 없으면 Live Activity를 끝내고
-/// 예약을 취소합니다. 전송 엔진 스냅샷이 바뀔 때마다 `apply`를
-/// 호출하면 됩니다. 플랫폼 어댑터는 팩토리 함수로 주입합니다.
-public actor TransferLiveActivityCoordinator {
-    private let controller: any TransferLiveActivityControlling
-    private let scheduler: any TransferBackgroundScheduling
-    private var isActivityActive = false
-
-    public init(
-        controller: any TransferLiveActivityControlling,
-        scheduler: any TransferBackgroundScheduling
-    ) {
-        self.controller = controller
-        self.scheduler = scheduler
-    }
-
-    /// 플랫폼에 맞는 어댑터로 만든 코디네이터입니다.
-    public init() {
-        controller = makeTransferLiveActivityController()
-        scheduler = makeTransferBackgroundScheduler()
-    }
-
-    /// Live Activity가 표시 중인지 여부입니다.
-    public var isActive: Bool {
-        isActivityActive
-    }
-
-    /// 큐 스냅샷을 표시 상태로 바꿔 반영합니다.
-    public func apply(snapshot: TransferQueueSnapshot, etaSeconds: TimeInterval? = nil) async {
-        await apply(state: TransferLiveActivityState(snapshot: snapshot, etaSeconds: etaSeconds))
-    }
-
-    /// 표시 상태를 반영합니다.
-    public func apply(state: TransferLiveActivityState) async {
-        guard state.hasRemainingWork else {
-            await finish(state: state)
-            return
-        }
-        if isActivityActive {
-            await controller.update(state: state)
-        } else {
-            await controller.start(state: state)
-            isActivityActive = true
-        }
-        scheduler.scheduleContinuation()
-    }
-
-    /// Live Activity를 끝내고 백그라운드 예약을 취소합니다.
-    public func finish(state: TransferLiveActivityState) async {
-        if isActivityActive {
-            await controller.end(state: state)
-            isActivityActive = false
-        }
-        scheduler.cancelContinuation()
-    }
 }
 
 /// 네트워크 도달 가능성 상태입니다.
@@ -226,15 +145,6 @@ public struct FixedTransferNetworkMonitor: TransferNetworkMonitoring {
     }
 }
 
-/// 플랫폼에 맞는 백그라운드 스케줄러를 만듭니다(iOS 외에는 Noop).
-public func makeTransferBackgroundScheduler() -> any TransferBackgroundScheduling {
-    #if canImport(BackgroundTasks) && os(iOS)
-        TransferBackgroundTaskAdapter()
-    #else
-        NoopTransferBackgroundScheduler()
-    #endif
-}
-
 /// 플랫폼에 맞는 Live Activity 컨트롤러를 만듭니다(iOS 외에는 Noop).
 public func makeTransferLiveActivityController() -> any TransferLiveActivityControlling {
     #if canImport(ActivityKit) && os(iOS)
@@ -252,83 +162,6 @@ public func makeTransferNetworkMonitor() -> any TransferNetworkMonitoring {
         FixedTransferNetworkMonitor()
     #endif
 }
-
-/// 앱 시작 시 백그라운드 작업 핸들러를 한 번 등록하는 진입점입니다.
-///
-/// `BGTaskScheduler` 등록은 앱 실행 초기(런치 완료 전)에 해야 하므로
-/// 앱 `init`에서 호출하세요. iOS가 아닌 플랫폼에서는 아무것도 하지 않습니다.
-public enum TransferBackgroundRegistration {
-    /// `project.yml`의 `BGTaskSchedulerPermittedIdentifiers`와 같아야 합니다.
-    public static let taskIdentifier = "local.cloudvault.transfer-continuation"
-
-    /// - Parameter handler: 백그라운드 시간이 주어졌을 때 실행할 작업입니다.
-    ///   만료되면 내부 `Task`가 취소되므로 핸들러는 취소에 협조해야 합니다.
-    /// - Returns: 등록 성공 여부입니다(미지원 플랫폼에서는 `false`).
-    @discardableResult
-    public static func register(
-        handler: @escaping @Sendable () async -> Void = {}
-    ) -> Bool {
-        #if canImport(BackgroundTasks) && os(iOS)
-            TransferBackgroundTaskAdapter.register(handler: handler)
-        #else
-            _ = handler
-            return false
-        #endif
-    }
-}
-
-#if canImport(BackgroundTasks) && os(iOS)
-    /// `BGProcessingTask` 기반 백그라운드 전송 연장 어댑터(iOS 전용)입니다.
-    public struct TransferBackgroundTaskAdapter: TransferBackgroundScheduling {
-        public static let identifier = TransferBackgroundRegistration.taskIdentifier
-
-        public init() {}
-
-        /// 런치 핸들러를 등록합니다. 앱 실행 초기에 한 번만 호출하세요.
-        @discardableResult
-        public static func register(
-            handler: @escaping @Sendable () async -> Void
-        ) -> Bool {
-            BGTaskScheduler.shared.register(
-                forTaskWithIdentifier: identifier,
-                using: nil
-            ) { task in
-                // BGTask는 Sendable이 아니므로 박스로 감싸 Task에 넘깁니다.
-                let box = BackgroundTaskBox(task: task)
-                let work = Task {
-                    await handler()
-                    box.task.setTaskCompleted(success: !Task.isCancelled)
-                }
-                task.expirationHandler = {
-                    work.cancel()
-                }
-            }
-        }
-
-        public func scheduleContinuation() {
-            let request = BGProcessingTaskRequest(identifier: Self.identifier)
-            request.requiresNetworkConnectivity = true
-            request.requiresExternalPower = false
-            // 제출 실패(중복 예약 등)는 치명적이지 않습니다. 다음 포그라운드
-            // 진입이나 전송 상태 변화 때 다시 예약합니다.
-            try? BGTaskScheduler.shared.submit(request)
-        }
-
-        public func cancelContinuation() {
-            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.identifier)
-        }
-    }
-
-    /// `BGTask`를 동시성 경계 너머로 넘기기 위한 박스입니다.
-    /// 작업 객체 자체는 시스템이 소유하며 완료 표시만 호출합니다.
-    private final class BackgroundTaskBox: @unchecked Sendable {
-        let task: BGTask
-
-        init(task: BGTask) {
-            self.task = task
-        }
-    }
-#endif
 
 #if canImport(ActivityKit) && os(iOS)
     /// Live Activity 속성입니다. 동적 상태는 어댑터 래퍼로 감쌉니다.
