@@ -14,6 +14,7 @@ public struct MediaViewerView: View {
     @State private var hidesBars = false
     @State private var shareURL: URL?
     @State private var sharedOriginal: SharedOriginal?
+    @State private var shareTask: Task<Void, Never>?
     @State private var showsSavedNotice = false
     @State private var showsDownloadNotice = false
     @State private var downloadLocation = ""
@@ -71,7 +72,7 @@ public struct MediaViewerView: View {
                         .accessibilityLabel("사진 앱에 저장")
                         if viewModel.actions.exportFile != nil {
                             Button {
-                                Task {
+                                shareTask = Task {
                                     sharedOriginal = await viewModel.prepareShareFile().map(SharedOriginal.init)
                                 }
                             } label: {
@@ -136,6 +137,8 @@ public struct MediaViewerView: View {
             }
             .onDisappear {
                 viewModel.saveResume()
+                // 뷰어를 닫으면 남은 원본을 받지 않습니다.
+                shareTask?.cancel()
             }
     }
 
@@ -145,7 +148,7 @@ public struct MediaViewerView: View {
         } else if viewModel.isSavingToPhotos {
             "사진 앱에 저장하는 중…"
         } else if viewModel.isPreparingShare {
-            "공유할 파일을 준비하는 중…"
+            "공유할 파일을 준비하는 중… \(Int(viewModel.shareProgress * 100))%"
         } else {
             nil
         }

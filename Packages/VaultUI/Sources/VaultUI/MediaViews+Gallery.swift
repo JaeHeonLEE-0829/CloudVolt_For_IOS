@@ -105,11 +105,11 @@ struct ZoomablePhotoView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: item.id) {
+            let cached = await viewModel.cachedThumbnailData(for: item)
+            await showPreview(cached)
             let data = await viewModel.thumbnailData(for: item)
-            let preview = await data.flatMap(UIImage.init(data:))?.byPreparingForDisplay()
-            // 원본이 먼저 왔으면 흐린 미리보기로 되돌리지 않습니다.
-            if !Task.isCancelled, image == nil {
-                image = preview
+            if data != cached {
+                await showPreview(data)
             }
         }
         // 원본은 GIF를 보고 있거나 사진을 확대했을 때만 받아 데이터를 아낍니다.
@@ -127,6 +127,16 @@ struct ZoomablePhotoView: View {
                 animation = AnimatedImageSource(data: data)
             }
         }
+    }
+
+    /// 원본이 먼저 왔으면 흐린 미리보기로 되돌리지 않습니다.
+    private func showPreview(_ data: Data?) async {
+        guard let preview = await data.flatMap(UIImage.init(data:))?.byPreparingForDisplay(),
+              !Task.isCancelled, !hasOriginal
+        else {
+            return
+        }
+        image = preview
     }
 
     /// 화면보다 충분히 큰 4096px까지만 풀어 메모리를 지킵니다.

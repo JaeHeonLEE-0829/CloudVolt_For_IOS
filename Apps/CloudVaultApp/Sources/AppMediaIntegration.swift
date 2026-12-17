@@ -73,10 +73,11 @@ extension AppServiceIntegration {
                 )
             }
         )
-        actions.exportFile = { [weak self] item in
+        actions.exportFile = { [weak self] item, onProgress in
             guard let self else { throw CancellationError() }
-            return try await exportItemForSharing(item)
+            return try await exportItemForSharing(item, onProgress: onProgress)
         }
+        actions.cachedThumbnailData = { await AppThumbnailCache.shared.sharpestCachedThumbnail(for: $0) }
         actions.originalImageData = { [weak self] item in
             try await self?.viewerOriginalImage(for: item)
         }
@@ -116,12 +117,10 @@ extension AppServiceIntegration {
 
     /// 사진 원본입니다. 너무 크면 미리보기를 그대로 쓰도록 `nil`을 돌려줍니다.
     func viewerOriginalImage(for item: VaultBrowserItem) async throws -> Data? {
-        let provider = try await mediaProvider()
-        let plainSize = try await provider.plainSize(itemID: item.id)
-        guard plainSize <= MediaViewerLimits.originalImageByteCount else {
+        guard item.size <= MediaViewerLimits.originalImageByteCount else {
             return nil
         }
-        return try await Self.readPlain(provider: provider, itemID: item.id, byteCount: plainSize)
+        return try await Self.readImageFile(provider: mediaProvider(), item: item)
     }
 
     /// 텍스트 뷰어 내용입니다. 큰 파일은 앞부분만 읽습니다.
@@ -275,27 +274,6 @@ extension AppServiceIntegration {
         }
     }
 
-    /// 평문 앞부분 `byteCount`바이트를 구간 단위로 읽어 모읍니다.
-    nonisolated static func readPlain(
-        provider: any MediaDataProvider,
-        itemID: String,
-        byteCount: Int64
-    ) async throws -> Data {
-        var data = Data()
-        var offset: Int64 = 0
-        while offset < byteCount {
-            try Task.checkCancellation()
-            let end = min(offset + MediaViewerLimits.readChunkByteCount, byteCount)
-            let chunk = try await provider.readPlainRange(itemID: itemID, range: offset ..< end)
-            guard !chunk.isEmpty else {
-                break
-            }
-            data.append(chunk)
-            offset += Int64(chunk.count)
-        }
-        return data
-    }
-
     /// 텍스트를 UTF-16(BOM), UTF-8, 한국어 Windows(CP949) 순으로 해석합니다.
     /// 모두 실패하면 Latin-1로 읽어 내용이 비어 보이지 않게 합니다.
     nonisolated static func decodeText(_ data: Data) -> String {
@@ -368,27 +346,12 @@ extension AppServiceIntegration {
         )
         let baseName = (fileName as NSString).lastPathComponent
         let destination = directory.appendingPathComponent(baseName.isEmpty ? "file" : baseName)
-        let created = FileManager.default.createFile(
-            atPath: destination.path,
-            contents: nil,
-            attributes: [.protectionKey: FileProtectionType.complete]
+        try await writePlainFile(
+            provider: provider,
+            itemID: itemID,
+            plainSize: plainSize,
+            destination: destination
         )
-        guard created else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        let handle = try FileHandle(forWritingTo: destination)
-        defer { try? handle.close() }
-        var offset: Int64 = 0
-        while offset < plainSize {
-            try Task.checkCancellation()
-            let end = min(offset + MediaViewerLimits.readChunkByteCount, plainSize)
-            let chunk = try await provider.readPlainRange(itemID: itemID, range: offset ..< end)
-            guard !chunk.isEmpty else {
-                break
-            }
-            try handle.write(contentsOf: chunk)
-            offset += Int64(chunk.count)
-        }
         return destination
     }
 

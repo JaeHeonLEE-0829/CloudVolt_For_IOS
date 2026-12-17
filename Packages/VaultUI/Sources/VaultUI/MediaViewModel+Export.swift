@@ -41,10 +41,13 @@ public extension MediaViewModel {
             return nil
         }
         isPreparingShare = true
+        shareProgress = 0
         defer { isPreparingShare = false }
         do {
-            let url = try await exportFile(item)
-            guard currentItem?.id == item.id else {
+            let url = try await exportFile(item) { [weak self] fraction in
+                await self?.updateShareProgress(fraction)
+            }
+            guard !Task.isCancelled, currentItem?.id == item.id else {
                 try? FileManager.default.removeItem(at: url)
                 return nil
             }
@@ -52,11 +55,16 @@ public extension MediaViewModel {
         } catch is CancellationError {
             return nil
         } catch {
+            guard !Task.isCancelled else { return nil }
             errorMessage = Self.userMessage(
                 for: error,
                 fallback: "공유할 파일을 준비하지 못했어요. 잠시 후 다시 시도해 주세요."
             )
             return nil
         }
+    }
+
+    private func updateShareProgress(_ fraction: Double) {
+        shareProgress = fraction
     }
 }

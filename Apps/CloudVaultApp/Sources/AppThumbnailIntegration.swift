@@ -24,57 +24,57 @@ extension AppServiceIntegration {
         if item.kind != .image, item.kind != .video {
             return nil
         }
-        let key = AppThumbnailCache.key(
-            itemID: item.id,
-            size: item.size,
-            modifiedAt: item.modifiedAt,
-            pixelSize: renditionPixelSize
-        )
+        let cache = AppThumbnailCache.shared
+        let key = AppThumbnailCache.key(for: item, pixelSize: renditionPixelSize)
+        if let cached = await cache.cachedData(forKey: key) {
+            return cached
+        }
+        let largePixelSize = ThumbnailRenditionSize.largePreview.pixelSize
         do {
-            let isHeavy = item.kind == .video || item.size > AppThumbnailCache.lightSourceByteLimit
-            return try await AppThumbnailCache.shared.thumbnail(forKey: key, isHeavy: isHeavy) { [weak self] in
-                guard let self else {
-                    return nil
-                }
-                return try await makeThumbnailData(
-                    for: item,
-                    renditionPixelSize: renditionPixelSize
-                )
+            // 원본을 받은 김에 큰 미리보기로 만들어 두고 작은 썸네일은 거기서 줄입니다.
+            // 목록에서 본 사진을 누르면 원본을 다시 받지 않고 바로 열립니다.
+            let large = try await cache.thumbnail(
+                forKey: AppThumbnailCache.key(for: item, pixelSize: largePixelSize),
+                lane: thumbnailLane(for: item, renditionPixelSize: renditionPixelSize)
+            ) { [weak self] in
+                try await self?.makeLargePreview(for: item)
             }
+            guard let large, renditionPixelSize < largePixelSize else {
+                return large
+            }
+            let small = try await Self.shrink(large, maxPixelSize: renditionPixelSize)
+            await cache.store(small, forKey: key)
+            return small
         } catch {
             logThumbnailFailure(item, error: error)
             throw error
         }
     }
 
-    /// 썸네일을 실제로 만듭니다. 사진은 원본을 읽어 줄이고, 동영상은 대표
+    /// 뷰어에서 연 것은 목록 썸네일 뒤에서 기다리지 않게 따로 만듭니다.
+    private func thumbnailLane(for item: VaultBrowserItem, renditionPixelSize: Int) -> AppThumbnailCache.Lane {
+        if renditionPixelSize >= ThumbnailRenditionSize.largePreview.pixelSize {
+            return .viewer
+        }
+        return item.kind == .video || item.size > AppThumbnailCache.lightSourceByteLimit ? .heavy : .light
+    }
+
+    /// 1024px 미리보기를 실제로 만듭니다. 사진은 원본을 읽어 줄이고, 동영상은 대표
     /// 프레임을 뽑습니다.
-    private func makeThumbnailData(
-        for item: VaultBrowserItem,
-        renditionPixelSize: Int
-    ) async throws -> Data? {
+    private func makeLargePreview(for item: VaultBrowserItem) async throws -> Data? {
         switch item.kind {
         case .image:
-            let provider = try await mediaProvider()
-            let plainSize = item.size > 0
-                ? item.size
-                : try await provider.plainSize(itemID: item.id)
-            guard plainSize > 0,
-                  plainSize <= Int64(VaultMediaModule.maximumImageByteCount)
-            else {
+            guard item.size <= Int64(VaultMediaModule.maximumImageByteCount) else {
                 return nil
             }
-            return try await Self.makeImageThumbnail(
-                provider: provider,
-                itemID: item.id,
-                maxPixelSize: renditionPixelSize
-            )
+            let data = try await Self.readImageFile(provider: mediaProvider(), item: item)
+            try Task.checkCancellation()
+            return try await Self.shrink(data, maxPixelSize: ThumbnailRenditionSize.largePreview.pixelSize)
         case .video:
-            let service = try await thumbnailService()
-            return try await service.makeThumbnail(
+            return try await thumbnailService().makeThumbnail(
                 itemID: item.id,
                 fileName: item.name,
-                rendition: Self.thumbnailRendition(pixelSize: renditionPixelSize)
+                rendition: .largePreview
             )
         default:
             return nil
@@ -107,34 +107,13 @@ extension AppServiceIntegration {
             error: error
         )
     }
-
-    private static func thumbnailRendition(pixelSize: Int) -> ThumbnailRendition {
-        switch pixelSize {
-        case ...ThumbnailRendition.small.maxPixelSize:
-            .small
-        case ...ThumbnailRendition.medium.maxPixelSize:
-            .medium
-        case ...ThumbnailRendition.primary.maxPixelSize:
-            .primary
-        default:
-            .largePreview
-        }
-    }
 }
 
 // MARK: - 격리가 필요 없는 도우미
 
 extension AppServiceIntegration {
-    /// 원본을 읽고 줄이는 일을 메인 스레드 밖에서 합니다. 목록에서 사진 여러
-    /// 장의 썸네일을 한꺼번에 만들 때 화면이 멈추지 않게 하기 위해서입니다.
-    /// 행이 화면에서 사라지면 받던 것도 바로 멈춥니다.
-    nonisolated static func makeImageThumbnail(
-        provider: DriveMediaDataProvider,
-        itemID: String,
-        maxPixelSize: Int
-    ) async throws -> Data {
-        let data = try await provider.readWholeFile(itemID: itemID)
-        try Task.checkCancellation()
-        return try ThumbnailImageGenerator.makeThumbnail(data: data, maxPixelSize: maxPixelSize)
+    /// 사진 여러 장을 한꺼번에 줄일 때 화면이 멈추지 않도록 메인 스레드 밖에서 합니다.
+    nonisolated static func shrink(_ data: Data, maxPixelSize: Int) async throws -> Data {
+        try ThumbnailImageGenerator.makeThumbnail(data: data, maxPixelSize: maxPixelSize)
     }
 }

@@ -244,6 +244,9 @@ public final class BrowserViewModel {
     let clock: any BrowserClock
     @ObservationIgnored
     var expiryTask: Task<Void, Never>?
+    /// 곧 보일 사진의 썸네일을 미리 만드는 작업입니다(키는 항목 ID).
+    @ObservationIgnored
+    var thumbnailPrefetches: [String: Task<Void, Never>] = [:]
     @ObservationIgnored
     var moveJobTask: Task<Void, Never>?
     /// 러너가 정리 중일 때 들어온 재개 요청입니다. 러너 종료 후

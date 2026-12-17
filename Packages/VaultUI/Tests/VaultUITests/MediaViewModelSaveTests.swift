@@ -48,7 +48,7 @@ final class MediaViewModelSaveTests: XCTestCase {
         try Data([1]).write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
         var actions = MediaActions.mock
-        actions.exportFile = { _ in
+        actions.exportFile = { _, _ in
             try await Task.sleep(for: .milliseconds(200))
             return url
         }
