@@ -48,6 +48,8 @@ public struct BrowserActions: Sendable {
     public var folderPreviewItems: @Sendable (_ folderPath: String) async -> [VaultBrowserItem] = { _ in [] }
     /// 고른 항목의 하위까지 더한 합계입니다(기기 색인에서 셉니다). 없으면 `nil`입니다.
     public var selectionSummary: @Sendable (_ itemIDs: [String]) async -> BrowserSelectionSummary? = { _ in nil }
+    /// 식별자로 찾은 항목들입니다(기기 색인에서 찾습니다). 색인이 아직 없으면 `nil`입니다.
+    public var itemsByID: @Sendable (_ itemIDs: [String]) async -> [VaultBrowserItem]? = { _ in nil }
     /// 항목을 기기로 내려받는 전송을 시작합니다(선택). 없으면 메뉴를 숨깁니다.
     /// 저장 위치의 표시 이름을 돌려주고, 위치 선택을 취소했으면 `nil`을 돌려줍니다.
     public var download: (@Sendable (_ items: [VaultBrowserItem]) async throws -> String?)?
@@ -202,6 +204,18 @@ public final class BrowserViewModel {
         didSet { favorites.saveToStorage(if: persistsPreferences) }
     }
 
+    /// 즐겨찾기 화면의 보기·정렬·분류 설정입니다. 보관함과 따로 기억합니다.
+    public var favoritePreferences = BrowserDisplayPreferences() {
+        didSet { favoritePreferences.saveToStorage(if: persistsPreferences, key: Self.favoritePreferencesKey) }
+    }
+
+    static let favoritePreferencesKey = "browser.favoritePreferences"
+    /// 등록한 항목의 지금 정보입니다(키는 항목 ID).
+    public internal(set) var favoriteItems: [String: VaultBrowserItem] = [:]
+    /// 보관함에서 찾을 수 없는 항목의 ID입니다. 색인이 없으면 비워 둡니다.
+    public internal(set) var missingFavoriteIDs: Set<String> = []
+    public internal(set) var favoritesErrorMessage: String?
+
     public internal(set) var pendingDeletions = PendingDeletionManager()
     public var deleteUndoDuration: DeleteUndoDuration = .default
     public internal(set) var errorMessage: String?
@@ -278,6 +292,7 @@ public final class BrowserViewModel {
         self.preferences = preferences ?? .restoredFromStorage(if: persistsPreferences)
         selection = BrowserSelection()
         self.favorites = favorites ?? .restoredFromStorage(if: persistsPreferences)
+        favoritePreferences = .restoredFromStorage(if: persistsPreferences, key: Self.favoritePreferencesKey)
         pendingDeletions = PendingDeletionManager()
         self.deleteUndoDuration = deleteUndoDuration
         errorMessage = nil
@@ -312,20 +327,6 @@ public final class BrowserViewModel {
 
     public var selectedItems: [VaultBrowserItem] {
         allItems.filter { selection.isSelected($0.id) }
-    }
-
-    public var selectionSummary: BrowserSelectionSummary {
-        let selected = selectedItems
-        let selectedPaths = selected.filter(\.isDirectory).map(\.path)
-        let descendants = allItems.filter { item in
-            !selection.isSelected(item.id)
-                && selectedPaths.contains { item.path.hasPrefix($0 + "/") }
-        }
-        return BrowserSelectionSummary.summarize(
-            selected: selected,
-            descendants: descendants,
-            indexAsOf: indexAsOf
-        )
     }
 
     /// 색인 재구축/증분 갱신 뒤 기준 시각을 반영합니다.
@@ -505,19 +506,19 @@ extension BrowserSelection {
 extension BrowserDisplayPreferences {
     /// 기기 로컬(UserDefaults)에 저장합니다(이슈 #27).
     /// `enabled`가 `false`이면(테스트·미리보기) 아무것도 하지 않습니다.
-    func saveToStorage(if enabled: Bool) {
+    func saveToStorage(if enabled: Bool, key: String = storageKey) {
         if enabled, let data = encodedForStorage() {
-            UserDefaults.standard.set(data, forKey: Self.storageKey)
+            UserDefaults.standard.set(data, forKey: key)
         }
     }
 
     /// 기기 로컬에 저장된 설정을 복원합니다. 없으면 기본값입니다.
     /// `enabled`가 `false`이면 기본값입니다.
-    static func restoredFromStorage(if enabled: Bool) -> BrowserDisplayPreferences {
+    static func restoredFromStorage(if enabled: Bool, key: String = storageKey) -> BrowserDisplayPreferences {
         guard enabled else {
             return BrowserDisplayPreferences()
         }
-        return decoded(fromStorage: UserDefaults.standard.data(forKey: storageKey))
+        return decoded(fromStorage: UserDefaults.standard.data(forKey: key))
     }
 }
 

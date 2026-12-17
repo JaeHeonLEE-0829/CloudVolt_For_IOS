@@ -67,7 +67,7 @@ extension BrowserContentView {
             .matchedTransitionSource(id: item.id, in: viewerTransition)
             .accessibilityHidden(true)
         } else {
-            itemIcon(item, size: cellSize * 0.55)
+            BrowserItemIcon(kind: item.kind, size: cellSize * 0.55)
                 .matchedTransitionSource(id: item.id, in: viewerTransition)
         }
     }
@@ -84,28 +84,9 @@ extension BrowserContentView {
                 .matchedTransitionSource(id: item.id, in: viewerTransition)
                 .accessibilityHidden(true)
         } else {
-            itemIcon(item, size: 32)
+            BrowserItemIcon(kind: item.kind, size: 32)
                 .matchedTransitionSource(id: item.id, in: viewerTransition)
         }
-    }
-
-    func itemIcon(_ item: VaultBrowserItem, size: Double) -> some View {
-        Image(systemName: item.kind.systemImage)
-            .font(.system(size: size * 0.8))
-            .foregroundStyle(item.kind.tintColor)
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
-    }
-
-    func detailText(_ item: VaultBrowserItem) -> String {
-        var parts = [item.kind.koreanTitle]
-        if !item.isDirectory {
-            parts.append(ByteCountFormatter.string(fromByteCount: item.size, countStyle: .file))
-        }
-        if let modifiedAt = item.modifiedAt {
-            parts.append(modifiedAt.formatted(date: .abbreviated, time: .omitted))
-        }
-        return parts.joined(separator: " · ")
     }
 
     func hoverBinding(for item: VaultBrowserItem) -> Binding<VaultBrowserItem?> {
@@ -148,12 +129,12 @@ extension BrowserContentView {
             } else if item.isDirectory {
                 folderTileOrIcon(item, cellSize: previewSize - 32)
             } else {
-                itemIcon(item, size: 96)
+                BrowserItemIcon(kind: item.kind, size: 96)
             }
             Text(item.name)
                 .font(.headline)
                 .multilineTextAlignment(.center)
-            Text(detailText(item))
+            Text(item.detailText)
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if let record = viewModel.recentDownload(for: item) {
@@ -179,6 +160,17 @@ extension BrowserContentView {
                 viewModel.isFavorite(item) ? "즐겨찾기 해제" : "즐겨찾기에 추가",
                 systemImage: "star"
             )
+        }
+        if !viewModel.favorites.folders.isEmpty {
+            Menu {
+                ForEach(viewModel.favorites.folderOptions()) { option in
+                    Button(viewModel.favorites.trailText(ofFolder: option.id)) {
+                        viewModel.addFavorites(menuTargets(for: item), toFolder: option.id)
+                    }
+                }
+            } label: {
+                Label("즐겨찾기 폴더에 넣기", systemImage: "star.square.on.square")
+            }
         }
         Button {
             renameTarget = item
@@ -376,7 +368,10 @@ extension BrowserContentView {
     @ToolbarContentBuilder
     var browsingToolbarContent: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            viewOptionsMenu
+            BrowserViewOptionsMenu(
+                preferences: $viewModel.preferences,
+                hoverPreviewSize: horizontalSizeClass == .regular ? $viewModel.hoverPreviewSize : nil
+            )
 
             Button {
                 searchViewModel.currentFolderPath = viewModel.currentPath
@@ -453,7 +448,7 @@ extension BrowserContentView {
         VStack(alignment: .leading, spacing: 2) {
             Text(item.name)
                 .lineLimit(1)
-            Text(detailText(item))
+            Text(item.detailText)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)

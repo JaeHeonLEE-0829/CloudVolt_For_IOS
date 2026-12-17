@@ -70,6 +70,8 @@ public extension BrowserViewModel {
         folderLoadStates = [:]
         indexAsOf = nil
         favorites = FavoritesEngine()
+        favoriteItems = [:]
+        missingFavoriteIDs = []
         selection = BrowserSelection()
         history = BrowserNavigationHistory()
         errorMessage = nil
@@ -255,39 +257,6 @@ public extension BrowserViewModel {
             selectedIDs: [target.itemID],
             isSelectionMode: selection.isSelectionMode
         )
-    }
-
-    // MARK: - 즐겨찾기
-
-    func isFavorite(_ item: VaultBrowserItem) -> Bool {
-        favorites.isFavorite(itemID: item.id)
-    }
-
-    func toggleFavorite(_ item: VaultBrowserItem) {
-        do {
-            if let existing = favorites.items.first(where: { $0.itemID == item.id }) {
-                try favorites.removeItem(id: existing.id)
-            } else {
-                _ = try favorites.addItem(
-                    itemID: item.id,
-                    itemPath: item.path,
-                    isDirectory: item.isDirectory,
-                    addedAt: clock.now()
-                )
-            }
-            errorMessage = nil
-        } catch {
-            presentError(error)
-        }
-    }
-
-    func createFavoriteFolder(named name: String, parentID: String? = nil) {
-        do {
-            _ = try favorites.createFolder(name: name, parentID: parentID)
-            errorMessage = nil
-        } catch {
-            presentError(error)
-        }
     }
 
     // MARK: - 도우미

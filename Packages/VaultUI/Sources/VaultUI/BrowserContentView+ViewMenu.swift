@@ -2,11 +2,14 @@ import SwiftUI
 import VaultCore
 
 /// 보기 메뉴입니다. 파일 앱처럼 보기 방식, 정렬, 분류를 따로 고릅니다(이슈 #19).
-extension BrowserContentView {
-    var viewOptionsMenu: some View {
-        let preferences = viewModel.preferences
-        return Menu {
-            Picker("보기 방식", selection: $viewModel.preferences.viewMode) {
+struct BrowserViewOptionsMenu: View {
+    @Binding var preferences: BrowserDisplayPreferences
+    /// 포인터를 올려 보는 미리보기 크기입니다. iPad에서만 넘깁니다.
+    var hoverPreviewSize: Binding<Double>?
+
+    var body: some View {
+        Menu {
+            Picker("보기 방식", selection: $preferences.viewMode) {
                 ForEach(BrowserViewMode.allCases, id: \.self) { mode in
                     Label(mode.koreanTitle, systemImage: mode.systemImage).tag(mode)
                 }
@@ -15,7 +18,7 @@ extension BrowserContentView {
             Section {
                 sortMenu
                 Menu {
-                    Picker("분류", selection: $viewModel.preferences.groupingField) {
+                    Picker("분류", selection: $preferences.groupingField) {
                         ForEach(BrowserGroupingField.allCases, id: \.self) { field in
                             Text(field.koreanTitle).tag(field)
                         }
@@ -26,10 +29,9 @@ extension BrowserContentView {
                 }
             }
             Section {
-                Toggle("폴더 미리보기", isOn: $viewModel.preferences.folderPreviewsEnabled)
-                // 포인터를 올려 보는 미리보기는 iPad에서만 씁니다.
-                if horizontalSizeClass == .regular {
-                    Picker("호버 미리보기 크기", selection: $viewModel.hoverPreviewSize) {
+                Toggle("폴더 미리보기", isOn: $preferences.folderPreviewsEnabled)
+                if let hoverPreviewSize {
+                    Picker("호버 미리보기 크기", selection: hoverPreviewSize) {
                         ForEach([200.0, 400, 600, 800, 1_000], id: \.self) { size in
                             Text("\(Int(size))px").tag(size)
                         }
@@ -43,14 +45,13 @@ extension BrowserContentView {
     }
 
     private var sortMenu: some View {
-        let preferences = viewModel.preferences
-        return Menu {
-            Picker("정렬 기준", selection: $viewModel.preferences.sortField) {
+        Menu {
+            Picker("정렬 기준", selection: $preferences.sortField) {
                 ForEach(BrowserSortField.allCases, id: \.self) { field in
                     Text(field.koreanTitle).tag(field)
                 }
             }
-            Picker("방향", selection: $viewModel.preferences.sortDirection) {
+            Picker("방향", selection: $preferences.sortDirection) {
                 ForEach(BrowserSortDirection.allCases, id: \.self) { direction in
                     Text(direction.koreanTitle).tag(direction)
                 }

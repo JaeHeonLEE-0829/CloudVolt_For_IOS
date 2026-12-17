@@ -304,6 +304,51 @@ public struct FavoritesEngine: Equatable, Sendable {
         document.items.removeAll { $0.id == id }
     }
 
+    /// 보관함 항목의 등록을 모두 뺍니다.
+    public mutating func removeItems(itemIDs: Set<String>) {
+        document.items.removeAll { itemIDs.contains($0.itemID) }
+    }
+
+    /// 보관함에서 옮기거나 이름을 바꾼 항목의 표시용 경로를 맞춥니다. 바뀐 것이 없으면 `false`입니다.
+    @discardableResult
+    public mutating func refreshPaths(from items: [String: VaultBrowserItem]) -> Bool {
+        var changed = false
+        for index in document.items.indices {
+            if let path = items[document.items[index].itemID]?.path, path != document.items[index].itemPath {
+                document.items[index].itemPath = path
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    /// 맨 위에서 그 폴더까지의 길입니다(예: `여행 › 2026`).
+    public func trailText(ofFolder id: String) -> String {
+        var names: [String] = []
+        var current = folder(id: id)
+        while let folder = current, names.count < VaultCoreModule.maximumFavoriteDepth {
+            names.insert(folder.name, at: 0)
+            current = folder.parentID.flatMap { self.folder(id: $0) }
+        }
+        return names.joined(separator: " › ")
+    }
+
+    /// 옮겨 갈 수 있는 폴더를 트리 순서로 돌려줍니다. `moving` 폴더와 그 안의 폴더는 뺍니다.
+    public func folderOptions(moving: Set<String> = []) -> [FavoriteFolderOption] {
+        var options: [FavoriteFolderOption] = []
+        func walk(_ parentID: String?, depth: Int) {
+            guard depth <= VaultCoreModule.maximumFavoriteDepth else {
+                return
+            }
+            for folder in childFolders(of: parentID) where !moving.contains(folder.id) {
+                options.append(FavoriteFolderOption(folder: folder, depth: depth))
+                walk(folder.id, depth: depth + 1)
+            }
+        }
+        walk(nil, depth: 1)
+        return options
+    }
+
     public func isFavorite(itemID: String) -> Bool {
         document.items.contains { $0.itemID == itemID }
     }
@@ -340,6 +385,16 @@ public struct FavoritesEngine: Equatable, Sendable {
         } catch let error as VaultNameError {
             throw FavoritesError.invalidName(error.errorDescription ?? "이름을 확인해 주세요.")
         }
+    }
+}
+
+/// 폴더 고르기 목록의 한 줄입니다. `depth`는 1부터입니다.
+public struct FavoriteFolderOption: Equatable, Identifiable, Sendable {
+    public let folder: FavoriteFolder
+    public let depth: Int
+
+    public var id: String {
+        folder.id
     }
 }
 

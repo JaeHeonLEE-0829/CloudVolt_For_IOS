@@ -3,6 +3,20 @@ import VaultCore
 
 /// 현재 폴더 목록 계산입니다. 결과를 `listingCache`에 두고 다시 씁니다.
 public extension BrowserViewModel {
+    var selectionSummary: BrowserSelectionSummary {
+        let selected = selectedItems
+        let selectedPaths = selected.filter(\.isDirectory).map(\.path)
+        let descendants = allItems.filter { item in
+            !selection.isSelected(item.id)
+                && selectedPaths.contains { item.path.hasPrefix($0 + "/") }
+        }
+        return BrowserSelectionSummary.summarize(
+            selected: selected,
+            descendants: descendants,
+            indexAsOf: indexAsOf
+        )
+    }
+
     /// 현재 폴더의 직속 항목입니다. 삭제 유예 중인 항목은 숨깁니다.
     var currentItems: [VaultBrowserItem] {
         let pendingIDs = pendingDeletions.pendingItemIDs
