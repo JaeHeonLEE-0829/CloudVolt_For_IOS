@@ -147,7 +147,7 @@ struct BrowserFolderHeader: View {
             }
         }
         // 목록 줄의 둥근 모서리에 첫 글자가 잘리지 않게 합니다.
-        .padding(.horizontal, 12)
+        .padding(.horizontal, viewModel.preferences.viewMode == .list ? 12 : 0)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
