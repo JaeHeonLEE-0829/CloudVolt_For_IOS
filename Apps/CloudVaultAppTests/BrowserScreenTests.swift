@@ -101,6 +101,28 @@ final class BrowserScreenTests: XCTestCase {
         XCTAssertEqual(visibleMidY(scrollView), rowHeight * 200.5, accuracy: rowHeight * 2)
     }
 
+    /// 가로에서 넓어진 격자가 세로로 돌아온 뒤에도 남아 양옆이 잘린 적이 있습니다.
+    func testGridFitsScreenAfterRotatingBack() async throws {
+        let host = try await show(makeViewModel(.iconsMedium))
+        let window = try XCTUnwrap(host.view.window)
+        let scene = try XCTUnwrap(window.windowScene)
+        addTeardownBlock { @MainActor in
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
+            try await Task.sleep(for: .seconds(1))
+        }
+        for orientation in [UIInterfaceOrientationMask.landscapeRight, .portrait] {
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: orientation))
+            try await Task.sleep(for: .seconds(2))
+            XCTAssertEqual(window.bounds.width > window.bounds.height, orientation == .landscapeRight)
+            let grid = try XCTUnwrap(
+                descendants(of: host.view).compactMap { $0 as? UIScrollView }
+                    .first { $0.contentSize.height > $0.bounds.height * 2 }
+            )
+            XCTAssertLessThanOrEqual(grid.bounds.width, window.bounds.width + 1)
+            XCTAssertLessThanOrEqual(grid.contentSize.width, window.bounds.width + 1)
+        }
+    }
+
     /// 큰 iPhone은 가로로 돌리면 폭 분류가 바뀝니다. 화면을 갈아 끼우면 열어 둔 뷰어가 닫힙니다.
     func testTabsSurviveRotationOnLargePhone() async throws {
         let host = try await show(makeViewModel(.list))
