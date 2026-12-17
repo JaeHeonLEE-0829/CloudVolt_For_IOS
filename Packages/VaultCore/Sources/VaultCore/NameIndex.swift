@@ -138,6 +138,14 @@ public actor VaultNameIndex {
         return rows.first.flatMap(Self.item(from:))
     }
 
+    /// 식별자로 찾은 항목들입니다. 색인을 다 만들기 전이면 없는 항목으로 오판하지 않도록 `nil`입니다.
+    public func items(ids: [String]) throws -> [VaultBrowserItem]? {
+        guard status == .ready else {
+            return nil
+        }
+        return try ids.compactMap { try item(id: $0) }
+    }
+
     /// 폴더 하위 전체 항목입니다. 선택 집계와 범위 검색이 함께 씁니다.
     public func descendants(ofFolderPath path: String) throws -> [VaultBrowserItem] {
         let normalized = VaultPath.normalized(path)

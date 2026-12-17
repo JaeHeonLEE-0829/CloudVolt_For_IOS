@@ -464,7 +464,7 @@ struct BrowserContentView: View {
                         }
                     }
                 } header: {
-                    groupHeader(group)
+                    BrowserGroupHeader(group: group) { viewModel.preferences.toggleGroupCollapsed(group.id) }
                 }
             }
         }
@@ -490,7 +490,7 @@ struct BrowserContentView: View {
                             }
                         }
                     } header: {
-                        groupHeader(group)
+                        BrowserGroupHeader(group: group) { viewModel.preferences.toggleGroupCollapsed(group.id) }
                     }
                 }
             }
@@ -498,28 +498,6 @@ struct BrowserContentView: View {
         }
         .refreshable { await viewModel.refreshCurrentFolder() }
         .scrollDisabled(dragStart != nil)
-    }
-
-    @ViewBuilder
-    func groupHeader(_ group: BrowserItemGroup) -> some View {
-        if !group.title.isEmpty {
-            Button {
-                viewModel.preferences.toggleGroupCollapsed(group.id)
-            } label: {
-                HStack {
-                    Text(group.title)
-                        .font(.headline)
-                    Image(systemName: group.isCollapsed ? "chevron.right" : "chevron.down")
-                        .font(.caption)
-                    Spacer()
-                    Text("\(group.items.count)개")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(group.title) 그룹 \(group.isCollapsed ? "펼치기" : "접기")")
-        }
     }
 
     func itemRow(_ item: VaultBrowserItem) -> some View {

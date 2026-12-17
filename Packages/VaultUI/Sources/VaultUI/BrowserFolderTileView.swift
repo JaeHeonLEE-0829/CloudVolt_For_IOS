@@ -8,9 +8,15 @@ struct BrowserFolderTileView: View {
     let viewModel: BrowserViewModel
     let folder: VaultBrowserItem
     let cellSize: Double
+    /// 즐겨찾기 폴더처럼 보여 줄 그림이 정해져 있으면 넘깁니다.
+    var fixedPreviews: [VaultBrowserItem]?
+    var tint = VaultFileKind.folder.tintColor
     @State private var indexedPreviews: [VaultBrowserItem] = []
 
     private var previews: [VaultBrowserItem] {
+        if let fixedPreviews {
+            return fixedPreviews
+        }
         let loaded = viewModel.folderPreviewItems(for: folder)
         return loaded.isEmpty && viewModel.preferences.folderPreviewsEnabled ? indexedPreviews : loaded
     }
@@ -20,7 +26,7 @@ struct BrowserFolderTileView: View {
             if previews.isEmpty {
                 Image(systemName: folder.kind.systemImage)
                     .font(.system(size: cellSize * 0.44))
-                    .foregroundStyle(folder.kind.tintColor)
+                    .foregroundStyle(tint)
                     .frame(width: cellSize * 0.55, height: cellSize * 0.55)
                     .accessibilityHidden(true)
             } else {
@@ -28,6 +34,7 @@ struct BrowserFolderTileView: View {
             }
         }
         .task(id: folder.id) {
+            guard fixedPreviews == nil else { return }
             indexedPreviews = await viewModel.actions.folderPreviewItems(folder.path)
         }
     }

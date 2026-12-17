@@ -94,6 +94,19 @@ public struct VaultBrowserRootView: View {
         }
     }
 
+    private var favoritesView: some View {
+        FavoritesView(
+            viewModel: viewModel,
+            mediaViewModel: mediaViewModel,
+            onOpenFolder: { path in
+                selectedTab = .vault
+                viewModel.navigate(to: path)
+            },
+            onJump: handleJump,
+            onOpenMusic: { showsMusic = true }
+        )
+    }
+
     private var compactTabs: some View {
         TabView(selection: $selectedTab) {
             NavigationStack {
@@ -111,13 +124,11 @@ public struct VaultBrowserRootView: View {
             }
             .tag(BrowserTab.vault)
 
-            NavigationStack {
-                FavoritesView(viewModel: viewModel)
-            }
-            .tabItem {
-                Label(BrowserTab.favorites.koreanTitle, systemImage: BrowserTab.favorites.systemImage)
-            }
-            .tag(BrowserTab.favorites)
+            favoritesView
+                .tabItem {
+                    Label(BrowserTab.favorites.koreanTitle, systemImage: BrowserTab.favorites.systemImage)
+                }
+                .tag(BrowserTab.favorites)
 
             NavigationStack {
                 TransferListView(viewModel: transferViewModel)
@@ -187,7 +198,7 @@ public struct VaultBrowserRootView: View {
                     onOpenMusic: { showsMusic = true }
                 )
             case .favorites:
-                FavoritesView(viewModel: viewModel)
+                favoritesView
             case .transfers:
                 TransferListView(viewModel: transferViewModel)
             case .more:
@@ -370,70 +381,6 @@ struct BrowserInspectorView: View {
                     }
                     .accessibilityElement(children: .contain)
                 }
-            }
-        }
-    }
-}
-
-/// 즐겨찾기 화면입니다.
-struct FavoritesView: View {
-    @Bindable var viewModel: BrowserViewModel
-    @State private var newFolderName = ""
-    @State private var showsCreateFolder = false
-
-    var body: some View {
-        List {
-            Section {
-                Text("즐겨찾기는 이 기기에만 저장되며, 보관함의 파일은 바뀌지 않습니다.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            Section("폴더") {
-                if viewModel.favorites.folders.isEmpty {
-                    Text("아직 즐겨찾기 폴더가 없어요.")
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(viewModel.favorites.folders) { folder in
-                    Label(folder.name, systemImage: "folder.fill")
-                        .foregroundStyle(CloudVaultDesignTokens.favoriteStar)
-                        .accessibilityLabel("즐겨찾기 폴더 \(folder.name)")
-                }
-            }
-            Section("항목") {
-                if viewModel.favorites.items.isEmpty {
-                    Text("보관함에서 별을 눌러 항목을 등록해 보세요.")
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(viewModel.favorites.items) { reference in
-                    Label {
-                        VStack(alignment: .leading) {
-                            Text(VaultPath.lastComponent(of: reference.itemPath))
-                            Text(reference.itemPath)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    } icon: {
-                        Image(systemName: "star.fill")
-                            .foregroundStyle(CloudVaultDesignTokens.favoriteStar)
-                    }
-                }
-            }
-        }
-        .navigationTitle("즐겨찾기")
-        .toolbar {
-            Button {
-                showsCreateFolder = true
-            } label: {
-                Label("새 폴더", systemImage: "folder.badge.plus")
-            }
-            .keyboardShortcut("n", modifiers: [.command, .shift])
-        }
-        .alert("새 즐겨찾기 폴더", isPresented: $showsCreateFolder) {
-            TextField("폴더 이름", text: $newFolderName)
-            Button("취소", role: .cancel) { newFolderName = "" }
-            Button("만들기") {
-                viewModel.createFavoriteFolder(named: newFolderName)
-                newFolderName = ""
             }
         }
     }
