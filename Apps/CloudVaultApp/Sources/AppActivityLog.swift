@@ -50,6 +50,11 @@ enum AppActivityLog {
         await store.record(category: category, level: level, message: masked)
     }
 
+    /// 로그에 적을 파일 종류입니다. 이미지는 흔적을 남기지 않도록 "일반"과 구분하지 않습니다.
+    static func kindText(_ item: VaultBrowserItem) -> String {
+        (item.kind == .image ? VaultFileKind.unknown : item.kind).koreanTitle
+    }
+
     /// 호출 쪽 흐름을 막지 않는 기록입니다.
     static func log(
         category: ActivityLogCategory,

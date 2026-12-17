@@ -91,6 +91,19 @@ final class ActivityLogUpdateTests: XCTestCase {
         XCTAssertEqual(messages, ["요청 19 완료", "요청 20 완료", "요청 21 완료"])
     }
 
+    /// 예전 버전이 남긴 사진 기록은 읽을 때 버리고, 다음 기록 때 파일에서도 지웁니다.
+    func testDropsOldImageTraces() async throws {
+        let lines = ["뷰어 열기 성공 (종류 사진, 0.3초)", "뷰어 열기 성공 (종류 동영상, 0.3초)"].map {
+            #"{"category":"browser","level":"info","message":"\#($0)","timestamp":"2026-12-01T00:00:00Z"}"# + "\n"
+        }
+        try Data(lines.joined().utf8).write(to: logFileURL())
+        let store = ActivityLogStore(fileURL: logFileURL())
+        await store.record(category: .app, message: "새 기록")
+        let messages = await store.allEntries().map(\.message)
+        XCTAssertEqual(messages, ["뷰어 열기 성공 (종류 동영상, 0.3초)", "새 기록"])
+        XCTAssertFalse(try String(contentsOf: logFileURL(), encoding: .utf8).contains("종류 사진"))
+    }
+
     /// 예전 배열 형식과 쓰다 만 줄이 있어도 남은 기록을 잃지 않는지 봅니다.
     func testReadsOldArrayFormatAndTruncatedLine() async throws {
         let entry = #"{"category":"app","level":"info","message":"예전 기록","timestamp":"2026-12-01T00:00:00Z"}"#
