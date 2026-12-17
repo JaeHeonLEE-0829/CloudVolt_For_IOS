@@ -9,8 +9,10 @@ public extension TransferEngine {
     /// 실행 중이던 항목은 `waiting`으로 되돌려 이어서 전송할 수 있게 하고,
     /// `asking`/`paused` 항목은 그대로 유지합니다. 전체 일시정지가 아니었다면
     /// 복원 직후 스케줄링을 재개합니다.
-    func restore() async {
-        guard let store, let snapshot = try? await store.load() else {
+    ///
+    /// 저장소를 읽지 못하면 오류를 던집니다. 빈 큐로 넘어가면 남은 전송을 덮어쓰게 됩니다.
+    func restore() async throws {
+        guard let store, let snapshot = try await store.load() else {
             return
         }
         batches = snapshot.batches

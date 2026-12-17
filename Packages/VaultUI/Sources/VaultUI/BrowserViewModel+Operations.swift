@@ -70,6 +70,7 @@ public extension BrowserViewModel {
         folderLoadStates = [:]
         indexAsOf = nil
         favorites = FavoritesEngine()
+        FavoritesEngine.forgetStoredCopies(if: persistsPreferences)
         favoriteItems = [:]
         missingFavoriteIDs = []
         selection = BrowserSelection()

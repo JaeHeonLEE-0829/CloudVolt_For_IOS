@@ -44,8 +44,17 @@ struct FavoriteMovePicker: View {
             dismiss()
             onMoved()
         } label: {
-            Label(title, systemImage: systemImage)
-                .padding(.leading, CGFloat(depth) * 16)
+            HStack {
+                Label(title, systemImage: systemImage)
+                    .foregroundStyle(folderID == currentFolderID ? .secondary : .primary)
+                    .padding(.leading, CGFloat(depth) * 16)
+                Spacer()
+                if folderID == currentFolderID {
+                    Text("지금 위치")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
         }
         .disabled(folderID == currentFolderID)
     }

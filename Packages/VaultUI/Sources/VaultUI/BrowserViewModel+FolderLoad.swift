@@ -87,14 +87,45 @@ public extension BrowserViewModel {
             let children = try await loadFolderItems(folderID, path)
             replaceDirectChildren(of: path, with: children)
             folderLoadStates[path] = .loaded
+            automaticReloadCounts[path] = nil
             hasLoadedLiveItems = actions.isLiveDataSource
         } catch {
             if Task.isCancelled {
                 folderLoadStates[path] = nil
             } else {
                 folderLoadStates[path] = .failed
-                presentError(error)
+                // 빈 화면에 이유가 보이고 저절로 다시 하므로 창을 또 띄우지 않습니다.
+                if isTemporaryFailure(error), children(of: path).isEmpty {
+                    scheduleAutomaticReload(of: path)
+                } else {
+                    presentError(error)
+                }
             }
+        }
+    }
+
+    /// 인터넷이 다시 연결되면 실패한 화면을 이어서 불러옵니다.
+    func reloadAfterReconnect() async {
+        automaticReloadCounts = [:]
+        if folderLoadStates[currentPath] == .failed {
+            await loadFolderDirectly(path: currentPath)
+        }
+    }
+
+    /// 사용자가 그 폴더를 계속 보고 있을 때만 몇 번 다시 불러옵니다.
+    private func scheduleAutomaticReload(of path: String) {
+        let count = automaticReloadCounts[path, default: 0]
+        guard count < automaticReloadDelays.count else {
+            return
+        }
+        automaticReloadCounts[path] = count + 1
+        let delay = automaticReloadDelays[count]
+        Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, currentPath == path, folderLoadStates[path] == .failed else {
+                return
+            }
+            await loadFolderDirectly(path: path)
         }
     }
 

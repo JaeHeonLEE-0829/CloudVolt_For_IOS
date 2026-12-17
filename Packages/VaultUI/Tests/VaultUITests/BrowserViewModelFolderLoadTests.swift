@@ -1,6 +1,7 @@
+import DriveClient
 import Foundation
 import VaultCore
-import VaultUI
+@testable import VaultUI
 import XCTest
 
 @MainActor
@@ -103,6 +104,50 @@ final class BrowserViewModelFolderLoadTests: XCTestCase {
         }
         XCTAssertNotNil(viewModel.pendingMoveConflict, "열지 않은 폴더의 같은 이름도 먼저 물어봐야 합니다")
         XCTAssertNil(viewModel.moveJob)
+    }
+
+    func testTemporaryFailureReloadsByItselfWithoutAlert() async throws {
+        let requests = RequestLog()
+        let child = child
+        var actions = BrowserActions.mock
+        actions.isLiveDataSource = true
+        actions.loadFolderItems = { _, path in
+            await requests.add(path)
+            if await requests.paths.count == 1 {
+                throw DriveError.connectionInterrupted
+            }
+            return [child]
+        }
+        let viewModel = BrowserViewModel(items: [folder], actions: actions)
+        viewModel.automaticReloadDelays = [.milliseconds(1)]
+        viewModel.navigate(to: "/사진")
+        await viewModel.loadFolderDirectly(path: "/사진")
+        XCTAssertNil(viewModel.errorMessage)
+        for _ in 0 ..< 200 where viewModel.folderLoadStates["/사진"] != .loaded {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(viewModel.currentItems.map(\.id), ["file-1"])
+    }
+
+    func testReconnectReloadsFailedFolder() async {
+        let requests = RequestLog()
+        var actions = liveActions(requests)
+        let load = actions.loadFolderItems
+        actions.loadFolderItems = { folderID, path in
+            let isFirst = await requests.paths.isEmpty
+            let items = try await load?(folderID, path) ?? []
+            if isFirst {
+                throw DriveError.networkUnavailable
+            }
+            return items
+        }
+        let viewModel = BrowserViewModel(items: [folder], actions: actions)
+        viewModel.automaticReloadDelays = []
+        viewModel.navigate(to: "/사진")
+        await viewModel.loadFolderDirectly(path: "/사진")
+        XCTAssertEqual(viewModel.emptyFolderState, .failed)
+        await viewModel.reloadAfterReconnect()
+        XCTAssertEqual(viewModel.currentItems.map(\.id), ["file-1"])
     }
 
     private actor RequestLog {

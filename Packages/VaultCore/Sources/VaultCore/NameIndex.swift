@@ -123,6 +123,12 @@ public actor VaultNameIndex {
         }
     }
 
+    /// 색인 파일이 깨졌는지 SQLite에 묻습니다. 오래 걸릴 수 있어 오류가 났을 때만 부릅니다.
+    public func isDamaged() -> Bool {
+        let rows = try? database.query("PRAGMA quick_check(1)")
+        return rows?.first?.first?.textValue != "ok"
+    }
+
     // MARK: - 조회
 
     public func itemCount() throws -> Int {

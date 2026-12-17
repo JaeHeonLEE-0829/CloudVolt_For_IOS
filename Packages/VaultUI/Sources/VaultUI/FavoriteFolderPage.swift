@@ -20,6 +20,8 @@ struct FavoriteFolderPage: View {
     @State private var showsRemoving = false
     @State private var showsMissing = false
     @State private var folderName = ""
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     private var entries: [FavoriteEntry] {
         viewModel.favoriteEntries(in: folderID)
@@ -30,6 +32,9 @@ struct FavoriteFolderPage: View {
         let byID = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let groups = BrowserSorter.grouped(entries.map(\.item), preferences: viewModel.favoritePreferences)
         content(groups: groups, byID: byID)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(backSwipeGesture)
             .contentMargins(.bottom, bottomMargin, for: .scrollContent)
             .navigationTitle(folderID.flatMap { viewModel.favorites.folder(id: $0)?.name } ?? "즐겨찾기")
             .navigationBarBackButtonHidden(isSelecting)
@@ -67,6 +72,20 @@ struct FavoriteFolderPage: View {
             } message: {
                 Text("지웠거나 다른 곳에서 바뀐 항목일 수 있어요.")
             }
+    }
+
+    /// 보관함과 같이 화면 어디서든 오른쪽으로 쓸면 이전 폴더로 갑니다.
+    private var backSwipeGesture: BackSwipeGesture {
+        BackSwipeGesture(
+            isEnabled: horizontalSizeClass == .compact && folderID != nil && !isSelecting,
+            startsAtEdge: viewModel.favoritePreferences.viewMode == .list,
+            onMove: { _ in },
+            onEnd: { goesBack, _ in
+                if goesBack {
+                    dismiss()
+                }
+            }
+        )
     }
 
     @ViewBuilder

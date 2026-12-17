@@ -59,9 +59,9 @@ extension AppServiceIntegration {
                 at: directory.appendingPathComponent("name-index.sqlite" + suffix)
             )
         }
-        let index = (try? VaultNameIndex(
-            databaseURL: directory.appendingPathComponent("name-index-2.sqlite")
-        )) ?? (try? VaultNameIndex(databaseURL: nil))
+        let databaseURL = directory.appendingPathComponent("name-index-2.sqlite")
+        AppRecovery.shared.removeIndexIfDamaged(at: databaseURL)
+        let index = (try? VaultNameIndex(databaseURL: databaseURL)) ?? (try? VaultNameIndex(databaseURL: nil))
         cachedNameIndex = index
         return index
     }
@@ -86,7 +86,9 @@ extension AppServiceIntegration {
 
     /// 뒤에서 이름 색인을 최신으로 맞춥니다. 처음이면 만들고, 그 뒤에는 바뀐 것만 받습니다.
     func syncIndexInBackground() {
-        guard let synchronizer = indexSynchronizer(), let index = nameIndex() else {
+        guard !AppRecovery.shared.isSafeMode,
+              let synchronizer = indexSynchronizer(), let index = nameIndex()
+        else {
             return
         }
         Task(priority: .utility) {
@@ -100,6 +102,9 @@ extension AppServiceIntegration {
                 // 로그아웃 등으로 멈춘 것이라 오류가 아닙니다.
             } catch {
                 AppActivityLog.logFailure(category: .index, action: "이름 색인 맞추기", error: error)
+                if error is NameIndexError, await index.isDamaged() {
+                    AppRecovery.shared.markIndexDamaged()
+                }
             }
         }
     }
@@ -251,14 +256,17 @@ extension AppServiceIntegration {
         return TransferViewModel(actions: actions)
     }
 
+    func transferQueueURL() -> URL {
+        sharedStateDirectory().appendingPathComponent("transfer-queue.json")
+    }
+
     /// 전송 엔진 박스입니다(캐시됨).
     func transferEngineBox() -> TransferEngineBox {
         let box: TransferEngineBox
         if let cachedTransferEngineBox {
             box = cachedTransferEngineBox
         } else {
-            let queueURL = sharedStateDirectory()
-                .appendingPathComponent("transfer-queue.json")
+            let queueURL = transferQueueURL()
             box = TransferEngineBox {
                 let client = try await AppServiceIntegration.makeDriveClient(
                     secretStore: KeychainSecretStore()
@@ -272,10 +280,17 @@ extension AppServiceIntegration {
                         crypt: crypt,
                         uploadStagingDirectory: AppSharedStorage.uploadStagingDirectory
                     ),
-                    store: JSONTransferQueueStore(fileURL: queueURL)
+                    store: JSONTransferQueueStore(fileURL: queueURL) {
+                        Task { @MainActor in
+                            AppRecovery.shared.report("전송 목록이 깨져 있어 새로 시작했어요. 올리거나 받던 파일이 있었다면 다시 시작해 주세요.")
+                        }
+                    }
                 )
                 AppServiceIntegration.restoreDownloadFolderAccess()
-                await engine.restore()
+                try await engine.restore()
+                if await AppRecovery.shared.isSafeMode {
+                    await engine.pauseAll()
+                }
                 await VaultUploadPlanner.removeUnusedCopies(
                     in: AppSharedStorage.uploadStagingDirectory,
                     batches: engine.snapshot().batches

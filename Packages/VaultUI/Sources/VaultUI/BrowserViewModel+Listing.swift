@@ -3,6 +3,12 @@ import VaultCore
 
 /// 현재 폴더 목록 계산입니다. 결과를 `listingCache`에 두고 다시 씁니다.
 public extension BrowserViewModel {
+    var folderTree: [VaultBrowserItem] {
+        allItems
+            .filter(\.isDirectory)
+            .sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+    }
+
     var selectionSummary: BrowserSelectionSummary {
         let selected = selectedItems
         let selectedPaths = selected.filter(\.isDirectory).map(\.path)

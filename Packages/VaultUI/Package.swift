@@ -11,6 +11,7 @@ let package = Package(
         .library(name: "VaultUI", targets: ["VaultUI"]),
     ],
     dependencies: [
+        .package(path: "../DriveClient"),
         .package(path: "../VaultCore"),
         .package(path: "../VaultCrypto"),
     ],
@@ -24,7 +25,7 @@ let package = Package(
         ),
         .testTarget(
             name: "VaultUITests",
-            dependencies: ["VaultUI", "VaultCore"],
+            dependencies: ["DriveClient", "VaultUI", "VaultCore"],
             swiftSettings: [
                 .enableExperimentalFeature("StrictConcurrency"),
             ]
