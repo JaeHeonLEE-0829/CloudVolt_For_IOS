@@ -54,6 +54,9 @@ targets:
       path: Apps/CloudVaultApp/Info.plist
       properties:
         CFBundleDisplayName: CloudVault
+        # iOS가 날짜와 시스템 단추를 한국어로 보여 주게 합니다. Info.plist는 여기서 만들어집니다.
+        CFBundleDevelopmentRegion: ko
+        CFBundleLocalizations: [ko]
         CFBundleName: $(PRODUCT_NAME)
         CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
@@ -145,6 +148,8 @@ targets:
       path: Apps/CloudVaultFileProvider/Info.plist
       properties:
         CFBundleDisplayName: CloudVault
+        CFBundleDevelopmentRegion: ko
+        CFBundleLocalizations: [ko]
         CFBundleName: $(PRODUCT_NAME)
         CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
@@ -188,6 +193,8 @@ targets:
       path: Apps/CloudVaultShare/Info.plist
       properties:
         CFBundleDisplayName: CloudVault에 올리기
+        CFBundleDevelopmentRegion: ko
+        CFBundleLocalizations: [ko]
         CFBundleName: $(PRODUCT_NAME)
         CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
@@ -234,6 +241,8 @@ targets:
       path: Apps/CloudVaultWidgets/Info.plist
       properties:
         CFBundleDisplayName: CloudVault 전송
+        CFBundleDevelopmentRegion: ko
+        CFBundleLocalizations: [ko]
         CFBundleName: $(PRODUCT_NAME)
         CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)

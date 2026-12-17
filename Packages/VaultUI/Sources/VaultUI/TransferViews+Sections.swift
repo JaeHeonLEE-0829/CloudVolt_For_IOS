@@ -9,18 +9,20 @@ extension TransferListView {
                 HStack {
                     Text(viewModel.summaryTitle)
                         .font(.headline)
-                    Spacer()
-                    Text("\(Int((viewModel.overallProgress * 100).rounded()))%")
-                        .font(.headline.monospacedDigit())
-                        .foregroundStyle(CloudVaultDesignTokens.primaryAccent)
+                    if viewModel.hasActiveTransfers {
+                        Spacer()
+                        Text("\(Int((viewModel.overallProgress * 100).rounded()))%")
+                            .font(.headline.monospacedDigit())
+                            .foregroundStyle(CloudVaultDesignTokens.primaryAccent)
+                    }
                 }
-                ProgressView(value: viewModel.overallProgress)
-                    .tint(CloudVaultDesignTokens.primaryAccent)
-                    .accessibilityLabel("전체 전송 진행률")
-                    .accessibilityValue(
-                        "\(Int((viewModel.overallProgress * 100).rounded()))퍼센트"
-                    )
                 if viewModel.hasActiveTransfers {
+                    ProgressView(value: viewModel.overallProgress)
+                        .tint(CloudVaultDesignTokens.primaryAccent)
+                        .accessibilityLabel("전체 전송 진행률")
+                        .accessibilityValue(
+                            "\(Int((viewModel.overallProgress * 100).rounded()))퍼센트"
+                        )
                     HStack(spacing: 12) {
                         Label(viewModel.speedText, systemImage: "gauge.with.dots.needle.33percent")
                         Label(viewModel.etaText, systemImage: "clock")
