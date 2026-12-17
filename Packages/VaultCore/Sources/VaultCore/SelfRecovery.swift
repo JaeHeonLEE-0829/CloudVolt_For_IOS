@@ -28,7 +28,12 @@ public enum LaunchGuard {
 public struct HealedState<Value> {
     public var value: Value?
     /// 저장된 내용이 깨져 있었는지입니다.
-    public var wasDamaged = false
+    public var wasDamaged: Bool
+
+    public init(value: Value? = nil, wasDamaged: Bool = false) {
+        self.value = value
+        self.wasDamaged = wasDamaged
+    }
 }
 
 /// 저장된 상태를 읽고, 깨졌으면 마지막으로 잘 읽힌 사본에서 되살립니다.
