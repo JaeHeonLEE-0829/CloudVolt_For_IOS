@@ -52,6 +52,7 @@ public enum VaultUploadPlanner {
         let title = files.count == 1 ? files[0].name : "\(files.first?.name ?? "") 외 \(max(0, files.count - 1))개"
         var batch = TransferBatch(direction: .upload, title: title)
         batch.destinationDisplay = destinationDisplay(of: folderPath)
+        batch.destinationPath = folderPath
         var names = existingNames
         for file in files {
             let name = MoveConflictPlanner.uniqueName(for: file.name, existingNames: names)

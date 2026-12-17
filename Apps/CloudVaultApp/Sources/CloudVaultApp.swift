@@ -109,6 +109,7 @@ struct CloudVaultRootView: View {
     @State private var trashViewModel: TrashViewModel
     @State private var transferViewModel: TransferViewModel
     @State private var mediaViewModel: MediaViewModel
+    @State private var transferKeeper: TransferBackgroundKeeper
     @State private var presentation = RootPresentationState()
 
     @Environment(\.scenePhase) private var scenePhase
@@ -145,7 +146,11 @@ struct CloudVaultRootView: View {
         )
         _searchViewModel = State(initialValue: services.makeSearchViewModel())
         _trashViewModel = State(initialValue: services.makeTrashViewModel())
-        _transferViewModel = State(initialValue: services.makeTransferViewModel())
+        let transferViewModel = services.makeTransferViewModel()
+        let transferKeeper = TransferBackgroundKeeper()
+        transferViewModel.onRefresh = { transferKeeper.apply($0) }
+        _transferViewModel = State(initialValue: transferViewModel)
+        _transferKeeper = State(initialValue: transferKeeper)
         // 파일을 눌렀을 때 뜨는 인앱 뷰어도 실제 보관함에서 내용을 읽습니다.
         _mediaViewModel = State(
             initialValue: MediaViewModel(actions: services.makeMediaActions())
@@ -238,8 +243,12 @@ struct CloudVaultRootView: View {
             switch newPhase {
             case .background, .inactive:
                 safetyIntegration.noteBackgrounded()
+                if newPhase == .background {
+                    transferKeeper.didEnterBackground()
+                }
             case .active:
                 safetyIntegration.noteForegrounded()
+                transferKeeper.didBecomeActive()
                 Task {
                     await safetyIntegration.checkShareQueueHandoff()
                     if extensionIntegration.isAuthenticated {
@@ -458,14 +467,6 @@ struct CloudVaultRootView: View {
 struct CloudVaultApp: App {
     init() {
         AppDiagnosticEvents.start()
-        // BGTaskScheduler 등록은 앱 실행 초기에 한 번만 합니다.
-        // 실연동 지점: 코어 TransferEngine이 준비되면 핸들러 안에서
-        // 엔진 재개(큐 복원·전송 계속)를 호출하세요. 전송 상태 변화는
-        // AppExtensionIntegration.applyTransferSnapshot으로 넘기면
-        // Live Activity 표시와 백그라운드 연장 예약이 함께 이뤄집니다.
-        TransferBackgroundRegistration.register {
-            // TODO(M5 실연동): 전송 엔진 계속 실행
-        }
     }
 
     var body: some Scene {

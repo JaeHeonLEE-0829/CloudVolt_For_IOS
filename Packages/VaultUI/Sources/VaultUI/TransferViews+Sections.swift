@@ -150,28 +150,32 @@ extension TransferListView {
         value == value.rounded() ? String(Int(value)) : String(value)
     }
 
+    /// 저장한 위치를 보여 주고, 누르면 그 폴더를 엽니다.
     @ViewBuilder
     private func locationRow(_ batch: TransferBatch) -> some View {
         if batch.direction == .download {
-            downloadLocationRow(batch)
-        } else if let destination = batch.destinationDisplay {
-            LabeledContent("올릴 위치", value: destination)
+            // 위치 기록이 없는 배치는 0.2.7이 앱 문서 폴더에 받은 것입니다.
+            locationButton("저장 위치", folder: batch.destinationDisplay ?? "나의 \(UIDevice.current.model) › CloudVault") {
+                Task { await viewModel.openDestination(of: batch) }
+            }
+            .accessibilityHint("파일 앱에서 폴더를 열어요")
+        } else if let destination = batch.destinationDisplay, let path = batch.uploadFolderPath {
+            locationButton("올릴 위치", folder: destination) {
+                onOpenVaultFolder(path)
+            }
+            .accessibilityHint("보관함에서 폴더를 열어요")
         }
     }
 
-    /// 저장 위치를 보여 주고, 누르면 파일 앱에서 그 폴더를 엽니다.
-    func downloadLocationRow(_ batch: TransferBatch) -> some View {
-        Button {
-            Task { await viewModel.openDestination(of: batch) }
-        } label: {
+    private func locationButton(_ title: String, folder: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             HStack {
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("저장 위치")
+                        Text(title)
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        // 위치 기록이 없는 배치는 0.2.7이 앱 문서 폴더에 받은 것입니다.
-                        Text(batch.destinationDisplay ?? "나의 \(UIDevice.current.model) › CloudVault")
+                        Text(folder)
                             .foregroundStyle(.primary)
                     }
                 } icon: {
@@ -181,7 +185,6 @@ extension TransferListView {
                 Text("열기")
             }
         }
-        .accessibilityHint("파일 앱에서 폴더를 열어요")
     }
 
     func batchSection(_ batch: TransferBatch) -> some View {

@@ -14,8 +14,6 @@ import VaultCore
 /// - 폴더 스냅샷: 보관함 폴더 경로 목록을
 ///   `SharedState/folder-snapshot.json`에 게시해 Share 폴더 피커가
 ///   목록으로 보여줄 수 있게 합니다.
-/// - 전송 표시: Live Activity·백그라운드 예약 코디네이터를 보유합니다.
-///   전송 엔진 스냅샷이 바뀔 때 `applyTransferSnapshot`을 호출하세요.
 @MainActor
 @Observable
 final class AppExtensionIntegration {
@@ -25,8 +23,6 @@ final class AppExtensionIntegration {
 
     @ObservationIgnored
     private let domainRegistrar = FileProviderDomainRegistrar()
-    @ObservationIgnored
-    private let transferCoordinator = TransferLiveActivityCoordinator()
 
     /// 게시할 인증 상태입니다. 비밀값은 절대 담지 않습니다.
     private struct AuthState: Codable {
@@ -134,16 +130,6 @@ final class AppExtensionIntegration {
         let segments = trimmed.split(separator: "/").map(String.init)
             .filter { !$0.isEmpty && $0 != "." && $0 != ".." }
         return segments.isEmpty ? "/" : "/" + segments.joined(separator: "/")
-    }
-
-    // MARK: - 전송 Live Activity
-
-    /// 전송 큐 스냅샷을 Live Activity와 백그라운드 예약에 반영합니다.
-    func applyTransferSnapshot(
-        _ snapshot: TransferQueueSnapshot,
-        etaSeconds: TimeInterval? = nil
-    ) async {
-        await transferCoordinator.apply(snapshot: snapshot, etaSeconds: etaSeconds)
     }
 
     // MARK: - App Group 파일

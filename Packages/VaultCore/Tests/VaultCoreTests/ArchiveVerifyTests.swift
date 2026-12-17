@@ -304,6 +304,7 @@ final class ArchiveExtractPlannerTests: XCTestCase {
         )
         XCTAssertEqual(batch.direction, .upload)
         XCTAssertEqual(batch.destinationDisplay, "보관함 › 여행")
+        XCTAssertEqual(batch.uploadFolderPath, "/여행")
         XCTAssertEqual(batch.items.map(\.name), ["a.jpg", "b.jpg"])
         XCTAssertEqual(batch.items.map(\.sourceReference), ["ref-a", "ref-b"])
         XCTAssertEqual(batch.items.map(\.destinationParentID), ["album", "summer"])

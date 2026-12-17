@@ -293,9 +293,9 @@ public struct TransferBatch: Codable, Equatable, Identifiable, Sendable {
     public var conflictPolicy: TransferConflictPolicy?
     public var dateOnlyPolicy: TransferDateOnlyPolicy
     public var createdAt: Date
-    /// 내려받은 폴더의 표시 이름입니다. (예: `나의 iPhone › CloudVault`)
+    /// 내려받거나 올린 폴더의 표시 이름입니다. (예: `나의 iPhone › CloudVault`)
     public var destinationDisplay: String?
-    /// 내려받은 폴더를 여는 경로입니다. 앱 문서 폴더 안이면 상대 경로입니다.
+    /// 그 폴더를 여는 경로입니다. 내려받기는 앱 문서 폴더 안이면 상대 경로이고, 올리기는 보관함 경로입니다.
     /// 화면이나 로그에 노출하지 마세요.
     public var destinationPath: String?
 
@@ -340,6 +340,16 @@ public struct TransferBatch: Codable, Equatable, Identifiable, Sendable {
         Array(items.filter { $0.state == .running }.prefix(32))
     }
 
+    /// 올린 보관함 폴더의 경로입니다. 0.2.31까지의 기록에는 경로가 없어 표시 이름에서 되돌립니다.
+    public var uploadFolderPath: String? {
+        guard direction == .upload else {
+            return nil
+        }
+        return destinationPath ?? destinationDisplay.map { display in
+            "/" + display.components(separatedBy: " › ").dropFirst().joined(separator: "/")
+        }
+    }
+
     public var completedCount: Int {
         items.count(where: { $0.state == .done })
     }
@@ -369,6 +379,11 @@ public struct TransferQueueSnapshot: Codable, Equatable, Sendable {
         self.uploadLimitBytesPerSecond = uploadLimitBytesPerSecond
         self.downloadLimitBytesPerSecond = downloadLimitBytesPerSecond
         self.isPaused = isPaused
+    }
+
+    /// 사용자가 손대지 않아도 이어지는 묶음입니다. 멈췄거나 확인을 기다리는 묶음은 뺍니다.
+    public var movingBatches: [TransferBatch] {
+        batches.filter { [.waiting, .running, .offline, .waitingQuota].contains($0.state) }
     }
 }
 

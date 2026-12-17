@@ -189,6 +189,9 @@ public final class TransferViewModel {
         !actions.isLiveDataSource
     }
 
+    /// 스냅샷을 읽을 때마다 부릅니다. 화면이 가려져 그려지지 않는 동안에도 불립니다.
+    @ObservationIgnored
+    public var onRefresh: ((TransferQueueSnapshot) -> Void)?
     @ObservationIgnored
     let actions: TransferActions
     @ObservationIgnored
@@ -348,6 +351,7 @@ public final class TransferViewModel {
         lastTransferredBytes = transferred
         lastRefreshDate = now
         update(\.snapshot, to: newSnapshot)
+        onRefresh?(newSnapshot)
         await update(\.statistics, to: actions.statistics())
         await update(\.etaSeconds, to: actions.etaSeconds())
         updateConflictPresentation()
