@@ -146,6 +146,8 @@ struct BrowserFolderHeader: View {
                 .disabled(viewModel.selection.isSelectionMode)
             }
         }
+        // 목록 줄의 둥근 모서리에 첫 글자가 잘리지 않게 합니다.
+        .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 

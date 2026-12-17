@@ -11,7 +11,7 @@
 2. **100% 기능 동등성**: 탐색기, 초고속 로컬 색인 검색, 즐겨찾기, 이미지·동영상 썸네일, 재생 캐시, 통합 전송 매니저, 원격 압축 해제 & 암호 금고, Google Drive 휴지통 복원, 3단계 무결성 검증, 안전장치·로컬 백업·진단 리포트, Google 저장 용량 구독 알림까지 누락 없이 구현합니다. MEGA에서 가져오기는 PC 버전에서만 할 수 있습니다.
 3. **세련된 iOS / iPadOS 네이티브 UX/UI**:
    - **iPhone**: 한 손 조작 중심의 하단 탭 바, 플로팅 미니 전송 바, 롱프레스 미리보기, Dynamic Island / Live Activity 전송 진행률, Face ID 앱 잠금.
-   - **iPadOS**: `NavigationSplitView` 3-컬럼 레이아웃, 우측 인스펙터 패널, 다중 창(`WindowGroup`), 트랙패드 호버 미리보기, 키보드 단축키, Split View 드래그 앤 드롭.
+   - **iPadOS**: `NavigationSplitView` 사이드바 레이아웃, 다중 창(`WindowGroup`), 트랙패드 호버 미리보기, 키보드 단축키, Split View 드래그 앤 드롭.
    - **OS 깊은 통합**: Apple `파일` 앱 연동(`NSFileProviderReplicatedExtension`), 시스템 공유 시트(`Share Extension`), 백그라운드 전송(`BGProcessingTask`).
 
 ---

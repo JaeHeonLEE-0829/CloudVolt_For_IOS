@@ -22,7 +22,6 @@ struct BrowserContentView: View {
     @Bindable var viewModel: BrowserViewModel
     /// 인앱 미디어 뷰어 뷰 모델입니다. 루트가 실연동 액션으로 만들어 넘깁니다.
     @Bindable var mediaViewModel: MediaViewModel
-    @Binding var showsInspector: Bool
     let activeTransferCount: Int
     let onSearch: () -> Void
     let onShowTransfers: () -> Void
@@ -31,6 +30,7 @@ struct BrowserContentView: View {
     @State var searchText = ""
     @State var newFolderName = ""
     @State var showsCreateFolder = false
+    @State var showsInspector = false
     @State var renameTarget: VaultBrowserItem?
     @State var renameText = ""
     @State var hoveredItem: VaultBrowserItem?
@@ -88,7 +88,10 @@ struct BrowserContentView: View {
             }
         }
         .task { await loadStorageUsage() }
-        .onChange(of: viewModel.currentPath) { kindFilter = nil }
+        .onChange(of: viewModel.currentPath) {
+            kindFilter = nil
+            searchText = ""
+        }
         .task(id: viewModel.currentPath) {
             viewModel.cancelThumbnailPrefetches()
             viewModel.loadCurrentFolderIfNeeded()
@@ -126,9 +129,16 @@ struct BrowserContentView: View {
             MoveConflictDialogView(viewModel: viewModel, conflict: conflict)
                 .presentationDetents([.medium, .large])
         }
-        .sheet(isPresented: compactInspectorPresented) {
-            BrowserInspectorPanel(viewModel: viewModel, isPresented: $showsInspector)
-                .presentationDetents([.medium, .large])
+        .sheet(isPresented: $showsInspector) {
+            NavigationStack {
+                BrowserInspectorView(viewModel: viewModel)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("닫기") { showsInspector = false }
+                        }
+                    }
+            }
+            .presentationDetents([.medium, .large])
         }
         .onChange(of: mediaViewModel.isPlaying) { _, isPlaying in
             if isPlaying {
@@ -230,14 +240,6 @@ struct BrowserContentView: View {
         Binding(
             get: { viewModel.pendingMoveConflict },
             set: { if $0 == nil { viewModel.cancelPendingMoveConflict() } }
-        )
-    }
-
-    /// iPhone(compact)에서는 인스펙터 대신 속성 시트로 보여줍니다.
-    var compactInspectorPresented: Binding<Bool> {
-        Binding(
-            get: { showsInspector && horizontalSizeClass == .compact },
-            set: { showsInspector = $0 }
         )
     }
 
