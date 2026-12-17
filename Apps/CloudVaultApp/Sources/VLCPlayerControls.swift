@@ -9,8 +9,8 @@ struct VLCPlayerControls: View {
 
     @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverEnabled
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    /// 막대를 끄는 동안의 위치(초)입니다. 손을 뗄 때 한 번만 옮깁니다.
-    @State private var scrubPosition: TimeInterval?
+    /// 막대를 끄는 동안의 위치(초)입니다. 손을 뗄 때 한 번만 옮기고, 끌기가 취소되면 저절로 비워집니다.
+    @GestureState private var scrubPosition = TimeInterval?.none
 
     private struct AutoHideKey: Equatable {
         let isActive: Bool
@@ -94,71 +94,82 @@ struct VLCPlayerControls: View {
     }
 
     private var timeline: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 0) {
             HStack {
                 Text(MediaViewModel.timeText(position))
                     .accessibilityLabel("지난 시간 \(MediaViewModel.timeText(position))")
                 Spacer()
-                trackMenu
+                if engine.audioTracks.count > 1 {
+                    trackMenu("음성", systemImage: "waveform", tracks: engine.audioTracks, selection: audioSelection)
+                }
+                if engine.subtitleTracks.count > 1 {
+                    trackMenu("자막", systemImage: "captions.bubble", tracks: engine.subtitleTracks, selection: subtitleSelection)
+                }
                 if viewModel.duration > 0 {
                     Text("-" + MediaViewModel.timeText(viewModel.duration - position))
                         .accessibilityLabel("남은 시간 \(MediaViewModel.timeText(viewModel.duration - position))")
                 }
             }
             .font(.footnote.monospacedDigit())
-            Slider(value: sliderValue, in: 0 ... max(viewModel.duration, 1)) { isEditing in
-                if isEditing {
-                    scrubPosition = viewModel.position
-                } else if let scrubPosition {
-                    viewModel.seek(to: scrubPosition)
-                    self.scrubPosition = nil
-                }
-            }
-            .disabled(viewModel.duration <= 0)
-            .accessibilityLabel("재생 위치")
-            .accessibilityValue(MediaViewModel.timeText(position))
+            Slider(value: sliderValue, in: 0 ... max(viewModel.duration, 1))
+                .disabled(viewModel.duration <= 0)
+                .accessibilityLabel("재생 위치")
+                .accessibilityValue(MediaViewModel.timeText(position))
+                .frame(height: 44)
+                .overlay { scrubArea }
         }
         // 갤러리가 안전 영역을 무시하므로 홈 막대와 카메라 자리를 직접 비웁니다.
         .padding(.horizontal, verticalSizeClass == .compact ? 64 : 20)
-        .padding(.bottom, verticalSizeClass == .compact ? 24 : 44)
+        .padding(.bottom, verticalSizeClass == .compact ? 44 : 96)
+    }
+
+    /// 기본 막대는 손잡이를 정확히 잡아야 움직이고, 빗나가면 다음 동영상으로 넘어가 버립니다.
+    /// 막대 어디를 누르거나 끌어도 그 위치로 옮깁니다.
+    private var scrubArea: some View {
+        GeometryReader { proxy in
+            Color.clear
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .updating($scrubPosition) { value, position, _ in
+                            position = time(at: value.location.x, width: proxy.size.width)
+                        }
+                        .onEnded { viewModel.seek(to: time(at: $0.location.x, width: proxy.size.width)) }
+                )
+        }
+        .allowsHitTesting(viewModel.duration > 0)
+        .accessibilityHidden(true)
+    }
+
+    private func time(at x: CGFloat, width: CGFloat) -> TimeInterval {
+        min(max(x / max(width, 1), 0), 1) * viewModel.duration
     }
 
     private var sliderValue: Binding<Double> {
         Binding(
             get: { min(position, max(viewModel.duration, 1)) },
-            set: { newValue in
-                // VoiceOver로 조절하면 끄는 동작 없이 값만 바뀝니다.
-                if scrubPosition == nil {
-                    viewModel.seek(to: newValue)
-                } else {
-                    scrubPosition = newValue
-                }
-            }
+            // 손으로 끄는 것은 `scrubArea`가 받으므로 VoiceOver로 조절할 때만 불립니다.
+            set: { viewModel.seek(to: $0) }
         )
     }
 
-    @ViewBuilder
-    private var trackMenu: some View {
-        if engine.audioTracks.count > 1 || engine.subtitleTracks.count > 1 {
-            Menu {
-                if engine.audioTracks.count > 1 {
-                    Picker("오디오", selection: audioSelection) {
-                        ForEach(engine.audioTracks) { Text($0.title).tag($0.id) }
-                    }
-                }
-                if engine.subtitleTracks.count > 1 {
-                    Picker("자막", selection: subtitleSelection) {
-                        ForEach(engine.subtitleTracks) { Text($0.title).tag($0.id) }
-                    }
-                }
-            } label: {
-                Image(systemName: "captions.bubble")
-                    .font(.title3)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+    private func trackMenu(
+        _ title: String,
+        systemImage: String,
+        tracks: [VLCVideoEngine.Track],
+        selection: Binding<Int32>
+    ) -> some View {
+        Menu {
+            Picker(title, selection: selection) {
+                ForEach(tracks) { Text($0.title).tag($0.id) }
             }
-            .pickerStyle(.menu)
-            .accessibilityLabel("오디오와 자막")
+            .pickerStyle(.inline)
+        } label: {
+            Label(title, systemImage: systemImage)
+                .labelStyle(.titleAndIcon)
+                .padding(.horizontal, 8)
+                .frame(height: 44)
+                .contentShape(Rectangle())
         }
     }
 

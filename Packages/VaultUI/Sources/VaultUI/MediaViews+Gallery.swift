@@ -54,11 +54,14 @@ struct PhotoGalleryView: View {
             if item.kind == .video, item.id == viewModel.gallery.currentID {
                 if fallbackVideoPlayer.supports(item) {
                     fallbackVideoPlayer.content(viewModel)
+                        .ignoresSafeArea()
                 } else {
                     VideoPlayerView(viewModel: viewModel)
+                        .ignoresSafeArea()
                 }
             }
         }
+        .background(PagerInsetFix())
     }
 
     private var selection: Binding<String> {
@@ -67,6 +70,28 @@ struct PhotoGalleryView: View {
             set: { viewModel.goTo(itemID: $0) }
         )
     }
+}
+
+/// 페이지를 넘기는 시스템 스크롤 뷰가 안전 영역만큼 페이지를 줄이고 밀어내지 않게 합니다.
+///
+/// 그대로 두면 재생 막대가 홈 막대와 겹치고, 폰을 돌렸다 세우면 화면이 위로 어긋난 채 남습니다.
+private struct PagerInsetFix: UIViewRepresentable {
+    final class ProbeView: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            var ancestor = superview
+            while let view = ancestor, !(view is UIScrollView) {
+                ancestor = view.superview
+            }
+            (ancestor as? UIScrollView)?.contentInsetAdjustmentBehavior = .never
+        }
+    }
+
+    func makeUIView(context _: Context) -> ProbeView {
+        ProbeView()
+    }
+
+    func updateUIView(_: ProbeView, context _: Context) {}
 }
 
 /// 사진 한 장입니다. 동영상은 재생하기 전까지 대표 장면을 보여 줍니다.
