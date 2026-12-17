@@ -14,8 +14,17 @@ import Foundation
 actor AppThumbnailCache {
     static let shared = AppThumbnailCache()
 
-    /// 동시에 만드는 썸네일 수의 상한입니다.
-    private static let maximumConcurrentBuilds = 3
+    /// 이보다 큰 원본은 메모리를 많이 쓰므로 동영상과 같은 줄에서 만듭니다.
+    static let lightSourceByteLimit: Int64 = 8 * 1_024 * 1_024
+    /// 작은 사진을 동시에 만드는 수의 상한입니다. 사진마다 Drive 첫 응답에 1초 넘게 걸려 여러 장을 함께 받습니다.
+    private static let maximumLightBuilds = 12
+    /// 동영상과 큰 사진을 동시에 만드는 수의 상한입니다.
+    private static let maximumHeavyBuilds = 3
+    /// 오래 이어질 때의 초당 시작 수입니다. 초당 16장을 넘기면 Google이 1분쯤 계정의 모든 요청을
+    /// 거절하므로(PC판 실측), PC 앱과 함께 써도 넘지 않게 잡습니다.
+    private static let buildsPerSecond = 8.0
+    /// 쉬고 난 뒤 기다리지 않고 바로 시작할 수 있는 수입니다.
+    private static let buildBurst = 40.0
     /// 메모리 캐시 총량 상한(바이트)입니다.
     private static let memoryByteLimit = 48 * 1_024 * 1_024
     /// 만들다 실패한 썸네일을 다시 시도하지 않는 시간(초)입니다.
@@ -23,14 +32,27 @@ actor AppThumbnailCache {
 
     private let memory: NSCache<NSString, NSData>
     private let directory: URL
-    private var runningBuilds = 0
-    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private let lightLane = BuildLane(limit: AppThumbnailCache.maximumLightBuilds)
+    private let heavyLane = BuildLane(limit: AppThumbnailCache.maximumHeavyBuilds)
+    /// 다음 썸네일을 시작해도 되는 시각입니다.
+    private var nextBuildTime: TimeInterval = 0
     /// 최근에 실패한 키와 그 시각입니다. 목록을 넘길 때마다 같은 원본을 다시
     /// 내려받다 또 실패하는 일을 막습니다.
     private var failedAt: [String: Date] = [:]
     /// 만들고 있는 썸네일입니다. 같은 키를 여러 화면이 동시에 요청하면 원본을
     /// 한 번만 내려받고 결과를 나눠 씁니다(이슈 #12).
     private var inFlight: [String: InFlightBuild] = [:]
+
+    /// 동영상이 사진을 막지 않도록 줄을 나눕니다. 이 actor 안에서만 씁니다.
+    private final class BuildLane {
+        let limit: Int
+        var running = 0
+        var waiters: [CheckedContinuation<Void, Never>] = []
+
+        init(limit: Int) {
+            self.limit = limit
+        }
+    }
 
     private struct InFlightBuild {
         let id: UUID
@@ -63,11 +85,12 @@ actor AppThumbnailCache {
     /// 같은 키를 이미 만들고 있으면 그 결과를 함께 기다립니다. 기다리던 화면이
     /// 모두 사라지면 만들던 작업도 멈춥니다.
     ///
-    /// 만드는 작업은 한 번에 `maximumConcurrentBuilds`개까지만 돕니다. 차례를
+    /// 만드는 작업은 줄마다 정해진 수까지만 돕니다. 차례를
     /// 기다리는 동안 요청이 취소되면(화면에서 사라진 행) 만들지 않고 끝냅니다.
     /// 최근에 실패한 키는 `failureRetryInterval` 동안 만들지 않고 `nil`을 돌려줍니다.
     func thumbnail(
         forKey key: String,
+        isHeavy: Bool = false,
         make: @escaping @Sendable () async throws -> Data?
     ) async throws -> Data? {
         if let cached = cachedData(forKey: key) {
@@ -85,7 +108,11 @@ actor AppThumbnailCache {
             let id = UUID()
             let task = Task {
                 defer { removeBuild(forKey: key, id: id) }
-                return try await buildThumbnail(forKey: key, make: make)
+                return try await buildThumbnail(
+                    forKey: key,
+                    lane: isHeavy ? heavyLane : lightLane,
+                    make: make
+                )
             }
             build = InFlightBuild(id: id, task: task, waiterCount: 1)
             inFlight[key] = build
@@ -118,11 +145,13 @@ actor AppThumbnailCache {
 
     private func buildThumbnail(
         forKey key: String,
+        lane: BuildLane,
         make: @Sendable () async throws -> Data?
     ) async throws -> Data? {
-        await acquireBuildSlot()
-        defer { releaseBuildSlot() }
+        await acquireBuildSlot(in: lane)
+        defer { releaseBuildSlot(in: lane) }
         try Task.checkCancellation()
+        try await waitForBuildRate()
         do {
             let data = try await make()
             if let data, !data.isEmpty {
@@ -198,22 +227,31 @@ actor AppThumbnailCache {
 
     // MARK: - 동시 실행 제한
 
-    private func acquireBuildSlot() async {
-        if runningBuilds < Self.maximumConcurrentBuilds {
-            runningBuilds += 1
+    private func acquireBuildSlot(in lane: BuildLane) async {
+        if lane.running < lane.limit {
+            lane.running += 1
             return
         }
         await withCheckedContinuation { continuation in
-            waiters.append(continuation)
+            lane.waiters.append(continuation)
         }
     }
 
-    private func releaseBuildSlot() {
-        if waiters.isEmpty {
-            runningBuilds -= 1
+    private func releaseBuildSlot(in lane: BuildLane) {
+        if lane.waiters.isEmpty {
+            lane.running -= 1
         } else {
             // 자리를 그대로 다음 대기자에게 넘깁니다.
-            waiters.removeFirst().resume()
+            lane.waiters.removeFirst().resume()
+        }
+    }
+
+    private func waitForBuildRate() async throws {
+        let now = Date().timeIntervalSinceReferenceDate
+        let start = max(nextBuildTime, now - Self.buildBurst / Self.buildsPerSecond)
+        nextBuildTime = start + 1 / Self.buildsPerSecond
+        if start > now {
+            try await Task.sleep(for: .seconds(start - now))
         }
     }
 }

@@ -73,6 +73,10 @@ extension AppServiceIntegration {
                 )
             }
         )
+        actions.exportFile = { [weak self] item in
+            guard let self else { throw CancellationError() }
+            return try await exportItemForSharing(item)
+        }
         actions.originalImageData = { [weak self] item in
             try await self?.viewerOriginalImage(for: item)
         }

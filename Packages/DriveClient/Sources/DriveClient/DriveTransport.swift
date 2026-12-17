@@ -9,12 +9,21 @@ public struct DriveHTTPRequest: Equatable, Sendable {
     public var url: URL
     public var headers: [String: String]
     public var body: Data?
+    /// 호출한 작업이 취소되면 전송도 바로 끊습니다. 쓰기는 서버에 닿았을 수 있으므로 켜지 마세요.
+    public var stopsWhenCancelled: Bool
 
-    public init(method: String, url: URL, headers: [String: String] = [:], body: Data? = nil) {
+    public init(
+        method: String,
+        url: URL,
+        headers: [String: String] = [:],
+        body: Data? = nil,
+        stopsWhenCancelled: Bool = false
+    ) {
         self.method = method
         self.url = url
         self.headers = headers
         self.body = body
+        self.stopsWhenCancelled = stopsWhenCancelled
     }
 
     /// 대소문자를 구분하지 않고 헤더 값을 찾습니다.
@@ -62,6 +71,10 @@ public struct URLSessionDriveHTTPTransport: DriveHTTPTransport {
         }
         urlRequest.httpBody = request.body
 
+        if request.stopsWhenCancelled {
+            let (data, response) = try await session.data(for: urlRequest)
+            return try Self.makeResponse(data: data, response: response)
+        }
         let session = session
         return try await withCheckedThrowingContinuation { continuation in
             let task = session.dataTask(with: urlRequest) { data, response, error in
@@ -69,25 +82,22 @@ public struct URLSessionDriveHTTPTransport: DriveHTTPTransport {
                     continuation.resume(throwing: error)
                     return
                 }
-                guard let httpResponse = response as? HTTPURLResponse else {
-                    continuation.resume(throwing: DriveError.invalidResponse)
-                    return
-                }
-                var headers: [String: String] = [:]
-                for (field, value) in httpResponse.allHeaderFields {
-                    if let field = field as? String, let value = value as? String {
-                        headers[field] = value
-                    }
-                }
-                continuation.resume(
-                    returning: DriveHTTPResponse(
-                        statusCode: httpResponse.statusCode,
-                        headers: headers,
-                        body: data ?? Data()
-                    )
-                )
+                continuation.resume(with: Result { try Self.makeResponse(data: data, response: response) })
             }
             task.resume()
         }
+    }
+
+    private static func makeResponse(data: Data?, response: URLResponse?) throws -> DriveHTTPResponse {
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw DriveError.invalidResponse
+        }
+        var headers: [String: String] = [:]
+        for (field, value) in httpResponse.allHeaderFields {
+            if let field = field as? String, let value = value as? String {
+                headers[field] = value
+            }
+        }
+        return DriveHTTPResponse(statusCode: httpResponse.statusCode, headers: headers, body: data ?? Data())
     }
 }

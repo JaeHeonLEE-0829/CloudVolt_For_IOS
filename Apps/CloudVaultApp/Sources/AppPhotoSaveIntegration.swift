@@ -47,6 +47,27 @@ extension AppServiceIntegration {
             throw Self.photoSaveUserError(for: error)
         }
     }
+
+    /// 사진·동영상 원본을 공유 시트에 넘길 임시 파일로 만듭니다. 공유가 끝나면 화면이 지우고,
+    /// 남더라도 다음 저장·공유나 로그아웃 때 지웁니다.
+    func exportItemForSharing(_ item: VaultBrowserItem) async throws -> URL {
+        do {
+            return try await Self.writePhotoExportFile(
+                provider: mediaProvider(),
+                itemID: item.id,
+                fileName: item.name
+            )
+        } catch {
+            if !(error is CancellationError) {
+                AppActivityLog.logFailure(
+                    category: .browser,
+                    action: "공유할 파일 만들기(종류 \(item.kind.koreanTitle))",
+                    error: error
+                )
+            }
+            throw Self.photoSaveUserError(for: error)
+        }
+    }
 }
 
 // MARK: - 격리가 필요 없는 도우미
@@ -91,15 +112,15 @@ extension AppServiceIntegration {
     ) async throws -> URL {
         let plainSize = try await provider.plainSize(itemID: itemID)
         guard plainSize > 0 else {
-            throw MediaActionUserError(message: "파일이 비어 있어서 사진 앱에 저장할 수 없어요.")
+            throw MediaActionUserError(message: "파일이 비어 있어서 내보낼 수 없어요.")
         }
         guard plainSize <= PhotoSaveLimits.exportFileByteCount else {
-            throw MediaActionUserError(message: "파일이 너무 커서 사진 앱에 저장할 수 없어요.")
+            throw MediaActionUserError(message: "파일이 너무 커서 내보낼 수 없어요.")
         }
         // 임시 파일과 사진 앱의 복사본이 잠시 함께 있으므로 두 배가 필요합니다.
         let required = plainSize * 2 + PhotoSaveLimits.freeSpaceMarginByteCount
         if let available = availableTemporaryByteCount(), available < required {
-            throw MediaActionUserError(message: "기기 저장 공간이 부족해서 사진 앱에 저장할 수 없어요.")
+            throw MediaActionUserError(message: "기기 저장 공간이 부족해서 내보낼 수 없어요.")
         }
         removePhotoExportFiles()
         let directory = photoExportRootDirectory()
@@ -176,7 +197,7 @@ extension AppServiceIntegration {
         }
         let nsError = error as NSError
         if nsError.domain == NSCocoaErrorDomain, nsError.code == CocoaError.Code.fileWriteOutOfSpace.rawValue {
-            return MediaActionUserError(message: "기기 저장 공간이 부족해서 사진 앱에 저장할 수 없어요.")
+            return MediaActionUserError(message: "기기 저장 공간이 부족해서 내보낼 수 없어요.")
         }
         if nsError.domain == PHPhotosErrorDomain {
             return MediaActionUserError(
@@ -184,7 +205,7 @@ extension AppServiceIntegration {
             )
         }
         return MediaActionUserError(
-            message: "원본을 내려받지 못해서 저장하지 못했어요. 네트워크 연결을 확인하고 다시 시도해 주세요."
+            message: "원본을 내려받지 못했어요. 네트워크 연결을 확인하고 다시 시도해 주세요."
         )
     }
 

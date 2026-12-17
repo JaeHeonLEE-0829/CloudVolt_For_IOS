@@ -13,6 +13,7 @@ public struct MediaViewerView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var hidesBars = false
     @State private var shareURL: URL?
+    @State private var sharedOriginal: SharedOriginal?
     @State private var showsSavedNotice = false
     @State private var showsDownloadNotice = false
     @State private var downloadLocation = ""
@@ -66,8 +67,18 @@ public struct MediaViewerView: View {
                         } label: {
                             Label("사진 앱에 저장", systemImage: "square.and.arrow.down")
                         }
-                        .disabled(viewModel.isSavingToPhotos)
+                        .disabled(viewModel.isExportingOriginal)
                         .accessibilityLabel("사진 앱에 저장")
+                        if viewModel.actions.exportFile != nil {
+                            Button {
+                                Task {
+                                    sharedOriginal = await viewModel.prepareShareFile().map(SharedOriginal.init)
+                                }
+                            } label: {
+                                Label("공유", systemImage: "square.and.arrow.up")
+                            }
+                            .disabled(viewModel.isExportingOriginal)
+                        }
                     }
                     if viewModel.canDownload, viewModel.currentItem != nil {
                         Button {
@@ -90,21 +101,17 @@ public struct MediaViewerView: View {
                 }
             }
             .overlay(alignment: .top) {
-                if viewModel.isLoading {
-                    ProgressView("불러오는 중…")
+                if let progressMessage {
+                    ProgressView(progressMessage)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                         .background(.regularMaterial, in: Capsule())
                         .padding(.top, 12)
-                        .accessibilityLabel("내용을 불러오는 중")
-                } else if viewModel.isSavingToPhotos {
-                    ProgressView("사진 앱에 저장하는 중…")
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .background(.regularMaterial, in: Capsule())
-                        .padding(.top, 12)
-                        .accessibilityLabel("사진 앱에 저장하는 중")
                 }
+            }
+            .sheet(item: $sharedOriginal) { original in
+                ShareSheet(url: original.url)
+                    .presentationDetents([.medium, .large])
             }
             .alert("문제가 생겼어요", isPresented: errorPresented) {
                 Button("확인") { viewModel.dismissError() }
@@ -130,6 +137,18 @@ public struct MediaViewerView: View {
             .onDisappear {
                 viewModel.saveResume()
             }
+    }
+
+    private var progressMessage: String? {
+        if viewModel.isLoading {
+            "불러오는 중…"
+        } else if viewModel.isSavingToPhotos {
+            "사진 앱에 저장하는 중…"
+        } else if viewModel.isPreparingShare {
+            "공유할 파일을 준비하는 중…"
+        } else {
+            nil
+        }
     }
 
     @ViewBuilder

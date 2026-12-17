@@ -220,45 +220,6 @@ public struct DriveClient: Sendable {
 }
 
 public extension DriveClient {
-    // MARK: - 다운로드
-
-    /// 파일 내용을 내려받습니다. `range`를 주면 HTTP Range 요청을 보냅니다.
-    func download(fileID: String, range: ClosedRange<Int64>? = nil) async throws -> Data {
-        try await downloadChunk(fileID: fileID, range: range).data
-    }
-
-    /// 오프셋/길이로 파일 일부를 내려받습니다.
-    func download(fileID: String, offset: Int64, length: Int64) async throws -> Data {
-        guard offset >= 0, length > 0 else {
-            throw DriveError.invalidRequest
-        }
-        return try await download(fileID: fileID, range: offset ... (offset + length - 1))
-    }
-
-    func downloadChunk(fileID: String, range: ClosedRange<Int64>? = nil) async throws -> DriveDownloadChunk {
-        if let range, range.lowerBound < 0 {
-            throw DriveError.invalidRequest
-        }
-        let url = makeURL(
-            path: "files/\(Self.encodePathSegment(fileID))",
-            queryItems: [
-                URLQueryItem(name: "alt", value: "media"),
-                URLQueryItem(name: "supportsAllDrives", value: "true"),
-            ]
-        )
-        var headers: [String: String] = [:]
-        if let range {
-            headers["Range"] = "bytes=\(range.lowerBound)-\(range.upperBound)"
-        }
-        let response = try await perform(method: "GET", url: url, headers: headers, allowedStatusCodes: [200, 206])
-        let contentRange = response.header(forField: "Content-Range")
-        return DriveDownloadChunk(
-            data: response.body,
-            contentRange: contentRange,
-            totalSize: Self.totalSize(fromContentRange: contentRange)
-        )
-    }
-
     // MARK: - 생성/이동/이름변경/휴지통
 
     func createFolder(name: String, parentID: String? = nil) async throws -> DriveFile {
@@ -453,7 +414,8 @@ extension DriveClient {
         url: URL,
         headers: [String: String] = [:],
         body: Data? = nil,
-        allowedStatusCodes: Set<Int> = [200, 201]
+        allowedStatusCodes: Set<Int> = [200, 201],
+        stopsWhenCancelled: Bool = false
     ) async throws -> DriveHTTPResponse {
         let policy = configuration.retryPolicy
         let maxAttempts = method == "GET" ? policy.maxAttempts : 1
@@ -462,10 +424,13 @@ extension DriveClient {
             attempt += 1
             do {
                 return try await performOnce(
-                    method: method,
-                    url: url,
-                    headers: headers,
-                    body: body,
+                    DriveHTTPRequest(
+                        method: method,
+                        url: url,
+                        headers: headers,
+                        body: body,
+                        stopsWhenCancelled: stopsWhenCancelled
+                    ),
                     allowedStatusCodes: allowedStatusCodes
                 )
             } catch let failure as DriveAttemptFailure {
@@ -482,10 +447,7 @@ extension DriveClient {
     }
 
     private func performOnce(
-        method: String,
-        url: URL,
-        headers: [String: String],
-        body: Data?,
+        _ request: DriveHTTPRequest,
         allowedStatusCodes: Set<Int>
     ) async throws -> DriveHTTPResponse {
         let token: String
@@ -494,12 +456,11 @@ extension DriveClient {
         } catch let error where !(error is CancellationError) {
             throw DriveAttemptFailure(error: error, kind: .token)
         }
-        var allHeaders = headers
-        allHeaders["Authorization"] = "Bearer \(token)"
-        if allHeaders["Accept"] == nil {
-            allHeaders["Accept"] = "application/json"
+        var request = request
+        request.headers["Authorization"] = "Bearer \(token)"
+        if request.headers["Accept"] == nil {
+            request.headers["Accept"] = "application/json"
         }
-        let request = DriveHTTPRequest(method: method, url: url, headers: allHeaders, body: body)
         let response: DriveHTTPResponse
         do {
             response = try await transport.send(request)
