@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import VaultCore
 
-/// 보관함 탐색기 루트입니다. iPhone은 4탭, iPad는 3컬럼으로 적응합니다.
+/// 보관함 탐색기 루트입니다. iPhone은 4탭, iPad는 사이드바와 내용 화면으로 적응합니다.
 public struct VaultBrowserRootView: View {
     @State private var viewModel: BrowserViewModel
     @State private var searchViewModel: SearchViewModel
@@ -135,38 +135,18 @@ public struct VaultBrowserRootView: View {
         )
     }
 
-    private var compactTabs: some View {
-        TabView(selection: $selectedTab) {
-            NavigationStack {
-                vaultView
-            }
-            .tabItem {
-                Label(BrowserTab.vault.koreanTitle, systemImage: BrowserTab.vault.systemImage)
-            }
-            .tag(BrowserTab.vault)
-
+    @ViewBuilder
+    private func tabContent(_ tab: BrowserTab) -> some View {
+        switch tab {
+        case .vault:
+            NavigationStack { vaultView }
+        case .favorites:
             favoritesView
-                .tabItem {
-                    Label(BrowserTab.favorites.koreanTitle, systemImage: BrowserTab.favorites.systemImage)
-                }
-                .tag(BrowserTab.favorites)
-
-            NavigationStack {
-                TransferListView(viewModel: transferViewModel)
-            }
-            .tabItem {
-                Label(BrowserTab.transfers.koreanTitle, systemImage: BrowserTab.transfers.systemImage)
-            }
-            .tag(BrowserTab.transfers)
-
-            NavigationStack {
-                VaultSearchView(viewModel: searchViewModel, onJump: handleJump)
-            }
-            .tabItem {
-                Label(BrowserTab.search.koreanTitle, systemImage: BrowserTab.search.systemImage)
-            }
-            .tag(BrowserTab.search)
-
+        case .transfers:
+            NavigationStack { TransferListView(viewModel: transferViewModel) }
+        case .search:
+            NavigationStack { VaultSearchView(viewModel: searchViewModel, onJump: handleJump) }
+        case .more:
             NavigationStack {
                 VaultMoreView(
                     trashViewModel: trashViewModel,
@@ -175,10 +155,18 @@ public struct VaultBrowserRootView: View {
                     playbackCacheActions: playbackCacheActions
                 )
             }
-            .tabItem {
-                Label(BrowserTab.more.koreanTitle, systemImage: BrowserTab.more.systemImage)
+        }
+    }
+
+    private var compactTabs: some View {
+        TabView(selection: $selectedTab) {
+            ForEach(BrowserTab.allCases, id: \.self) { tab in
+                tabContent(tab)
+                    .tabItem {
+                        Label(tab.koreanTitle, systemImage: tab.systemImage)
+                    }
+                    .tag(tab)
             }
-            .tag(BrowserTab.more)
         }
     }
 
@@ -194,7 +182,13 @@ public struct VaultBrowserRootView: View {
                     }
                 )
             ) {
-                Section("보관함") {
+                Section {
+                    ForEach(BrowserTab.allCases, id: \.self) { tab in
+                        Label(tab.koreanTitle, systemImage: tab.systemImage)
+                            .tag(tab)
+                    }
+                }
+                Section("폴더") {
                     ForEach(viewModel.folderTree) { folder in
                         Button {
                             selectedTab = .vault
@@ -205,37 +199,15 @@ public struct VaultBrowserRootView: View {
                         .accessibilityLabel("\(folder.name) 폴더 열기")
                     }
                 }
-                Section {
-                    ForEach(BrowserTab.allCases, id: \.self) { tab in
-                        Label(tab.koreanTitle, systemImage: tab.systemImage)
-                            .tag(tab)
-                    }
-                }
             }
             .navigationTitle("CloudVault")
-        } content: {
-            switch selectedTab {
-            case .vault:
-                vaultView
-            case .favorites:
-                favoritesView
-            case .transfers:
-                TransferListView(viewModel: transferViewModel)
-            case .search:
-                VaultSearchView(viewModel: searchViewModel, onJump: handleJump)
-            case .more:
-                VaultMoreView(
-                    trashViewModel: trashViewModel,
-                    safetyViewModel: safetyViewModel,
-                    browserViewModel: viewModel,
-                    playbackCacheActions: playbackCacheActions
-                )
-            }
         } detail: {
-            BrowserInspectorView(viewModel: viewModel)
+            // 좁은 칸으로 분류되면 아이폰용 속성 시트가 함께 열립니다.
+            tabContent(selectedTab)
+                .environment(\.horizontalSizeClass, .regular)
         }
         .inspector(isPresented: $showsInspector) {
-            BrowserInspectorView(viewModel: viewModel)
+            BrowserInspectorPanel(viewModel: viewModel, isPresented: $showsInspector)
                 .inspectorColumnWidth(min: 240, ideal: 300, max: 420)
         }
     }
@@ -253,6 +225,23 @@ struct BrowserPlaceholderView: View {
             Text(message)
         }
         .navigationTitle(title)
+    }
+}
+
+/// 닫기 버튼이 있는 속성 화면입니다. iPhone은 시트로, iPad는 오른쪽 칸으로 띄웁니다.
+struct BrowserInspectorPanel: View {
+    let viewModel: BrowserViewModel
+    @Binding var isPresented: Bool
+
+    var body: some View {
+        NavigationStack {
+            BrowserInspectorView(viewModel: viewModel)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("닫기") { isPresented = false }
+                    }
+                }
+        }
     }
 }
 

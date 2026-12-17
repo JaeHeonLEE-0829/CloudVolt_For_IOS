@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import VaultCore
 
 /// 보관함 항목을 기기로 내려받는 연결부입니다(이슈 #14, #18).
@@ -41,7 +42,8 @@ extension AppServiceIntegration {
                 candidates += try await listing.descendants(of: folder)
             }
         }
-        let location = VaultDownloadPlanner.location(of: folder.path, documentsPath: documents.path)
+        let device = UIDevice.current.model
+        let location = VaultDownloadPlanner.location(of: folder.path, documentsPath: documents.path, deviceName: device)
         var plan = VaultDownloadPlanner.plan(
             roots: roots,
             candidates: candidates,
