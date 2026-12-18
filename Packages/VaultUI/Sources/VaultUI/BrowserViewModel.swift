@@ -222,6 +222,7 @@ public final class BrowserViewModel {
     public var searchPreferences = BrowserDisplayPreferences() {
         didSet { searchPreferences.saveToStorage(if: persistsPreferences, key: Self.searchPreferencesKey) }
     }
+
     /// 등록한 항목의 지금 정보입니다(키는 항목 ID).
     public internal(set) var favoriteItems: [String: VaultBrowserItem] = [:]
     /// 보관함에서 찾을 수 없는 항목의 ID입니다. 색인이 없으면 비워 둡니다.
