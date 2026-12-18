@@ -217,6 +217,12 @@ public final class BrowserViewModel {
     }
 
     static let favoritePreferencesKey = "browser.favoritePreferences"
+
+    /// 검색 결과의 보기·정렬·분류 설정입니다. 보관함과 따로 기억합니다.
+    public var searchPreferences = BrowserDisplayPreferences() {
+        didSet { searchPreferences.saveToStorage(if: persistsPreferences, key: Self.searchPreferencesKey) }
+    }
+
     /// 등록한 항목의 지금 정보입니다(키는 항목 ID).
     public internal(set) var favoriteItems: [String: VaultBrowserItem] = [:]
     /// 보관함에서 찾을 수 없는 항목의 ID입니다. 색인이 없으면 비워 둡니다.
@@ -309,6 +315,7 @@ public final class BrowserViewModel {
         self.favorites = favorites ?? stored.value ?? FavoritesEngine()
         recoveryNotice = stored.wasDamaged ? "저장된 즐겨찾기가 깨져 있어 마지막으로 잘 열렸던 상태로 되돌렸어요." : nil
         favoritePreferences = .restoredFromStorage(if: persistsPreferences, key: Self.favoritePreferencesKey)
+        searchPreferences = .restoredFromStorage(if: persistsPreferences, key: Self.searchPreferencesKey)
         pendingDeletions = PendingDeletionManager()
         self.deleteUndoDuration = deleteUndoDuration
         errorMessage = nil
@@ -573,4 +580,8 @@ extension FavoritesEngine {
             UserDefaults.standard.removeObject(forKey: damagedKey)
         }
     }
+}
+
+extension BrowserViewModel {
+    static let searchPreferencesKey = "browser.searchPreferences"
 }

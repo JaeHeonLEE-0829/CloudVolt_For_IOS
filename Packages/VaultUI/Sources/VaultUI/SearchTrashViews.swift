@@ -1,30 +1,57 @@
 import SwiftUI
 import VaultCore
 
+// swiftlint:disable type_body_length
 /// 보관함 전체 검색 화면입니다. 범위 칩, 최근 검색어, 결과, 폴더 점프를 담습니다.
+/// 결과는 보관함처럼 목록·아이콘 보기와 정렬·분류를 고를 수 있습니다.
 struct VaultSearchView: View {
     @Bindable var viewModel: SearchViewModel
+    /// 썸네일과 검색 결과 보기 설정을 씁니다.
+    @Bindable var browserViewModel: BrowserViewModel
     var onJump: (SearchJumpTarget) -> Void
 
+    @State private var gridWidth: CGFloat = 0
     @Environment(\.dismiss) private var dismiss
 
+    private var preferences: BrowserDisplayPreferences {
+        browserViewModel.searchPreferences
+    }
+
+    /// 결과가 화면에 나오는 때입니다. 이때만 아이콘 보기로 바꿉니다.
+    private var showsResults: Bool {
+        !viewModel.query.trimmingCharacters(in: .whitespaces).isEmpty
+            && !viewModel.isSearching && !viewModel.results.isEmpty
+    }
+
     var body: some View {
-        VaultList {
-            if viewModel.showsSampleDataBanner {
-                Section {
-                    SampleDataBannerView()
-                        .listRowInsets(EdgeInsets())
+        let groups = BrowserSorter.grouped(viewModel.results.map(\.item), preferences: preferences)
+        Group {
+            if showsResults, let minimumCellSize = preferences.viewMode.iconCellSize {
+                resultGrid(groups: groups, minimumCellSize: minimumCellSize)
+            } else {
+                VaultList {
+                    if viewModel.showsSampleDataBanner {
+                        Section {
+                            SampleDataBannerView()
+                                .listRowInsets(EdgeInsets())
+                        }
+                    }
+                    indexStatusSection
+                    scopeSection
+                    if viewModel.query.trimmingCharacters(in: .whitespaces).isEmpty {
+                        recentSection
+                    } else {
+                        resultsSection(groups: groups)
+                    }
                 }
             }
-            indexStatusSection
-            scopeSection
-            if viewModel.query.trimmingCharacters(in: .whitespaces).isEmpty {
-                recentSection
-            } else {
-                resultsSection
-            }
         }
+        // minWidth가 없으면 넓어진 격자가 이 틀까지 넓혀, 회전한 뒤 폭을 다시 못 줄입니다.
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
+        .vaultBackground()
         .navigationTitle("검색")
+        .toolbar { viewOptionsToolbar }
         .searchable(
             text: $viewModel.query,
             placement: .navigationBarDrawer(displayMode: .always),
@@ -47,6 +74,14 @@ struct VaultSearchView: View {
             get: { viewModel.errorMessage != nil },
             set: { if !$0 { viewModel.dismissError() } }
         )
+    }
+
+    private var viewOptionsToolbar: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            BrowserViewOptionsMenu(preferences: $browserViewModel.searchPreferences) {
+                EmptyView()
+            }
+        }
     }
 
     @ViewBuilder
@@ -81,19 +116,22 @@ struct VaultSearchView: View {
         }
     }
 
-    private var scopeSection: some View {
-        Section {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(viewModel.scopeOptions, id: \.koreanTitle) { option in
-                        VaultChip(title: option.koreanTitle, isSelected: viewModel.scope == option) {
-                            Task { await viewModel.selectScope(option) }
-                        }
+    private var scopeChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(viewModel.scopeOptions, id: \.koreanTitle) { option in
+                    VaultChip(title: option.koreanTitle, isSelected: viewModel.scope == option) {
+                        Task { await viewModel.selectScope(option) }
                     }
                 }
             }
-            .accessibilityLabel("검색 범위")
-            .plainListRow()
+        }
+        .accessibilityLabel("검색 범위")
+    }
+
+    private var scopeSection: some View {
+        Section {
+            scopeChips.plainListRow()
         }
     }
 
@@ -138,60 +176,113 @@ struct VaultSearchView: View {
         }
     }
 
-    private func showInVault(_ result: VaultSearchResult) {
+    private func showInVault(_ item: VaultBrowserItem) {
         Task { await viewModel.recordQuery() }
-        viewModel.jump(to: result)
+        viewModel.jump(to: VaultSearchResult(item: item))
         if let target = viewModel.consumeJump() {
             onJump(target)
         }
         dismiss()
     }
 
-    private var resultsSection: some View {
-        Section("검색 결과") {
-            if viewModel.isSearching {
-                HStack {
-                    ProgressView()
-                    Text("검색 중이에요…")
-                        .foregroundStyle(.secondary)
-                }
-            } else if viewModel.results.isEmpty {
-                ContentUnavailableView {
-                    Label("결과 없음", systemImage: "magnifyingglass")
-                } description: {
-                    Text("다른 검색어로 다시 시도해 보세요.")
-                }
-            } else {
-                ForEach(viewModel.results) { result in
-                    Button {
-                        showInVault(result)
-                    } label: {
-                        searchResultRow(result)
+    @ViewBuilder
+    private func resultsSection(groups: [BrowserItemGroup]) -> some View {
+        if viewModel.isSearching || viewModel.results.isEmpty {
+            Section("검색 결과") {
+                if viewModel.isSearching {
+                    HStack {
+                        ProgressView()
+                        Text("검색 중이에요…")
+                            .foregroundStyle(.secondary)
                     }
-                    .contextMenu {
+                } else {
+                    ContentUnavailableView {
+                        Label("결과 없음", systemImage: "magnifyingglass")
+                    } description: {
+                        Text("다른 검색어로 다시 시도해 보세요.")
+                    }
+                }
+            }
+        } else {
+            resultSections(groups: groups) { searchResultRow($0) }
+        }
+    }
+
+    private func resultGrid(groups: [BrowserItemGroup], minimumCellSize: Double) -> some View {
+        let layout = BrowserGridLayout(width: gridWidth, minimumCellSize: minimumCellSize)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: BrowserGridLayout.margin) {
+                if viewModel.showsSampleDataBanner {
+                    SampleDataBannerView()
+                }
+                indexStatusSection
+                scopeChips
+                LazyVGrid(columns: layout.columns, spacing: BrowserGridLayout.spacing) {
+                    resultSections(groups: groups) { searchResultCell($0, cellSize: layout.cellSize) }
+                }
+            }
+            .padding(BrowserGridLayout.margin)
+        }
+    }
+
+    private func resultSections(
+        groups: [BrowserItemGroup],
+        @ViewBuilder cell: @escaping (VaultBrowserItem) -> some View
+    ) -> some View {
+        ForEach(groups) { group in
+            Section {
+                if !group.isCollapsed {
+                    ForEach(group.items) { item in
                         Button {
-                            showInVault(result)
+                            showInVault(item)
                         } label: {
-                            Label("보관함으로 이동", systemImage: "folder")
+                            cell(item)
                         }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button {
+                                showInVault(item)
+                            } label: {
+                                Label("보관함으로 이동", systemImage: "folder")
+                            }
+                        }
+                        .accessibilityLabel(
+                            "\(item.name), \(item.kind.koreanTitle), 위치 \(VaultPath.parent(of: item.path))"
+                        )
+                        .accessibilityHint("두 번 탭하면 원래 폴더로 이동해요")
                     }
-                    .accessibilityLabel(
-                        "\(result.item.name), \(result.item.kind.koreanTitle), "
-                            + "위치 \(VaultPath.parent(of: result.item.path))"
-                    )
-                    .accessibilityHint("두 번 탭하면 원래 폴더로 이동해요")
+                }
+            } header: {
+                if group.title.isEmpty {
+                    Text("검색 결과 \(viewModel.results.count.formatted())개")
+                } else {
+                    BrowserGroupHeader(group: group) {
+                        browserViewModel.searchPreferences.toggleGroupCollapsed(group.id)
+                    }
                 }
             }
         }
     }
 
-    private func searchResultRow(_ result: VaultSearchResult) -> some View {
+    /// 사진·동영상은 보관함처럼 썸네일을 보여 줍니다.
+    @ViewBuilder
+    private func resultPicture(_ item: VaultBrowserItem, size: Double) -> some View {
+        if item.isDirectory, size > 44 {
+            BrowserFolderTileView(viewModel: browserViewModel, folder: item, cellSize: size)
+        } else if !item.isDirectory, item.kind == .image || item.kind == .video {
+            BrowserThumbnailView(viewModel: browserViewModel, item: item, size: size)
+        } else {
+            BrowserItemIcon(kind: item.kind, size: size)
+        }
+    }
+
+    private func searchResultRow(_ item: VaultBrowserItem) -> some View {
         HStack(spacing: 12) {
-            BrowserItemIcon(kind: result.item.kind, size: 44)
+            resultPicture(item, size: 44)
             VStack(alignment: .leading, spacing: 2) {
-                Text(result.item.name)
+                Text(item.name)
                     .foregroundStyle(.primary)
-                Text(VaultPath.parent(of: result.item.path))
+                Text(VaultPath.parent(of: item.path))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -203,7 +294,28 @@ struct VaultSearchView: View {
         }
         .contentShape(Rectangle())
     }
+
+    private func searchResultCell(_ item: VaultBrowserItem, cellSize: Double) -> some View {
+        VStack(spacing: 4) {
+            resultPicture(item, size: cellSize)
+                // 그림이 늦게 와도 줄 높이가 바뀌지 않게 합니다.
+                .frame(width: cellSize, height: cellSize)
+            Text(item.name)
+                .font(.footnote)
+                .foregroundStyle(.primary)
+                .lineLimit(2, reservesSpace: true)
+                .multilineTextAlignment(.center)
+            Text(VaultPath.lastComponent(of: VaultPath.parent(of: item.path)))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .frame(width: cellSize)
+        .contentShape(Rectangle())
+    }
 }
+
+// swiftlint:enable type_body_length
 
 /// Google Drive 휴지통 화면입니다. 선택 복원/영구 삭제/비우기를 담습니다.
 struct VaultTrashView: View {

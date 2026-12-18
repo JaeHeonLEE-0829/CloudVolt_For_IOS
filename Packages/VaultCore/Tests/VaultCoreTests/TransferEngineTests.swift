@@ -230,6 +230,53 @@ final class TransferEngineStateTests: XCTestCase {
         XCTAssertEqual(calls, 1)
     }
 
+    func testCancelledDownloadRemovesPartialFileAndEmptyFolder() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("사진", isDirectory: true)
+        let partial = folder.appendingPathComponent("a.jpg")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let probe = TransferProbe()
+        let gate = AsyncTestGate()
+        let engine = TransferEngine(
+            executor: makeProbeExecutor(probe: probe, gate: gate) { _, _ in
+                // 취소 뒤에도 마지막 조각을 쓰는 실행기를 흉내 냅니다.
+                try Data(repeating: 1, count: 10).write(to: partial)
+            },
+            sleeper: instantSleeper
+        )
+        var item = makeTransferItem(id: "a", direction: .download)
+        item.relativePath = "사진/a.jpg"
+        item.destinationReference = partial.path
+        await engine.enqueue(batch: makeTransferBatch(items: [item], direction: .download))
+        let started = await waitUntil { await probe.startedIDs.count == 1 }
+        XCTAssertTrue(started)
+
+        await engine.cancel(itemID: "a")
+        await gate.release()
+        let removed = await waitUntil { !FileManager.default.fileExists(atPath: folder.path) }
+        XCTAssertTrue(removed)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.path))
+    }
+
+    func testPausedDownloadKeepsPartialFile() async throws {
+        let partial = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: partial) }
+        try Data(repeating: 1, count: 10).write(to: partial)
+        let probe = TransferProbe()
+        let gate = AsyncTestGate()
+        let engine = TransferEngine(executor: makeProbeExecutor(probe: probe, gate: gate), sleeper: instantSleeper)
+        var item = makeTransferItem(id: "a", direction: .download)
+        item.destinationReference = partial.path
+        await engine.enqueue(batch: makeTransferBatch(items: [item], direction: .download))
+        _ = await waitUntil { await probe.startedIDs.count == 1 }
+
+        await engine.pause(itemID: "a")
+        await gate.release()
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: partial.path))
+    }
+
     func testPauseAllAndResumeAll() async {
         let probe = TransferProbe()
         let gate = AsyncTestGate()

@@ -69,7 +69,7 @@ public extension TransferEngine {
         pausedBatchIDs.remove(batchID)
         batchConditions[batchID] = nil
         for item in items(inBatch: batchID) where !item.state.isTerminal {
-            cancelRunningTask(itemID: item.id)
+            cancelDiscardingPartial(item)
             autoPausedItemIDs.remove(item.id)
             updateItem(item.id) { entry in
                 entry.state = .cancelled
@@ -116,7 +116,7 @@ public extension TransferEngine {
         guard let item = findItem(itemID), !item.state.isTerminal else {
             return
         }
-        cancelRunningTask(itemID: itemID)
+        cancelDiscardingPartial(item)
         autoPausedItemIDs.remove(itemID)
         updateItem(itemID) { entry in
             entry.state = .cancelled
@@ -292,6 +292,48 @@ public extension TransferEngine {
         let hasRunning = items(inBatch: batchID).contains { runningTasks[$0.id] != nil }
         if !hasRunning {
             batchConditions[batchID] = nil
+        }
+    }
+
+    // MARK: - 취소한 다운로드 정리
+
+    /// 전송을 멈추고, 다운로드였으면 덜 받은 파일을 지웁니다.
+    ///
+    /// 받을 곳은 언제나 새 이름(`이름 (1).ext`)이라 사용자가 원래 가진 파일이 아닙니다.
+    /// 실행 중이던 작업이 끝난 뒤에 지워야 마지막 조각이 파일을 다시 만들지 않습니다.
+    private func cancelDiscardingPartial(_ item: TransferItem) {
+        let running = runningTasks[item.id]
+        cancelRunningTask(itemID: item.id)
+        guard item.direction == .download, !item.isDirectory, !item.destinationReference.isEmpty else {
+            return
+        }
+        Task {
+            await running?.value
+            discardPartialDownload(item)
+        }
+    }
+
+    private func discardPartialDownload(_ item: TransferItem) {
+        // 그사이 다시 시도해 받는 중이면 그대로 둡니다.
+        if let current = findItem(item.id), current.state != .cancelled {
+            return
+        }
+        let fileManager = FileManager.default
+        try? fileManager.removeItem(atPath: item.destinationReference)
+        // 폴더째 받다가 모두 끝났는데 받은 파일이 하나도 없으면 만들어 둔 폴더도 지웁니다.
+        let depth = item.relativePath.split(separator: "/").count
+        guard depth > 1, items(inBatch: item.batchID).allSatisfy(\.state.isTerminal) else {
+            return
+        }
+        var root = URL(fileURLWithPath: item.destinationReference)
+        for _ in 1 ..< depth {
+            root.deleteLastPathComponent()
+        }
+        let contents = fileManager.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey])?
+            .allObjects as? [URL] ?? []
+        let hasFile = contents.contains { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
+        if !hasFile {
+            try? fileManager.removeItem(at: root)
         }
     }
 }
