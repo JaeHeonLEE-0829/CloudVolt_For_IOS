@@ -150,7 +150,7 @@ public struct VaultBrowserRootView: View {
                 }
             }
         case .search:
-            NavigationStack { VaultSearchView(viewModel: searchViewModel, onJump: handleJump) }
+            NavigationStack { VaultSearchView(viewModel: searchViewModel, browserViewModel: viewModel, onJump: handleJump) }
         case .more:
             NavigationStack {
                 VaultMoreView(

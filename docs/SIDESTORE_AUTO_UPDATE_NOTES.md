@@ -100,6 +100,16 @@ DeviceEndpointNotInitialized
   N/A로 보이면 터널 문제입니다. EMProxy를 켜고 WireGuard 설정을
   다시 내보내 가져온 뒤 터널을 켜세요. 아이폰 재부팅도 도움이
   됩니다.
+- 원인 후보 3: **SideStore가 뒤에서 오래 멈춰 있다 돌아온 경우.**
+  WireGuard는 연결됨으로 보이지만 SideStore 안의 EMProxy 연결이
+  죽어 있어 첫 시도가 실패합니다(아이폰·아이패드 모두 재현,
+  em_proxy가 다시 연결하지 않음). VPN을 껐다 켜도 안 낫고,
+  잠시 뒤 다시 하면 되는 것도 이 때문입니다.
+  - 수정: 앱 전환기에서 SideStore를 위로 밀어 완전히 끈 뒤 다시
+    열고, 화면에 둔 채 15초쯤 기다렸다가 UPDATE를 누릅니다.
+  - 근본 해결은 SideStore 쪽 "Background Keepalive"가 들어간
+    고친 나이틀리입니다. 앱(CloudVault)을 고쳐서 막을 수 있는
+    문제가 아닙니다.
 - 정상화 신호: 로그에 `tcpProbe 10.7.0.1:49152 -> reachable`,
   피어 IP 확정, `tunnel_create_rppairing succeeded`가 찍힙니다.
   여기까지 오면 연결은 정상이고 다음 단계 오류를 봐야 합니다.
