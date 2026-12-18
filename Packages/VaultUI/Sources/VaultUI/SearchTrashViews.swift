@@ -1,9 +1,9 @@
 import SwiftUI
 import VaultCore
 
+// swiftlint:disable type_body_length
 /// 보관함 전체 검색 화면입니다. 범위 칩, 최근 검색어, 결과, 폴더 점프를 담습니다.
 /// 결과는 보관함처럼 목록·아이콘 보기와 정렬·분류를 고를 수 있습니다.
-// swiftlint:disable:next type_body_length
 struct VaultSearchView: View {
     @Bindable var viewModel: SearchViewModel
     /// 썸네일과 검색 결과 보기 설정을 씁니다.
@@ -314,6 +314,8 @@ struct VaultSearchView: View {
         .contentShape(Rectangle())
     }
 }
+
+// swiftlint:enable type_body_length
 
 /// Google Drive 휴지통 화면입니다. 선택 복원/영구 삭제/비우기를 담습니다.
 struct VaultTrashView: View {
