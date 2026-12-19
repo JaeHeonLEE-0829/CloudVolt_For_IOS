@@ -316,11 +316,14 @@ final class VLCVideoEngine {
         if audio != audioTracks {
             audioTracks = audio
         }
-        // 옆 자막은 VLC가 이름을 비워 주므로, 붙인 차례대로 파일 이름을 보여 줍니다.
-        var fileNames = subtitleURLs.map(\.lastPathComponent).makeIterator()
-        let subtitles = Self.tracks(ids: player.videoSubTitlesIndexes, names: player.videoSubTitlesNames).map {
-            $0.title.trimmingCharacters(in: .whitespaces).isEmpty
-                ? Track(id: $0.id, title: fileNames.next() ?? "자막 \($0.id)") : $0
+        var subtitles = Self.tracks(ids: player.videoSubTitlesIndexes, names: player.videoSubTitlesNames)
+        // 옆 자막은 목록 끝에 붙인 차례대로 들어오고 VLC가 "Track 1"처럼만 불러, 파일 이름으로 바꿔 보여 줍니다.
+        let firstExternal = subtitles.count - subtitleURLs.count
+        for (offset, url) in subtitleURLs.enumerated() where firstExternal + offset >= 0 {
+            let index = firstExternal + offset
+            if subtitles[index].id >= 0 {
+                subtitles[index] = Track(id: subtitles[index].id, title: url.lastPathComponent)
+            }
         }
         if subtitles != subtitleTracks {
             subtitleTracks = subtitles
