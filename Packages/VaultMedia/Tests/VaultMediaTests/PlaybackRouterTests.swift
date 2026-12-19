@@ -4,7 +4,7 @@ import XCTest
 
 final class PlaybackRouterTests: XCTestCase {
     func testVLCOnlyExtensionsUseFallback() {
-        for ext in ["mkv", "avi", "wmv", "flv", "webm", "divx", "mpg", "rmvb"] {
+        for ext in ["mkv", "avi", "wmv", "flv", "webm", "divx", "mpg", "rmvb", "ogg", "opus", "wma"] {
             XCTAssertEqual(
                 MediaPlaybackRouter.preferredEngineKind(fileExtension: ext),
                 .vlcFallback,

@@ -11,6 +11,7 @@ public struct MediaViewerView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.fallbackVideoPlayer) private var fallbackVideoPlayer
     @State private var hidesBars = false
     @State private var shareURL: URL?
     @State private var sharedOriginal: SharedOriginal?
@@ -165,6 +166,8 @@ public struct MediaViewerView: View {
             PDFViewerView(viewModel: viewModel)
         case .text:
             TextViewerView(viewModel: viewModel)
+        case .audio where fallbackVideoPlayer.supports(item):
+            fallbackVideoPlayer.content(viewModel)
         case .folder, .document, .archive, .app, .audio, .unknown:
             QuickLookBoundaryView(viewModel: viewModel)
         }

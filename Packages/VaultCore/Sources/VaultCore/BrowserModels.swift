@@ -27,6 +27,11 @@ public enum VaultFileKind: String, CaseIterable, Codable, Equatable, Sendable {
         }
     }
 
+    /// 시스템 플레이어가 못 열어 VLC 화면으로 여는 소리 확장자입니다.
+    public static let fallbackAudioExtensions: Set<String> = [
+        "ogg", "oga", "opus", "spx", "wma", "ape", "mka", "amr", "wv", "tta", "ac3", "dts", "mp2", "mpc", "ra", "au",
+    ]
+
     /// 확장자(또는 폴더 여부)로 종류를 분류합니다.
     public static func classify(name: String, isDirectory: Bool) -> VaultFileKind {
         if isDirectory {
@@ -34,23 +39,38 @@ public enum VaultFileKind: String, CaseIterable, Codable, Equatable, Sendable {
         }
         let ext = (name as NSString).pathExtension.lowercased()
         switch ext {
-        case "jpg", "jpeg", "png", "gif", "heic", "heif", "webp", "bmp", "tiff", "tif", "avif",
-             "jfif", "jpe", "jfi", "pjpeg", "pjp", "apng", "ico", "dng", "jxl":
+        // 시스템 디코더(ImageIO)가 읽는 형식입니다. 못 읽는 그림(clip, kra, xcf)은 넣지 않습니다.
+        case "jpg", "jpeg", "png", "gif", "heic", "heif", "heics", "webp", "bmp", "tiff", "tif", "avif",
+             "jfif", "jpe", "jfi", "pjpeg", "pjp", "apng", "ico", "cur", "icns", "jxl", "jp2", "j2k", "jpf", "jpx",
+             "psd", "tga", "exr", "hdr", "dds", "pbm", "pgm", "ppm",
+             "dng", "raw", "cr2", "cr3", "nef", "nrw", "arw", "srf", "sr2", "orf", "rw2", "raf", "pef", "srw",
+             "erf":
             return .image
         // shortcut: "ts"는 전부터 글(TypeScript)로 분류해 와서 그대로 둡니다. 동영상 .ts 요청이 오면 옮기세요.
         case "mp4", "mov", "m4v", "mkv", "avi", "wmv", "flv", "webm",
              "divx", "xvid", "mpg", "mpeg", "mpe", "m2v", "vob", "m2ts", "mts", "3gp", "3g2",
              "ogv", "ogm", "rm", "rmvb", "asf", "f4v", "mxf":
             return .video
-        case "mp3", "m4a", "aac", "wav", "flac", "ogg", "opus":
+        // shortcut: mid/midi는 두 플레이어 모두 못 틀어 뺐습니다. 요청이 오면 AVMIDIPlayer로 여세요.
+        case "mp3", "m4a", "m4b", "aac", "wav", "flac", "aiff", "aif", "caf":
             return .audio
-        case "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "hwp", "hwpx", "odt", "pages", "numbers", "key":
+        case _ where fallbackAudioExtensions.contains(ext):
+            return .audio
+        // svg, ai, rtf는 QuickLook이 그려 줍니다.
+        case "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "hwp", "hwpx", "odt", "ods", "odp",
+             "pages", "numbers", "key", "rtf", "svg", "ai", "epub", "mobi", "azw3", "djvu", "xps",
+             "one", "pub", "vsd", "vsdx":
             return .document
-        case "txt", "md", "rtf", "log", "csv", "json", "xml", "swift", "kt", "java", "py", "js", "ts", "html", "css":
+        case "txt", "md", "log", "csv", "tsv", "json", "xml", "yaml", "yml", "ini", "cfg", "conf", "toml", "nfo",
+             "srt", "smi", "ass", "ssa", "vtt", "sub", "lrc", "cue",
+             "html", "htm", "css", "scss", "js", "jsx", "ts", "tsx", "swift", "kt", "java", "py", "c", "cpp",
+             "h", "hpp", "cs", "go", "rs", "php", "rb", "sh", "sql", "lua", "bat", "cmd", "ps1", "vbs", "reg":
             return .text
-        case "zip", "7z", "rar", "tar", "gz", "bz2", "xz", "tgz":
+        case "zip", "7z", "rar", "tar", "gz", "bz2", "xz", "tgz", "tbz2", "txz", "zst", "lz", "lzma", "lzh",
+             "cab", "alz", "egg", "iso", "img", "vhd", "vhdx":
             return .archive
-        case "app", "ipa", "dmg", "pkg", "exe", "msi", "apk":
+        case "app", "ipa", "dmg", "pkg", "exe", "msi", "apk", "dll", "sys", "deb", "rpm", "jar", "com", "scr",
+             "lnk", "msix", "appx":
             return .app
         default:
             return .unknown
@@ -95,6 +115,12 @@ public struct VaultBrowserItem: Codable, Equatable, Identifiable, Sendable {
 
     public var kind: VaultFileKind {
         VaultFileKind.classify(name: name, isDirectory: isDirectory)
+    }
+
+    /// 음악 플레이어(잠금 화면·이어 듣기)로 여는 소리 파일입니다. 나머지 소리는 VLC 화면으로 엽니다.
+    public var playsInMusicPlayer: Bool {
+        let ext = (name as NSString).pathExtension.lowercased()
+        return kind == .audio && !VaultFileKind.fallbackAudioExtensions.contains(ext)
     }
 
     /// 이름 비교 키입니다. NFC + 대소문자 무시로 통일합니다.

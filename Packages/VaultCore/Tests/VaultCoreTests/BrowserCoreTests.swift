@@ -246,6 +246,17 @@ final class BrowserCoreTests: XCTestCase {
         XCTAssertEqual(VaultFileKind.classify(name: "영화.DivX", isDirectory: false), .video)
         XCTAssertEqual(VaultFileKind.classify(name: "그림.jfif", isDirectory: false), .image)
         XCTAssertEqual(VaultFileKind.classify(name: "백업.7z", isDirectory: false), .archive)
+        for (name, kind) in [
+            ("a.PSD", VaultFileKind.image), ("a.cr3", .image), ("a.opus", .audio), ("a.aiff", .audio),
+            ("a.svg", .document), ("a.rtf", .document), ("a.smi", .text), ("a.egg", .archive), ("a.dll", .app),
+            ("a.clip", .unknown),
+        ] {
+            XCTAssertEqual(VaultFileKind.classify(name: name, isDirectory: false), kind, name)
+        }
+        let song = { VaultBrowserItem(id: $0, name: $0, isDirectory: false, size: 1, path: "/" + $0) }
+        XCTAssertTrue(song("a.flac").playsInMusicPlayer)
+        XCTAssertFalse(song("a.wma").playsInMusicPlayer)
+        XCTAssertFalse(song("a.mkv").playsInMusicPlayer)
         XCTAssertEqual(BrowserViewMode.iconsExtraLarge.iconCellSize, 192)
     }
 

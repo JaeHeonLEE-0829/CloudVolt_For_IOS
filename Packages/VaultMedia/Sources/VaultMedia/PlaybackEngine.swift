@@ -1,4 +1,5 @@
 import Foundation
+import VaultCore
 
 /// 재생에 사용할 엔진 종류입니다.
 public enum PlaybackEngineKind: Equatable, Sendable {
@@ -12,11 +13,11 @@ public enum PlaybackEngineKind: Equatable, Sendable {
 /// 파일 확장자로 재생 엔진을 고르는 라우터입니다.
 public enum MediaPlaybackRouter {
     /// AVFoundation이 열지 못해 VLCKit 폴백이 필요한 확장자입니다.
-    public static let vlcFallbackExtensions: Set<String> = [
+    public static let vlcFallbackExtensions: Set<String> = VaultFileKind.fallbackAudioExtensions.union([
         "mkv", "avi", "wmv", "flv", "webm",
         "divx", "xvid", "mpg", "mpeg", "mpe", "m2v", "vob", "m2ts", "mts", "3gp", "3g2",
         "ogv", "ogm", "rm", "rmvb", "asf", "f4v", "mxf",
-    ]
+    ])
 
     public static func preferredEngineKind(fileExtension: String) -> PlaybackEngineKind {
         let ext = MediaContentTypes.normalizedExtension(fileExtension)

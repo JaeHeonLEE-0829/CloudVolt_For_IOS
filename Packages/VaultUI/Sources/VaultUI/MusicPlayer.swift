@@ -48,7 +48,7 @@ public final class MusicPlayer {
             resume()
             return
         }
-        let songs = siblings.filter { $0.kind == .audio }
+        let songs = siblings.filter(\.playsInMusicPlayer)
         items = Dictionary(songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         items[item.id] = item
         var newQueue = MusicQueue(ids: songs.map(\.id), currentID: item.id)

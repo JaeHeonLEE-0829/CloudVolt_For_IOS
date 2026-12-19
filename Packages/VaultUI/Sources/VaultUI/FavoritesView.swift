@@ -64,11 +64,11 @@ struct FavoritesView: View {
             showOriginal(entry)
         } else {
             let files = entries.filter { $0.isResolved && !$0.item.isDirectory }.map(\.item)
-            if item.kind == .audio {
+            if item.playsInMusicPlayer {
                 mediaViewModel.music.play(item, in: files)
                 onOpenMusic()
             } else {
-                mediaViewModel.open(item: item, in: files.filter { $0.kind != .audio })
+                mediaViewModel.open(item: item, in: files.filter { !$0.playsInMusicPlayer })
                 showsMediaViewer = true
             }
         }
