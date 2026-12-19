@@ -52,7 +52,8 @@ struct VLCPlayerControls: View {
             guard autoHideKey.isActive else {
                 return
             }
-            try? await Task.sleep(for: .seconds(4))
+            // 위쪽 막대와 함께 숨으므로 뷰어가 기다리는 시간(10초)과 맞춥니다.
+            try? await Task.sleep(for: .seconds(10))
             if !Task.isCancelled {
                 withAnimation { isVisible = false }
             }
