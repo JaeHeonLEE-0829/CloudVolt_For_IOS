@@ -51,7 +51,8 @@ struct PhotoGalleryView: View {
             }
             .ignoresSafeArea()
             if item.kind == .video, item.id == viewModel.gallery.currentID {
-                if fallbackVideoPlayer.supports(item) {
+                // 옆에 자막 파일이 있는 동영상은 바깥 자막을 읽을 수 있는 VLC 화면으로 엽니다.
+                if fallbackVideoPlayer.supports(item) || !viewModel.externalSubtitles(for: item).isEmpty {
                     fallbackVideoPlayer.content(viewModel)
                         .ignoresSafeArea()
                 } else {

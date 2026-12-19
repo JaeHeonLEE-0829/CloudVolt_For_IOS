@@ -17,6 +17,9 @@ struct PlaybackOptionsMenu: View {
                 Label("재생 속도", systemImage: "speedometer")
             }
             .pickerStyle(.menu)
+            // 메뉴를 연 동안에는 위쪽 막대가 저절로 숨지 않게 붙잡아 둡니다.
+            .onAppear { viewModel.isChromePinned = true }
+            .onDisappear { viewModel.isChromePinned = false }
             Picker(selection: endBehavior) {
                 ForEach(PlaybackEndBehavior.allCases, id: \.self) { behavior in
                     Text(behavior.koreanTitle).tag(behavior)

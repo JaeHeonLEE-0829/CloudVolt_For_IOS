@@ -36,6 +36,9 @@ public enum VaultFileKind: String, CaseIterable, Codable, Equatable, Sendable {
     /// 새 형식이 나오면 여기에 확장자만 더하면 됩니다. PNG는 흔해서 뺐고, 확대하면 그때 확인합니다.
     public static let animatedImageExtensions: Set<String> = ["gif", "webp", "apng", "heics", "avif"]
 
+    /// 동영상 옆에 두면 함께 불러오는 자막 파일 확장자입니다.
+    public static let subtitleExtensions: Set<String> = ["srt", "smi", "ass", "ssa", "vtt", "sub"]
+
     /// 확장자(또는 폴더 여부)로 종류를 분류합니다.
     public static func classify(name: String, isDirectory: Bool) -> VaultFileKind {
         if isDirectory {
@@ -136,6 +139,17 @@ public struct VaultBrowserItem: Codable, Equatable, Identifiable, Sendable {
     public var mayAnimate: Bool {
         kind == .image
             && VaultFileKind.animatedImageExtensions.contains((name as NSString).pathExtension.lowercased())
+    }
+
+    /// 이 파일이 `video` 옆에 둔 자막 파일인지 여부입니다. 이름이 같거나("영화.srt"),
+    /// 뒤에 언어 표시가 붙은 것("영화.ko.srt")을 자막으로 봅니다.
+    public func isSubtitle(for video: VaultBrowserItem) -> Bool {
+        let subtitleName = (name as NSString).deletingPathExtension.lowercased()
+        let videoName = (video.name as NSString).deletingPathExtension.lowercased()
+        return !isDirectory
+            && VaultFileKind.subtitleExtensions.contains((name as NSString).pathExtension.lowercased())
+            && VaultPath.parent(of: path) == VaultPath.parent(of: video.path)
+            && (subtitleName == videoName || subtitleName.hasPrefix(videoName + "."))
     }
 
     /// 이름 비교 키입니다. NFC + 대소문자 무시로 통일합니다.

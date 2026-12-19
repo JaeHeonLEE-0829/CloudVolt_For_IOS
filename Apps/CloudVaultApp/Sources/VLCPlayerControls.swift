@@ -15,6 +15,7 @@ struct VLCPlayerControls: View {
     private struct AutoHideKey: Equatable {
         let isActive: Bool
         let seekCount: Int
+        let activity: Int
     }
 
     private var showsControls: Bool {
@@ -27,8 +28,10 @@ struct VLCPlayerControls: View {
 
     private var autoHideKey: AutoHideKey {
         AutoHideKey(
-            isActive: isVisible && engine.hasStarted && viewModel.isPlaying && scrubPosition == nil,
-            seekCount: viewModel.seekCount
+            isActive: isVisible && engine.hasStarted && viewModel.isPlaying && scrubPosition == nil
+                && !viewModel.isChromePinned,
+            seekCount: viewModel.seekCount,
+            activity: viewModel.chromeActivity
         )
     }
 

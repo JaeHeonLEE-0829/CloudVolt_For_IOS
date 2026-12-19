@@ -240,6 +240,18 @@ final class MediaCoreTests: XCTestCase {
         XCTAssertTrue(FolderPreviewSelector.select(from: items, folderPath: "/없음").isEmpty)
     }
 
+    func testSubtitleSidecarMatchesByName() {
+        func file(_ name: String, in folder: String = "/영화") -> VaultBrowserItem {
+            VaultBrowserItem(id: "\(folder)/\(name)", name: name, isDirectory: false, path: "\(folder)/\(name)")
+        }
+        let video = file("여행.mp4")
+        XCTAssertTrue(file("여행.srt").isSubtitle(for: video))
+        XCTAssertTrue(file("여행.KO.SMI").isSubtitle(for: video))
+        XCTAssertFalse(file("여행2.srt").isSubtitle(for: video))
+        XCTAssertFalse(file("여행.txt").isSubtitle(for: video))
+        XCTAssertFalse(file("여행.srt", in: "/다른곳").isSubtitle(for: video))
+    }
+
     func testFolderPreviewLooksIntoSubfoldersAndMusic() async {
         func item(_ name: String, in folder: String, directory: Bool = false) -> VaultBrowserItem {
             VaultBrowserItem(id: "\(folder)/\(name)", name: name, isDirectory: directory, path: "\(folder)/\(name)")

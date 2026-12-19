@@ -39,6 +39,9 @@ final class VLCVideoEngine {
     /// 재생이 한 번이라도 움직였는지입니다. 새 플레이어의 "정지"와 끝난 뒤의 "정지"를 가릅니다.
     @ObservationIgnored
     private var wasActive = false
+    /// 동영상 옆에 있던 자막 파일 주소입니다. 재생이 시작되면 플레이어에 붙입니다.
+    @ObservationIgnored
+    var subtitleURLs: [URL] = []
     /// 재생 속도입니다. 되풀이하느라 새로 연 플레이어에도 다시 넣습니다.
     @ObservationIgnored
     private var rate: Float = 1
@@ -61,6 +64,8 @@ final class VLCVideoEngine {
         if repeats {
             media.addOption("input-repeat=65535")
         }
+        // UTF-8이 아닌 자막은 한국어 Windows(CP949)로 읽습니다. 옛 SMI·SRT가 깨지지 않습니다.
+        media.addOption("subsdec-encoding=CP949")
         player.media = media
         player.play()
         self.player = player
@@ -149,6 +154,10 @@ final class VLCVideoEngine {
             break
         case .started:
             hasStarted = true
+            for (index, subtitle) in subtitleURLs.enumerated() {
+                // 첫 자막은 바로 켜고, 나머지는 자막 메뉴에서 고를 수 있게 붙이기만 합니다.
+                _ = player.addPlaybackSlave(subtitle, type: .subtitle, enforce: index == 0)
+            }
             // 보통 속도일 때는 플레이어를 건드리지 않습니다(0.2.38과 같은 시작 순서).
             if rate != 1 {
                 player.rate = rate

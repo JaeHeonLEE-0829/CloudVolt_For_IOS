@@ -115,6 +115,10 @@ struct VLCVideoPlayerView: View {
             engine.stop()
             return
         }
+        engine.subtitleURLs = await viewModel.externalSubtitleURLs()
+        guard !Task.isCancelled else {
+            return
+        }
         engine.start(url: url)
         // 기본 앱처럼 열면 바로 재생합니다.
         if !viewModel.isPlaying {

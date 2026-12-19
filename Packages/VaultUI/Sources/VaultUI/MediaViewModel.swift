@@ -37,6 +37,11 @@ public struct MediaActions: Sendable {
     public var cachedThumbnailData: (@Sendable (_ item: VaultBrowserItem) async -> Data?)?
     /// 사진 원본 데이터입니다(선택). GIF 재생과 확대에 씁니다. 너무 크면 `nil`입니다.
     public var originalImageData: (@Sendable (_ item: VaultBrowserItem) async throws -> Data?)?
+    /// 재생 중인 동영상과 같은 서버에서 옆 파일(자막)을 읽을 주소입니다(선택). 없으면 바깥 자막을 쓰지 않습니다.
+    public var sidecarURL: (@Sendable (
+        _ video: VaultBrowserItem,
+        _ sidecar: VaultBrowserItem
+    ) async -> URL?)?
     /// 공유 시트(`ShareLink`)와 QuickLook에 쓸 로컬 파일 URL을 돌려줍니다.
     ///
     /// `[Any]` 공유 항목은 `Sendable`이 아니라 경계에서 제외하고,
@@ -125,6 +130,10 @@ public final class MediaViewModel {
     public private(set) var isRateBoosted = false
     /// 사진·동영상 뷰어의 위쪽 막대와 재생 단추를 숨겼는지 여부입니다.
     public var hidesChrome = false
+    /// 위쪽 막대의 메뉴를 열어 둔 동안 `true`입니다. 그동안은 막대와 재생 단추를 저절로 숨기지 않습니다.
+    public var isChromePinned = false
+    /// 위쪽 막대에서 설정을 바꾼 횟수입니다. 바뀌면 숨기기까지의 시간을 다시 셉니다.
+    public private(set) var chromeActivity = 0
     /// 동영상 화면을 쓸어서 닫아 달라고 한 횟수입니다. 뷰어가 이 값이 바뀌면 닫습니다.
     public private(set) var closeRequestCount = 0
     /// 이어보기 위치 저장소입니다.
@@ -312,6 +321,7 @@ public final class MediaViewModel {
 
     private func resetPlaybackState() {
         isRateBoosted = false
+        isChromePinned = false
         // 사진은 넘겨도 숨긴 채로 두고, 동영상은 재생 단추가 보이도록 다시 꺼냅니다.
         if currentItem?.kind != .image {
             hidesChrome = false
@@ -563,6 +573,29 @@ public final class MediaViewModel {
     /// 재생 속도를 바꿉니다. 지원 범위 제한은 VaultCore가 맡습니다.
     public func setRate(_ rate: Double) {
         preferences.setRate(rate)
+        chromeActivity += 1
+    }
+
+    /// 지금 동영상 옆에 있는 자막 파일과 그것을 읽을 주소입니다. 재생을 시작한 뒤에 부릅니다.
+    public func externalSubtitleURLs() async -> [URL] {
+        guard let video = currentItem, let sidecarURL = actions.sidecarURL else {
+            return []
+        }
+        var urls: [URL] = []
+        for subtitle in externalSubtitles(for: video) {
+            if let url = await sidecarURL(video, subtitle) {
+                urls.append(url)
+            }
+        }
+        return urls
+    }
+
+    /// 같은 폴더에 있는 이 동영상의 자막 파일입니다.
+    public func externalSubtitles(for video: VaultBrowserItem) -> [VaultBrowserItem] {
+        guard video.kind == .video, actions.sidecarURL != nil else {
+            return []
+        }
+        return items.filter { $0.isSubtitle(for: video) }
     }
 
     /// 플레이어에 실제로 넣을 속도입니다. 화면을 누르고 있으면 2배(이미 2배면 3배)로 올립니다.
@@ -578,12 +611,14 @@ public final class MediaViewModel {
     /// 동영상이 끝났을 때 할 일을 고릅니다.
     public func setEndBehavior(_ behavior: PlaybackEndBehavior) {
         preferences.endBehavior = behavior
+        chromeActivity += 1
         savePreferences()
     }
 
     /// 동영상을 화면에 맞추는 방법을 고릅니다.
     public func setScaleMode(_ mode: VideoScaleMode) {
         preferences.scaleMode = mode
+        chromeActivity += 1
         savePreferences()
     }
 

@@ -200,15 +200,17 @@ public struct MediaViewerView: View {
     private struct ChromeAutoHideKey: Equatable {
         let itemID: String?
         let isWaiting: Bool
+        let activity: Int
     }
 
-    /// 사진을 보거나 동영상이 재생되는 동안에만 기다립니다. 멈춘 동영상과 VoiceOver에서는 숨기지 않습니다.
+    /// 사진을 보거나 동영상이 재생되는 동안에만 기다립니다. 멈춘 동영상과 VoiceOver, 메뉴를 연 동안에는 숨기지 않습니다.
     private var chromeAutoHideKey: ChromeAutoHideKey {
         let kind = viewModel.currentItem?.kind
         let isWatching = kind == .image || (kind == .video && viewModel.isPlaying)
         return ChromeAutoHideKey(
             itemID: viewModel.currentItem?.id,
-            isWaiting: isWatching && !viewModel.hidesChrome && !isVoiceOverEnabled
+            isWaiting: isWatching && !viewModel.hidesChrome && !isVoiceOverEnabled && !viewModel.isChromePinned,
+            activity: viewModel.chromeActivity
         )
     }
 

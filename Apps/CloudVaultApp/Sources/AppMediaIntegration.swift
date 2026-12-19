@@ -81,6 +81,10 @@ extension AppServiceIntegration {
         actions.originalImageData = { [weak self] item in
             try await self?.viewerOriginalImage(for: item)
         }
+        actions.sidecarURL = { [weak self] video, sidecar in
+            // 동영상을 재생하는 서버가 같은 토큰으로 자막 파일도 내줍니다.
+            await self?.sidecarURL(video: video, sidecar: sidecar)
+        }
         actions.download = { [weak self] item in
             try await self?.startDownload([item])
         }
@@ -202,6 +206,10 @@ extension AppServiceIntegration {
             Self.logViewerFailed(item, error: error)
             throw error
         }
+    }
+
+    func sidecarURL(video: VaultBrowserItem, sidecar: VaultBrowserItem) -> URL? {
+        cachedStreamServers[video.kind]?.url(itemID: sidecar.id, fileName: sidecar.name)
     }
 
     /// QuickLook·공유용 로컬 파일 URL입니다.
