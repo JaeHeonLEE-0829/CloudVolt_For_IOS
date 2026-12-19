@@ -149,7 +149,10 @@ final class VLCVideoEngine {
             break
         case .started:
             hasStarted = true
-            player.rate = rate
+            // 보통 속도일 때는 플레이어를 건드리지 않습니다(0.2.38과 같은 시작 순서).
+            if rate != 1 {
+                player.rate = rate
+            }
             if viewModel.position > 1 {
                 seek(to: viewModel.position)
             }
