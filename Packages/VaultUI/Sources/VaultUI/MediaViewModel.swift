@@ -132,6 +132,8 @@ public final class MediaViewModel {
     public var hidesChrome = false
     /// 재생 설정 창을 띄워 둔 동안 `true`입니다. 그동안은 막대와 재생 단추를 저절로 숨기지 않습니다.
     public var isChromePinned = false
+    /// 뷰어를 동영상으로 열었는지 여부입니다. 동영상 뷰어에는 확대 전환을 붙이지 않는 데 씁니다.
+    public private(set) var opensOnVideo = false
     /// 동영상을 작은 화면으로 내려 보고 있는 동안 `true`입니다. 뷰어는 닫혀도 재생 상태는 남깁니다.
     public private(set) var isMiniPlayer = false
     /// 작은 화면을 눌러 다시 크게 열어 달라고 한 횟수입니다. 루트 화면이 이 값이 바뀌면 뷰어를 엽니다.
@@ -265,6 +267,7 @@ public final class MediaViewModel {
     public func open(item: VaultBrowserItem, in siblings: [VaultBrowserItem]) {
         saveResume()
         isMiniPlayer = false
+        opensOnVideo = item.kind == .video
         var viewable = siblings.filter(Self.isViewable)
         if !viewable.contains(where: { $0.id == item.id }) {
             // 직접 연 항목이 필터에 걸리면(일반 파일 등) 그 항목만 보여줍니다.

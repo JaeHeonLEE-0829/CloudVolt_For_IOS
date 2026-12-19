@@ -97,6 +97,7 @@ final class MediaViewModelPlaybackTests: XCTestCase {
         let items = [item(id: "a", name: "가.mp4"), item(id: "photo", name: "나.jpg")]
         let viewModel = MediaViewModel()
         viewModel.open(item: items[0], in: items)
+        XCTAssertTrue(viewModel.opensOnVideo)
         viewModel.minimize()
         // 뷰어는 닫아 달라고 하되 동영상은 남깁니다.
         XCTAssertTrue(viewModel.isMiniPlayer)

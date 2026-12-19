@@ -62,8 +62,9 @@ public final class PlayerGestures: NSObject, UIGestureRecognizerDelegate {
             let translation = recognizer.translation(in: recognizer.view)
             let location = recognizer.location(in: recognizer.view)
             panStart = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
-        case .ended:
-            if Self.closes(start: panStart, translation: recognizer.translation(in: recognizer.view)) {
+        case .ended, .cancelled:
+            // 화면이 손가락을 따라 움직여도 거리가 줄지 않게 창 기준으로 잽니다.
+            if Self.closes(start: panStart, translation: recognizer.translation(in: nil)) {
                 onClose()
             }
         default:

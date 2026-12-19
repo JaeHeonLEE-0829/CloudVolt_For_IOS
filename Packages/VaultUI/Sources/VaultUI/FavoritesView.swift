@@ -32,7 +32,7 @@ struct FavoritesView: View {
                     showsMediaViewer = false
                 }
             }
-            .navigationTransition(.zoom(sourceID: mediaViewModel.currentItem?.id ?? "", in: viewerTransition))
+            .viewerZoom(for: mediaViewModel, in: viewerTransition)
         })
         .alert("즐겨찾기를 바꾸지 못했어요", isPresented: errorPresented) {
             Button("확인") { viewModel.dismissFavoritesError() }

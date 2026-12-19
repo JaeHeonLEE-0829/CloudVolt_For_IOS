@@ -4,42 +4,72 @@ import VaultCore
 /// 뷰어를 내린 뒤에도 동영상을 이어 보는 작은 화면입니다. 누르면 다시 커지고, X를 눌러야 꺼집니다.
 ///
 /// 뷰어와 같은 플레이어 뷰를 새로 만들어 뷰 모델의 재생 위치에서 이어 재생합니다.
-/// shortcut: 자리는 오른쪽 아래로 고정입니다. 끌어서 옮기려면 위치 상태와 끌기 제스처를 더하세요.
+/// 끌어서 놓으면 가까운 네 귀퉁이 중 하나에 붙습니다.
 struct MiniVideoPlayer: View {
     let viewModel: MediaViewModel
+    /// 탭 막대를 가리지 않도록 아래에 띄울 높이입니다.
+    let bottomInset: CGFloat
 
+    @State private var corner = Alignment.bottomTrailing
+    @State private var drag = CGSize.zero
     @Environment(\.fallbackVideoPlayer) private var fallbackVideoPlayer
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var body: some View {
-        if viewModel.isMiniPlayer, let item = viewModel.currentItem, item.kind == .video {
-            let width: CGFloat = horizontalSizeClass == .regular ? 360 : 240
-            ZStack(alignment: .top) {
-                Color.black
-                if fallbackVideoPlayer.supports(item) || !viewModel.externalSubtitles(for: item).isEmpty {
-                    fallbackVideoPlayer.content(viewModel)
-                } else {
-                    VideoPlayerView(viewModel: viewModel)
-                }
-                HStack {
-                    button("끄기", systemImage: "xmark") { viewModel.close() }
-                    Spacer()
-                    button(viewModel.isPlaying ? "일시정지" : "재생", systemImage: viewModel.isPlaying ? "pause.fill" : "play.fill") {
-                        viewModel.togglePlay()
-                    }
-                    button("크게 보기", systemImage: "arrow.up.left.and.arrow.down.right") { viewModel.expand() }
-                }
+        GeometryReader { proxy in
+            if viewModel.isMiniPlayer, let item = viewModel.currentItem, item.kind == .video {
+                player(item, container: proxy.frame(in: .global))
+                    .offset(drag)
+                    .padding(EdgeInsets(top: 56, leading: 16, bottom: bottomInset, trailing: 16))
+                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: corner)
+                    .transition(.scale(scale: 0.8).combined(with: .opacity))
             }
-            .frame(width: width, height: width * 9 / 16)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .shadow(radius: 8)
-            .task(id: item.id) {
-                // 다음 동영상으로 넘어가면 주소가 비어 있어, 뷰어 대신 여기서 불러옵니다.
-                if viewModel.currentStreamURL == nil {
-                    await viewModel.loadCurrentContent()
-                }
+        }
+        .animation(.snappy, value: corner)
+    }
+
+    private func player(_ item: VaultBrowserItem, container: CGRect) -> some View {
+        let width: CGFloat = horizontalSizeClass == .regular ? 360 : 240
+        return ZStack(alignment: .top) {
+            Color.black
+            if fallbackVideoPlayer.supports(item) || !viewModel.externalSubtitles(for: item).isEmpty {
+                fallbackVideoPlayer.content(viewModel)
+            } else {
+                VideoPlayerView(viewModel: viewModel)
             }
-            .transition(.scale(scale: 0.8).combined(with: .opacity))
+            // 플레이어 대신 손길을 받아, 누르면 키우고 끌면 옮깁니다.
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture { viewModel.expand() }
+                .gesture(
+                    DragGesture(minimumDistance: 10, coordinateSpace: .global)
+                        .onChanged { drag = $0.translation }
+                        .onEnded { value in
+                            corner = Alignment(
+                                horizontal: value.location.x < container.midX ? .leading : .trailing,
+                                vertical: value.location.y < container.midY ? .top : .bottom
+                            )
+                            drag = .zero
+                        }
+                )
+                .accessibilityHidden(true)
+            HStack {
+                button("끄기", systemImage: "xmark") { viewModel.close() }
+                Spacer()
+                button(viewModel.isPlaying ? "일시정지" : "재생", systemImage: viewModel.isPlaying ? "pause.fill" : "play.fill") {
+                    viewModel.togglePlay()
+                }
+                button("크게 보기", systemImage: "arrow.up.left.and.arrow.down.right") { viewModel.expand() }
+            }
+        }
+        .frame(width: width, height: width * 9 / 16)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .shadow(radius: 8)
+        .task(id: item.id) {
+            // 다음 동영상으로 넘어가면 주소가 비어 있어, 뷰어 대신 여기서 불러옵니다.
+            if viewModel.currentStreamURL == nil {
+                await viewModel.loadCurrentContent()
+            }
         }
     }
 
@@ -53,5 +83,18 @@ struct MiniVideoPlayer: View {
                 .contentShape(Rectangle())
         }
         .accessibilityLabel(title)
+    }
+}
+
+extension View {
+    /// 누른 썸네일에서 커지며 열리는 전환입니다. 동영상으로 연 뷰어에는 붙이지 않습니다:
+    /// 전환이 다는 쓸어 닫기 인식기가 플레이어의 쓸어내리기(작은 화면으로 내리기)를 막습니다.
+    @ViewBuilder
+    func viewerZoom(for viewModel: MediaViewModel, in namespace: Namespace.ID) -> some View {
+        if viewModel.opensOnVideo {
+            self
+        } else {
+            navigationTransition(.zoom(sourceID: viewModel.currentItem?.id ?? "", in: namespace))
+        }
     }
 }

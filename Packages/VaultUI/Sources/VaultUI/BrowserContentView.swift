@@ -161,7 +161,7 @@ struct BrowserContentView: View {
                 }
             }
             // 누른 썸네일에서 커지며 열리고, 아래로 쓸어내리면 그 자리로 닫힙니다.
-            .navigationTransition(.zoom(sourceID: mediaViewModel.currentItem?.id ?? "", in: viewerTransition))
+            .viewerZoom(for: mediaViewModel, in: viewerTransition)
         })
         .sheet(isPresented: $showsIntegrity) {
             integritySheet

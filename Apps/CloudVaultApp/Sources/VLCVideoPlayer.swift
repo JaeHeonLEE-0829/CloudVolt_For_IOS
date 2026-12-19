@@ -80,9 +80,9 @@ struct VLCVideoPlayerView: View {
             engine.seek(to: viewModel.position)
         }
         .onChange(of: scenePhase) { _, phase in
-            // 백그라운드에서는 프록시 소켓이 끊길 수 있어, 닫아 두고 다시 재생할 때 새로 엽니다.
-            if phase == .background {
-                pause()
+            // 재생 중이면 소리를 이어 냅니다. 멈춘 채로 나가면 앱이 잠들어 프록시 소켓이 끊길 수 있어,
+            // 닫아 두고 다시 재생할 때 새로 엽니다.
+            if phase == .background, !viewModel.isPlaying {
                 engine.stop()
             }
         }

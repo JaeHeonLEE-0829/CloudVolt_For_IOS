@@ -91,10 +91,8 @@ public struct VaultBrowserRootView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, usesTabs ? 64 : 16)
         }
-        .overlay(alignment: .bottomTrailing) {
-            MiniVideoPlayer(viewModel: mediaViewModel)
-                .padding(.trailing, 16)
-                .padding(.bottom, usesTabs ? 124 : 24)
+        .overlay {
+            MiniVideoPlayer(viewModel: mediaViewModel, bottomInset: usesTabs ? 124 : 24)
         }
         .animation(.easeInOut(duration: 0.2), value: mediaViewModel.isMiniPlayer)
         .onChange(of: mediaViewModel.expandRequestCount) { _, _ in
