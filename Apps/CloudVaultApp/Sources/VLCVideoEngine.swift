@@ -131,18 +131,9 @@ final class VLCVideoEngine {
                 player.pause()
             }
         case let .advanced(time):
-            // 멈춘 채 옮긴 위치를 이전 시간으로 되돌리지 않습니다.
-            if viewModel.isPlaying {
-                // 끝에 닿았다고 알리면 뷰 모델이 재생을 멈춰, 움짤이 되풀이되지 않습니다.
-                let loops = isLoopCandidate(viewModel) && viewModel.duration > 0
-                viewModel.syncPlaybackPosition(loops ? max(0, min(time, viewModel.duration - 0.5)) : time)
-            }
+            syncPosition(time, viewModel: viewModel)
         case .ended:
-            if isLoopCandidate(viewModel), let url {
-                loop(player, url: url, viewModel: viewModel)
-            } else {
-                finish(viewModel: viewModel)
-            }
+            finishOrLoop(player, viewModel: viewModel)
             return
         case .failed:
             stop()
@@ -158,6 +149,24 @@ final class VLCVideoEngine {
         for view in sequence(first: surface, next: \.superview) {
             view.setNeedsLayout()
             view.layoutIfNeeded()
+        }
+    }
+
+    private func syncPosition(_ time: TimeInterval, viewModel: MediaViewModel) {
+        // 멈춘 채 옮긴 위치를 이전 시간으로 되돌리지 않습니다.
+        guard viewModel.isPlaying else {
+            return
+        }
+        // 끝에 닿았다고 알리면 뷰 모델이 재생을 멈춰, 움짤이 되풀이되지 않습니다.
+        let loops = isLoopCandidate(viewModel) && viewModel.duration > 0
+        viewModel.syncPlaybackPosition(loops ? max(0, min(time, viewModel.duration - 0.5)) : time)
+    }
+
+    private func finishOrLoop(_ player: VLCMediaPlayer, viewModel: MediaViewModel) {
+        if isLoopCandidate(viewModel), let url {
+            loop(player, url: url, viewModel: viewModel)
+        } else {
+            finish(viewModel: viewModel)
         }
     }
 
