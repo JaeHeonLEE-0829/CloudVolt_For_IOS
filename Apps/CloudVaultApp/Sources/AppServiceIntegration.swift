@@ -299,7 +299,7 @@ final class AppServiceIntegration {
         guard let url = URL(string: "shareddocuments://\(encodedPath)") else {
             return false
         }
-        _ = UIApplication.shared.open(url)
+        UIApplication.shared.open(url)
         return true
     }
 

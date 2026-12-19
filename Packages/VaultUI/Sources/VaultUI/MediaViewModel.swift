@@ -192,7 +192,8 @@ public final class MediaViewModel {
         self.defaults = defaults
         // 배속은 앱을 다시 열면 보통 속도로 돌아가도록 되살리지 않습니다.
         if let data = defaults?.data(forKey: Self.preferencesKey),
-           let saved = try? JSONDecoder().decode(PlaybackPreferences.self, from: data) {
+           let saved = try? JSONDecoder().decode(PlaybackPreferences.self, from: data)
+        {
             self.preferences.endBehavior = saved.endBehavior
             self.preferences.scaleMode = saved.scaleMode
             self.preferences.subtitleSize = saved.subtitleSize

@@ -78,7 +78,7 @@ public final class SetupViewModel {
     public func goBack() {
         errorMessage = nil
         showsValidationMessage = false
-        _ = state.goBack()
+        state.goBack()
     }
 
     /// 처음부터 다시 설정합니다. 프리뷰와 다시 보기 용도입니다.

@@ -125,6 +125,9 @@ jobs:
           path: vendor
           key: vlckit-${{ hashFiles('scripts/fetch-vlckit.sh') }}
 
+      - name: Select pinned Xcode
+        run: bash scripts/select-xcode.sh
+
       - name: Install XcodeGen
         run: bash scripts/install-tools.sh xcodegen
 

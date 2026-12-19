@@ -194,7 +194,8 @@ final class VLCVideoEngine {
         }
         // 옆 자막이 다 들어온 뒤에 골라야, 늦게 들어온 자막이 선택을 바꾸지 않습니다.
         if let id = pendingSubtitle, subtitleTracks.count > subtitleURLs.count,
-           subtitleTracks.contains(where: { $0.id == id }) {
+           subtitleTracks.contains(where: { $0.id == id })
+        {
             pendingSubtitle = nil
             if player.currentVideoSubTitleIndex != id {
                 player.currentVideoSubTitleIndex = id

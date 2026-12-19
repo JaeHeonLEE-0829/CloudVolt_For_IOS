@@ -166,7 +166,7 @@ public struct VaultBrowserRootView: View {
     /// 아이패드에서는 경로를 묶은 스택을 씁니다. 경로 없는 스택은 "더보기 > 설정"처럼 안으로 들어간
     /// 화면이 남아, 사이드바에서 다른 탭이나 폴더를 눌러도 내용이 바뀌지 않았습니다.
     @ViewBuilder
-    private func stack<Root: View>(@ViewBuilder _ root: () -> Root) -> some View {
+    private func stack(@ViewBuilder _ root: () -> some View) -> some View {
         if usesTabs {
             NavigationStack(root: root)
         } else {

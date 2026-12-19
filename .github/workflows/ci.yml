@@ -48,8 +48,7 @@ jobs:
 
   macos-ios-verify:
     name: macOS iOS/iPadOS Build & Guardrails
-    # main 푸시는 이미 PR에서 검사했으므로 macOS 러너를 다시 쓰지 않습니다.
-    if: github.event_name != 'push'
+    # PR 없이 main에 바로 올리므로 푸시에서도 돌립니다. 건너뛰면 iOS 테스트·서식 검사 없이 릴리즈됩니다.
     # macos-15는 자리가 없어 15분 뒤 취소되는 일이 잦았습니다(2026-12-17).
     runs-on: macos-26
     steps:
@@ -61,6 +60,9 @@ jobs:
         with:
           path: vendor
           key: vlckit-${{ hashFiles('scripts/fetch-vlckit.sh') }}
+
+      - name: Select pinned Xcode
+        run: bash scripts/select-xcode.sh
 
       - name: Install XcodeGen, SwiftFormat, SwiftLint
         run: |
