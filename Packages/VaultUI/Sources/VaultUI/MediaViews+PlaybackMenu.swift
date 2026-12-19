@@ -19,7 +19,7 @@ struct PlaybackOptionsMenu: View {
         .accessibilityLabel("재생 설정")
         .sheet(isPresented: $viewModel.isChromePinned) {
             options
-                .presentationDetents([.height(260)])
+                .presentationDetents([.height(320)])
                 .presentationDragIndicator(.visible)
         }
     }
@@ -47,6 +47,13 @@ struct PlaybackOptionsMenu: View {
             } label: {
                 Label("화면 크기", systemImage: "arrow.up.left.and.arrow.down.right")
             }
+            Picker(selection: subtitleSize) {
+                ForEach(SubtitleSize.allCases, id: \.self) { size in
+                    Text(size.koreanTitle).tag(size)
+                }
+            } label: {
+                Label("자막 크기", systemImage: "textformat.size")
+            }
         }
     }
 
@@ -60,6 +67,10 @@ struct PlaybackOptionsMenu: View {
 
     private var endBehavior: Binding<PlaybackEndBehavior> {
         Binding(get: { viewModel.preferences.endBehavior }, set: { viewModel.setEndBehavior($0) })
+    }
+
+    private var subtitleSize: Binding<SubtitleSize> {
+        Binding(get: { viewModel.preferences.subtitleSize }, set: { viewModel.setSubtitleSize($0) })
     }
 
     private var scaleMode: Binding<VideoScaleMode> {

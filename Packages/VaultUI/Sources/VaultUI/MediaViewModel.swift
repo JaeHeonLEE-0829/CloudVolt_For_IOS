@@ -189,6 +189,7 @@ public final class MediaViewModel {
            let saved = try? JSONDecoder().decode(PlaybackPreferences.self, from: data) {
             self.preferences.endBehavior = saved.endBehavior
             self.preferences.scaleMode = saved.scaleMode
+            self.preferences.subtitleSize = saved.subtitleSize
         }
     }
 
@@ -614,6 +615,12 @@ public final class MediaViewModel {
     /// 동영상을 화면에 맞추는 방법을 고릅니다.
     public func setScaleMode(_ mode: VideoScaleMode) {
         preferences.scaleMode = mode
+        savePreferences()
+    }
+
+    /// 자막 글자 크기를 고릅니다.
+    public func setSubtitleSize(_ size: SubtitleSize) {
+        preferences.subtitleSize = size
         savePreferences()
     }
 

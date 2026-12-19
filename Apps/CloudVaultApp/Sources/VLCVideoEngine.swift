@@ -42,12 +42,26 @@ final class VLCVideoEngine {
     /// 동영상 옆에 있던 자막 파일 주소입니다. 재생이 시작되면 플레이어에 붙입니다.
     @ObservationIgnored
     var subtitleURLs: [URL] = []
+    /// 음성·자막 선택을 기억할 파일의 열쇠(항목 ID)입니다. 재생을 시작하기 전에 넣습니다.
+    @ObservationIgnored
+    var trackKey: String?
+    /// 지난번에 고른 음성·자막 번호입니다. 그 트랙이 목록에 나타나면 고르고 비웁니다.
+    @ObservationIgnored
+    private var pendingAudio: Int32?
+    @ObservationIgnored
+    private var pendingSubtitle: Int32?
+    /// 자막 글자 크기입니다(`SubtitleSize.relativeSize`).
+    @ObservationIgnored
+    private var subtitleRelativeSize = 16
     /// 재생 속도입니다. 되풀이하느라 새로 연 플레이어에도 다시 넣습니다.
     @ObservationIgnored
     private var rate: Float = 1
 
     /// 소리 없이 이보다 짧은 동영상(움짤)은 GIF처럼 되풀이합니다.
     private static let loopMaximumDuration: TimeInterval = 60
+    /// 파일마다 고른 음성·자막 번호를 [음성, 자막]으로 담아 두는 곳입니다. 고르지 않은 쪽은 `noChoice`입니다.
+    private static let trackChoicesKey = "vlc.trackChoices"
+    private static let noChoice = -2
 
     var isReady: Bool {
         player != nil
@@ -67,6 +81,10 @@ final class VLCVideoEngine {
         // UTF-8이 아닌 자막은 한국어 Windows(CP949)로 읽습니다. 옛 SMI·SRT가 깨지지 않습니다.
         media.addOption("subsdec-encoding=CP949")
         player.media = media
+        applySubtitleSize(to: player)
+        let saved = trackKey.flatMap { savedChoices[$0] } ?? []
+        pendingAudio = saved.first.flatMap { $0 == Self.noChoice ? nil : Int32($0) }
+        pendingSubtitle = saved.last.flatMap { $0 == Self.noChoice ? nil : Int32($0) }
         player.play()
         self.player = player
         self.url = url
@@ -124,11 +142,64 @@ final class VLCVideoEngine {
     func selectAudioTrack(_ id: Int32) {
         player?.currentAudioTrackIndex = id
         audioTrackID = id
+        saveChoice(audio: Int(id), subtitle: nil)
     }
 
     func selectSubtitleTrack(_ id: Int32) {
         player?.currentVideoSubTitleIndex = id
         subtitleTrackID = id
+        saveChoice(audio: nil, subtitle: Int(id))
+    }
+
+    func setSubtitleSize(_ relativeSize: Int) {
+        subtitleRelativeSize = relativeSize
+        if let player {
+            applySubtitleSize(to: player)
+        }
+    }
+
+    /// VLCKit 3은 이 설정을 공개 헤더에 두지 않아 이름으로 부릅니다. 없는 판에서는 기본 크기로 나옵니다.
+    private func applySubtitleSize(to player: VLCMediaPlayer) {
+        let selector = Selector(("setTextRendererFontSize:"))
+        if player.responds(to: selector) {
+            player.perform(selector, with: NSNumber(value: subtitleRelativeSize))
+        }
+    }
+
+    private var savedChoices: [String: [Int]] {
+        UserDefaults.standard.dictionary(forKey: Self.trackChoicesKey) as? [String: [Int]] ?? [:]
+    }
+
+    private func saveChoice(audio: Int?, subtitle: Int?) {
+        guard let trackKey else {
+            return
+        }
+        var choices = savedChoices
+        // shortcut: 500개를 넘으면 모두 지우고 다시 모읍니다. 오래 안 본 것부터 지우려면 날짜를 함께 담으세요.
+        if choices.count > 500 {
+            choices = [:]
+        }
+        let old = choices[trackKey] ?? [Self.noChoice, Self.noChoice]
+        choices[trackKey] = [audio ?? old.first ?? Self.noChoice, subtitle ?? old.last ?? Self.noChoice]
+        UserDefaults.standard.set(choices, forKey: Self.trackChoicesKey)
+    }
+
+    /// 지난번에 고른 트랙이 목록에 나타났으면 고릅니다. 옆 자막은 재생이 시작된 뒤에야 목록에 들어옵니다.
+    private func applySavedChoices(to player: VLCMediaPlayer) {
+        if let id = pendingAudio, audioTracks.contains(where: { $0.id == id }) {
+            pendingAudio = nil
+            if player.currentAudioTrackIndex != id {
+                player.currentAudioTrackIndex = id
+            }
+        }
+        // 옆 자막이 다 들어온 뒤에 골라야, 늦게 들어온 자막이 선택을 바꾸지 않습니다.
+        if let id = pendingSubtitle, subtitleTracks.count > subtitleURLs.count,
+           subtitleTracks.contains(where: { $0.id == id }) {
+            pendingSubtitle = nil
+            if player.currentVideoSubTitleIndex != id {
+                player.currentVideoSubTitleIndex = id
+            }
+        }
     }
 
     /// 플레이어의 지금 값을 읽어 뷰 모델에 반영합니다.
@@ -156,7 +227,8 @@ final class VLCVideoEngine {
             hasStarted = true
             for (index, subtitle) in subtitleURLs.enumerated() {
                 // 첫 자막은 바로 켜고, 나머지는 자막 메뉴에서 고를 수 있게 붙이기만 합니다.
-                _ = player.addPlaybackSlave(subtitle, type: .subtitle, enforce: index == 0)
+                // 지난번에 고른 자막이 있으면 그것을 따르도록 바로 켜지 않습니다.
+                _ = player.addPlaybackSlave(subtitle, type: .subtitle, enforce: index == 0 && pendingSubtitle == nil)
             }
             // 보통 속도일 때는 플레이어를 건드리지 않습니다(0.2.38과 같은 시작 순서).
             if rate != 1 {
@@ -179,6 +251,7 @@ final class VLCVideoEngine {
             return
         }
         refreshTracks(of: player)
+        applySavedChoices(to: player)
         let size = player.videoSize
         if size.width > 0, size != videoSize {
             videoSize = size
@@ -243,7 +316,12 @@ final class VLCVideoEngine {
         if audio != audioTracks {
             audioTracks = audio
         }
-        let subtitles = Self.tracks(ids: player.videoSubTitlesIndexes, names: player.videoSubTitlesNames)
+        // 옆 자막은 VLC가 이름을 비워 주므로, 붙인 차례대로 파일 이름을 보여 줍니다.
+        var fileNames = subtitleURLs.map(\.lastPathComponent).makeIterator()
+        let subtitles = Self.tracks(ids: player.videoSubTitlesIndexes, names: player.videoSubTitlesNames).map {
+            $0.title.trimmingCharacters(in: .whitespaces).isEmpty
+                ? Track(id: $0.id, title: fileNames.next() ?? "자막 \($0.id)") : $0
+        }
         if subtitles != subtitleTracks {
             subtitleTracks = subtitles
         }

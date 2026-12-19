@@ -58,6 +58,9 @@ struct VLCVideoPlayerView: View {
         .onChange(of: viewModel.effectiveRate, initial: true) { _, rate in
             engine.setRate(rate)
         }
+        .onChange(of: viewModel.preferences.subtitleSize, initial: true) { _, size in
+            engine.setSubtitleSize(size.relativeSize)
+        }
         .task(id: viewModel.currentStreamURL) {
             await play(viewModel.currentStreamURL)
         }
@@ -116,6 +119,7 @@ struct VLCVideoPlayerView: View {
             return
         }
         engine.subtitleURLs = await viewModel.externalSubtitleURLs()
+        engine.trackKey = viewModel.currentItem?.id
         guard !Task.isCancelled else {
             return
         }

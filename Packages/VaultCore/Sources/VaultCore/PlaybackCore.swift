@@ -88,6 +88,33 @@ public enum VideoScaleMode: String, CaseIterable, Codable, Equatable, Sendable {
     }
 }
 
+/// 자막 글자 크기입니다. VLC 화면의 자막에만 듣습니다.
+public enum SubtitleSize: String, CaseIterable, Codable, Equatable, Sendable {
+    case verySmall
+    case small
+    case normal
+    case large
+
+    public var koreanTitle: String {
+        switch self {
+        case .verySmall: "아주 작게"
+        case .small: "작게"
+        case .normal: "보통"
+        case .large: "크게"
+        }
+    }
+
+    /// 화면 높이를 이 수로 나눈 것이 글자 크기입니다. 클수록 글자가 작습니다(VLC 기본값 16).
+    public var relativeSize: Int {
+        switch self {
+        case .verySmall: 32
+        case .small: 22
+        case .normal: 16
+        case .large: 12
+        }
+    }
+}
+
 /// 재생 속도·자막·오디오 트랙 선택입니다.
 public struct PlaybackPreferences: Codable, Equatable, Sendable {
     /// 지원하는 재생 속도 목록입니다.
@@ -98,19 +125,22 @@ public struct PlaybackPreferences: Codable, Equatable, Sendable {
     public var audioTrackID: String?
     public var endBehavior: PlaybackEndBehavior
     public var scaleMode: VideoScaleMode
+    public var subtitleSize: SubtitleSize
 
     public init(
         rate: Double = 1,
         subtitleTrackID: String? = nil,
         audioTrackID: String? = nil,
         endBehavior: PlaybackEndBehavior = .stop,
-        scaleMode: VideoScaleMode = .fit
+        scaleMode: VideoScaleMode = .fit,
+        subtitleSize: SubtitleSize = .normal
     ) {
         self.rate = Self.snappedRate(rate)
         self.subtitleTrackID = subtitleTrackID
         self.audioTrackID = audioTrackID
         self.endBehavior = endBehavior
         self.scaleMode = scaleMode
+        self.subtitleSize = subtitleSize
     }
 
     /// 지원 목록 중 가장 가까운 속도로 맞춥니다. 동률이면 느린 쪽을 고릅니다.
@@ -134,6 +164,7 @@ public struct PlaybackPreferences: Codable, Equatable, Sendable {
         case audioTrackID
         case endBehavior
         case scaleMode
+        case subtitleSize
     }
 
     public init(from decoder: Decoder) throws {
@@ -145,6 +176,7 @@ public struct PlaybackPreferences: Codable, Equatable, Sendable {
         // 예전에 저장한 값에는 없으므로 기본값으로 읽습니다.
         endBehavior = try container.decodeIfPresent(PlaybackEndBehavior.self, forKey: .endBehavior) ?? .stop
         scaleMode = try container.decodeIfPresent(VideoScaleMode.self, forKey: .scaleMode) ?? .fit
+        subtitleSize = try container.decodeIfPresent(SubtitleSize.self, forKey: .subtitleSize) ?? .normal
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -154,6 +186,7 @@ public struct PlaybackPreferences: Codable, Equatable, Sendable {
         try container.encodeIfPresent(audioTrackID, forKey: .audioTrackID)
         try container.encode(endBehavior, forKey: .endBehavior)
         try container.encode(scaleMode, forKey: .scaleMode)
+        try container.encode(subtitleSize, forKey: .subtitleSize)
     }
 }
 
