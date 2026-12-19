@@ -516,6 +516,14 @@ struct VaultTrashView: View {
     }
 }
 
+/// 더보기 탭에서 들어가는 화면입니다. 값으로 이동해야 아이패드 사이드바가 경로를 비워 걷어 낼 수 있습니다.
+enum VaultMoreDestination: Hashable {
+    case trash
+    case settings
+    case connection
+    case integrity
+}
+
 /// 더보기 탭입니다. 휴지통과 설정, 도구를 둡니다.
 struct VaultMoreView: View {
     @Bindable var trashViewModel: TrashViewModel
@@ -528,34 +536,22 @@ struct VaultMoreView: View {
     var body: some View {
         VaultList {
             Section {
-                NavigationLink {
-                    VaultTrashView(viewModel: trashViewModel)
-                } label: {
+                NavigationLink(value: VaultMoreDestination.trash) {
                     Label("휴지통", systemImage: "trash")
                 }
                 .accessibilityLabel("Google Drive 휴지통 열기")
             }
             Section {
-                NavigationLink {
-                    SafetyView(
-                        viewModel: safetyViewModel,
-                        page: .settings,
-                        playbackCacheActions: playbackCacheActions
-                    )
-                } label: {
+                NavigationLink(value: VaultMoreDestination.settings) {
                     Label("설정", systemImage: "gearshape")
                 }
-                NavigationLink {
-                    SafetyView(viewModel: safetyViewModel, page: .connection)
-                } label: {
+                NavigationLink(value: VaultMoreDestination.connection) {
                     Label("연결 설정", systemImage: "link")
                 }
             }
             Section {
-                if let integrity = browserViewModel.integrity {
-                    NavigationLink {
-                        IntegrityVerifyView(viewModel: integrity, browserViewModel: browserViewModel)
-                    } label: {
+                if browserViewModel.integrity != nil {
+                    NavigationLink(value: VaultMoreDestination.integrity) {
                         Label("무결성 검사", systemImage: "checkmark.shield")
                     }
                 }
@@ -571,5 +567,23 @@ struct VaultMoreView: View {
             }
         }
         .navigationTitle("더보기")
+        .navigationDestination(for: VaultMoreDestination.self) { destination in
+            switch destination {
+            case .trash:
+                VaultTrashView(viewModel: trashViewModel)
+            case .settings:
+                SafetyView(
+                    viewModel: safetyViewModel,
+                    page: .settings,
+                    playbackCacheActions: playbackCacheActions
+                )
+            case .connection:
+                SafetyView(viewModel: safetyViewModel, page: .connection)
+            case .integrity:
+                if let integrity = browserViewModel.integrity {
+                    IntegrityVerifyView(viewModel: integrity, browserViewModel: browserViewModel)
+                }
+            }
+        }
     }
 }

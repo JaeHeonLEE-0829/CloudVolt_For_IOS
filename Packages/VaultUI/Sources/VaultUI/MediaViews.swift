@@ -36,6 +36,7 @@ public struct MediaViewerView: View {
                 }
             }
         }
+        .onChange(of: viewModel.closeRequestCount) { _, _ in closeViewer() }
         .navigationTitle(viewModel.currentItem?.name ?? "미디어")
         .toolbar(barsHidden ? .hidden : .visible, for: .navigationBar)
         .toolbarColorScheme(isPhotoOrVideo ? .dark : nil, for: .navigationBar)

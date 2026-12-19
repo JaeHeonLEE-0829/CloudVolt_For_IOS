@@ -93,6 +93,16 @@ final class MediaViewModelPlaybackTests: XCTestCase {
         XCTAssertFalse(viewModel.isPlaying)
     }
 
+    func testSwipeClosesOnlyDownwardOrFromLeftEdge() {
+        let middle = CGPoint(x: 200, y: 300)
+        XCTAssertTrue(PlayerGestures.closes(start: middle, translation: CGPoint(x: 20, y: 160)))
+        // 짧게 쓸거나, 옆으로 넘기는 것(페이지 넘기기)은 닫지 않습니다.
+        XCTAssertFalse(PlayerGestures.closes(start: middle, translation: CGPoint(x: 0, y: 60)))
+        XCTAssertFalse(PlayerGestures.closes(start: middle, translation: CGPoint(x: 180, y: 10)))
+        XCTAssertFalse(PlayerGestures.closes(start: middle, translation: CGPoint(x: 150, y: 160)))
+        XCTAssertTrue(PlayerGestures.closes(start: CGPoint(x: 10, y: 300), translation: CGPoint(x: 180, y: 10)))
+    }
+
     func testPlaybackFailureStopsAndShowsError() {
         let viewModel = MediaViewModel()
         let items = siblings

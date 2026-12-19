@@ -125,6 +125,8 @@ public final class MediaViewModel {
     public private(set) var isRateBoosted = false
     /// 사진·동영상 뷰어의 위쪽 막대와 재생 단추를 숨겼는지 여부입니다.
     public var hidesChrome = false
+    /// 동영상 화면을 쓸어서 닫아 달라고 한 횟수입니다. 뷰어가 이 값이 바뀌면 닫습니다.
+    public private(set) var closeRequestCount = 0
     /// 이어보기 위치 저장소입니다.
     public private(set) var resumeStore = PlaybackResumeStore()
     /// 사용자에게 그대로 보여줄 수 있는 한국어 오류입니다.
@@ -455,6 +457,11 @@ public final class MediaViewModel {
     /// 어댑터가 문구를 지정한 오류면 그 문구를, 아니면 일반 문구를 씁니다.
     static func userMessage(for error: Error, fallback: String) -> String {
         (error as? MediaActionUserError)?.message ?? fallback
+    }
+
+    /// 뷰어를 닫아 달라고 합니다. 플레이어 화면에서 아래로 쓸었을 때 부릅니다.
+    public func requestClose() {
+        closeRequestCount += 1
     }
 
     /// 오류 배너를 닫습니다.

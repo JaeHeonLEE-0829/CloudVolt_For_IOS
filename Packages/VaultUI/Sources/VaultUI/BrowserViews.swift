@@ -15,7 +15,7 @@ public struct VaultBrowserRootView: View {
     /// 아이패드 사이드바에서 펼쳐 둔 폴더 경로입니다.
     @State private var expandedFolders: Set<String> = []
     @State private var scrollToTopToken = 0
-    /// 아이패드 내용 화면의 이동 경로입니다. 늘 비어 있고, 탭을 바꿀 때 열어 둔 화면을 걷어 내는 데 씁니다.
+    /// 아이패드 내용 화면의 이동 경로입니다. 더보기 안의 화면이 여기에 쌓이고, 탭을 바꿀 때 비워 걷어 냅니다.
     @State private var detailPath = NavigationPath()
     /// 같은 탭을 다시 누르면 올려, 그 탭의 첫 화면으로 돌아가게 합니다.
     @State private var detailResetToken = 0
@@ -97,6 +97,8 @@ public struct VaultBrowserRootView: View {
         .animation(.easeInOut(duration: 0.2), value: transferViewModel.miniBarState.isVisible)
         .animation(.easeInOut(duration: 0.2), value: mediaViewModel.music.currentItem == nil)
         .onChange(of: selectedTab) { _, tab in
+            // 더보기 안의 화면(설정 등)에서 다른 탭으로 가면 그 화면을 걷어 냅니다.
+            detailPath = NavigationPath()
             if tab == .search {
                 searchViewModel.currentFolderPath = viewModel.currentPath
             }

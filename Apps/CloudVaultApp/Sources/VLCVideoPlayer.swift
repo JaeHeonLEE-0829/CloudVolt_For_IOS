@@ -22,10 +22,8 @@ struct VLCVideoPlayerView: View {
     @State private var resumesAfterInterruption = false
     /// 두 손가락으로 벌려 정한 배율입니다.
     @State private var pinchZoom = 1.0
-    @GestureState private var pinchChange = 1.0
-    /// 화면을 누르고 있는 동안 빠르게 재생합니다.
-    @GestureState private var isHolding = false
-    @State private var holdEndedAt = Date.distantPast
+    /// 지금 벌리고 있는 동안의 배율입니다.
+    @State private var pinchChange = 1.0
 
     var body: some View {
         GeometryReader { proxy in
@@ -36,18 +34,19 @@ struct VLCVideoPlayerView: View {
                 VLCSurface(view: engine.surface)
                     .scaleEffect(zoom(in: proxy.size))
                     .allowsHitTesting(false)
-                Color.clear
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        // 누르고 있다가 뗀 것은 한 번 누른 것으로 치지 않습니다.
-                        if Date().timeIntervalSince(holdEndedAt) > 0.3 {
-                            withAnimation { viewModel.hidesChrome.toggle() }
+                // 누르면 단추를 숨기거나 보이고, 누르고 있으면 빠르게 재생하고, 벌리면 확대하고, 아래로 쓸면 닫습니다.
+                VLCTouchSurface(
+                    onTap: { withAnimation { viewModel.hidesChrome.toggle() } },
+                    onClose: { viewModel.requestClose() },
+                    onHoldChanged: { viewModel.setRateBoosted($0) },
+                    onPinch: { scale, ended in
+                        pinchChange = ended ? 1 : scale
+                        if ended {
+                            pinchZoom = min(max(pinchZoom * scale, 1), 5)
                         }
                     }
-                    // 페이지 넘기기를 막지 않도록 다른 제스처와 함께 받습니다.
-                    .simultaneousGesture(holdGesture)
-                    .simultaneousGesture(pinchGesture)
-                    .accessibilityHidden(true)
+                )
+                .accessibilityHidden(true)
                 VLCPlayerControls(viewModel: viewModel, engine: engine, isVisible: showsControls)
                 if viewModel.isRateBoosted {
                     boostBadge
@@ -55,12 +54,6 @@ struct VLCVideoPlayerView: View {
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
             .clipped()
-        }
-        .onChange(of: isHolding) { _, isHolding in
-            viewModel.setRateBoosted(isHolding)
-            if !isHolding {
-                holdEndedAt = Date()
-            }
         }
         .onChange(of: viewModel.effectiveRate, initial: true) { _, rate in
             engine.setRate(rate)
@@ -102,26 +95,6 @@ struct VLCVideoPlayerView: View {
             fill = Double(max(ratio, 1 / ratio))
         }
         return fill * min(max(pinchZoom * pinchChange, 1), 5)
-    }
-
-    private var pinchGesture: some Gesture {
-        MagnifyGesture()
-            .updating($pinchChange) { value, change, _ in
-                change = Double(value.magnification)
-            }
-            .onEnded { value in
-                pinchZoom = min(max(pinchZoom * Double(value.magnification), 1), 5)
-            }
-    }
-
-    private var holdGesture: some Gesture {
-        LongPressGesture(minimumDuration: 0.4)
-            .sequenced(before: DragGesture(minimumDistance: 0))
-            .updating($isHolding) { value, isHolding, _ in
-                if case .second = value {
-                    isHolding = true
-                }
-            }
     }
 
     private var boostBadge: some View {
@@ -199,6 +172,31 @@ struct VLCVideoPlayerView: View {
         if AVAudioSession.RouteChangeReason(rawValue: reason) == .oldDeviceUnavailable {
             pause()
         }
+    }
+}
+
+/// 영상 위에서 손길을 받는 투명한 판입니다.
+private struct VLCTouchSurface: UIViewRepresentable {
+    let onTap: () -> Void
+    let onClose: () -> Void
+    let onHoldChanged: (Bool) -> Void
+    let onPinch: (Double, Bool) -> Void
+
+    func makeCoordinator() -> PlayerGestures {
+        PlayerGestures()
+    }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        context.coordinator.attach(to: view, holdAndPinch: true)
+        return view
+    }
+
+    func updateUIView(_: UIView, context: Context) {
+        context.coordinator.onTap = onTap
+        context.coordinator.onClose = onClose
+        context.coordinator.onHoldChanged = onHoldChanged
+        context.coordinator.onPinch = onPinch
     }
 }
 

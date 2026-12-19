@@ -12,9 +12,12 @@ struct VideoPlayerView: View {
     var body: some View {
         Group {
             if let player = streamPlayer.player {
-                SystemVideoPlayer(player: player, fills: viewModel.preferences.scaleMode == .fill) {
-                    withAnimation { viewModel.hidesChrome.toggle() }
-                }
+                SystemVideoPlayer(
+                    player: player,
+                    fills: viewModel.preferences.scaleMode == .fill,
+                    onTap: { withAnimation { viewModel.hidesChrome.toggle() } },
+                    onClose: { viewModel.requestClose() }
+                )
             } else {
                 Color.clear
             }
@@ -30,34 +33,13 @@ private struct SystemVideoPlayer: UIViewControllerRepresentable {
     let fills: Bool
     /// 영상을 한 번 누르면 불립니다. 시스템 재생 단추와 함께 위쪽 막대를 숨기거나 보여 줍니다.
     let onTap: () -> Void
+    /// 아래로 쓸면 불립니다.
+    let onClose: () -> Void
 
     @MainActor
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var onTap: () -> Void = {}
+    final class Coordinator {
+        let gestures = PlayerGestures()
         var fills: Bool?
-
-        @objc func didTap() {
-            onTap()
-        }
-
-        func gestureRecognizer(
-            _: UIGestureRecognizer,
-            shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer
-        ) -> Bool {
-            true
-        }
-
-        /// 재생 단추나 막대를 누른 것은 화면을 누른 것으로 치지 않습니다.
-        func gestureRecognizer(_: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            var view = touch.view
-            while let current = view {
-                if current is UIControl {
-                    return false
-                }
-                view = current.superview
-            }
-            return true
-        }
     }
 
     func makeCoordinator() -> Coordinator {
@@ -68,10 +50,7 @@ private struct SystemVideoPlayer: UIViewControllerRepresentable {
         let controller = AVPlayerViewController()
         controller.canStartPictureInPictureAutomaticallyFromInline = true
         controller.player = player
-        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.didTap))
-        tap.delegate = context.coordinator
-        tap.cancelsTouchesInView = false
-        controller.view.addGestureRecognizer(tap)
+        context.coordinator.gestures.attach(to: controller.view, holdAndPinch: false)
         return controller
     }
 
@@ -79,7 +58,8 @@ private struct SystemVideoPlayer: UIViewControllerRepresentable {
         if controller.player !== player {
             controller.player = player
         }
-        context.coordinator.onTap = onTap
+        context.coordinator.gestures.onTap = onTap
+        context.coordinator.gestures.onClose = onClose
         // 손가락으로 벌려 바꾼 크기를 덮어쓰지 않도록 설정이 바뀔 때만 넣습니다.
         if context.coordinator.fills != fills {
             context.coordinator.fills = fills
