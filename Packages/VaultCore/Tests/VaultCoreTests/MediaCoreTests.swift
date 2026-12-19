@@ -240,6 +240,28 @@ final class MediaCoreTests: XCTestCase {
         XCTAssertTrue(FolderPreviewSelector.select(from: items, folderPath: "/없음").isEmpty)
     }
 
+    func testFolderPreviewLooksIntoSubfoldersAndMusic() async {
+        func item(_ name: String, in folder: String, directory: Bool = false) -> VaultBrowserItem {
+            VaultBrowserItem(id: "\(folder)/\(name)", name: name, isDirectory: directory, path: "\(folder)/\(name)")
+        }
+        let tree: [String: [VaultBrowserItem]] = [
+            "/모음": [item("가", in: "/모음", directory: true), item("나", in: "/모음", directory: true)],
+            "/모음/가": [item("메모.txt", in: "/모음/가"), item("깊이", in: "/모음/가", directory: true)],
+            "/모음/나": [item("곡.mp3", in: "/모음/나"), item("곡2.mp3", in: "/모음/나")],
+            "/모음/가/깊이": [item("사진.webp", in: "/모음/가/깊이")],
+        ]
+        // 가까운 폴더가 먼저라, 더 깊은 사진보다 "나"의 첫 곡(앨범 그림)이 표지가 됩니다.
+        let cover = await FolderPreviewSelector.selectDeep(folderPath: "/모음") { tree[$0] ?? [] }
+        XCTAssertEqual(cover.map(\.name), ["곡.mp3"])
+        let deep = await FolderPreviewSelector.selectDeep(folderPath: "/모음/가") { tree[$0] ?? [] }
+        XCTAssertEqual(deep.map(\.name), ["사진.webp"])
+        let limited = await FolderPreviewSelector.selectDeep(folderPath: "/모음", maximumFolders: 2) { tree[$0] ?? [] }
+        XCTAssertTrue(limited.isEmpty)
+        XCTAssertTrue(VaultFileKind.animatedImageExtensions.allSatisfy {
+            VaultFileKind.classify(name: "a.\($0)", isDirectory: false) == .image
+        })
+    }
+
     // MARK: - 동영상 블록 계획
 
     func testBlockMapping() {

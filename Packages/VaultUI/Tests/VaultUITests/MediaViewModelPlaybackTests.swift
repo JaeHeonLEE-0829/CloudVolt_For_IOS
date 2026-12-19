@@ -63,6 +63,36 @@ final class MediaViewModelPlaybackTests: XCTestCase {
         XCTAssertFalse(viewModel.isPlaying)
     }
 
+    func testEndBehaviorRepeatsOrPlaysNextVideo() {
+        let items = [
+            item(id: "a", name: "가.mp4"),
+            item(id: "photo", name: "나.jpg"),
+            item(id: "b", name: "다.mkv"),
+        ]
+        let viewModel = MediaViewModel()
+        viewModel.setEndBehavior(.repeatOne)
+        viewModel.open(item: items[0], in: items)
+        viewModel.duration = 100
+        viewModel.togglePlay()
+        viewModel.syncPlaybackPosition(100)
+        // 처음으로 돌아가 계속 재생하고, 플레이어가 따라 옮기도록 시크로 셉니다.
+        XCTAssertEqual(viewModel.position, 0, accuracy: 0.001)
+        XCTAssertEqual(viewModel.seekCount, 1)
+        XCTAssertTrue(viewModel.isPlaying)
+
+        viewModel.setEndBehavior(.playNext)
+        viewModel.syncPlaybackPosition(100)
+        // 사진은 건너뛰고 다음 동영상으로 갑니다.
+        XCTAssertEqual(viewModel.currentItem?.id, "b")
+
+        // 마지막 동영상에서는 멈춥니다.
+        viewModel.duration = 50
+        viewModel.togglePlay()
+        viewModel.syncPlaybackPosition(50)
+        XCTAssertEqual(viewModel.currentItem?.id, "b")
+        XCTAssertFalse(viewModel.isPlaying)
+    }
+
     func testPlaybackFailureStopsAndShowsError() {
         let viewModel = MediaViewModel()
         let items = siblings

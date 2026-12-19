@@ -72,7 +72,7 @@ import SwiftUI
             }
             if viewModel.isPlaying {
                 newPlayer.play()
-                newPlayer.rate = Float(viewModel.preferences.rate)
+                newPlayer.rate = Float(viewModel.effectiveRate)
             }
         }
 
@@ -95,7 +95,7 @@ import SwiftUI
                 )
             }
             player.play()
-            player.rate = Float(viewModel.preferences.rate)
+            player.rate = Float(viewModel.effectiveRate)
         }
 
         /// 재생 중일 때만 속도를 바로 반영합니다.
@@ -105,9 +105,17 @@ import SwiftUI
             }
         }
 
-        /// 사용자가 시크한 위치로 플레이어를 옮깁니다.
-        func seek(to seconds: TimeInterval) {
-            player?.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
+        /// 뷰 모델이 옮긴 위치로 플레이어를 옮깁니다. `rate`를 주면 멈춰 있을 때 그 속도로 다시 재생합니다.
+        func seek(to seconds: TimeInterval, resumingAt rate: Double? = nil) {
+            guard let player else {
+                return
+            }
+            player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
+            // 끝에서 멈춘 플레이어는 처음으로 옮겨도 스스로 다시 재생하지 않습니다(한 영상 반복).
+            if let rate, player.rate == 0 {
+                player.play()
+                player.rate = Float(rate)
+            }
         }
 
         /// 플레이어를 멈추고 시간 관찰을 해제합니다.
@@ -158,11 +166,14 @@ import SwiftUI
             .onChange(of: viewModel.isPlaying) { _, isPlaying in
                 streamPlayer.setPlaying(isPlaying, viewModel: viewModel)
             }
-            .onChange(of: viewModel.preferences.rate) { _, rate in
+            .onChange(of: viewModel.effectiveRate) { _, rate in
                 streamPlayer.setRate(rate, isPlaying: viewModel.isPlaying)
             }
             .onChange(of: viewModel.seekCount) { _, _ in
-                streamPlayer.seek(to: viewModel.position)
+                streamPlayer.seek(
+                    to: viewModel.position,
+                    resumingAt: viewModel.isPlaying ? viewModel.effectiveRate : nil
+                )
             }
             .onDisappear {
                 streamPlayer.teardown()

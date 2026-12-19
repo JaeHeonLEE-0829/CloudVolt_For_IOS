@@ -2,7 +2,7 @@ import ImageIO
 import SwiftUI
 import UIKit
 
-/// 움직이는 이미지(GIF) 원본입니다. 내용 대신 객체로 같은지 비교합니다.
+/// 움직이는 이미지(GIF, WebP, APNG) 원본입니다. 내용 대신 객체로 같은지 비교합니다.
 final class AnimatedImageSource {
     let data: Data
 

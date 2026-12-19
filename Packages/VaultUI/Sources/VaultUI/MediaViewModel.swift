@@ -121,6 +121,10 @@ public final class MediaViewModel {
 
     /// 재생 속도·자막·오디오 설정입니다.
     public private(set) var preferences = PlaybackPreferences()
+    /// 화면을 누르고 있는 동안 잠깐 빠르게 재생하는 중인지 여부입니다.
+    public private(set) var isRateBoosted = false
+    /// 사진·동영상 뷰어의 위쪽 막대와 재생 단추를 숨겼는지 여부입니다.
+    public var hidesChrome = false
     /// 이어보기 위치 저장소입니다.
     public private(set) var resumeStore = PlaybackResumeStore()
     /// 사용자에게 그대로 보여줄 수 있는 한국어 오류입니다.
@@ -150,13 +154,19 @@ public final class MediaViewModel {
     let actions: MediaActions
     /// 음악은 뷰어를 닫아도 계속 재생하도록 따로 둡니다.
     public let music: MusicPlayer
+    /// 끝났을 때 할 일과 화면 크기를 기억해 둘 곳입니다. 없으면 기억하지 않습니다.
+    @ObservationIgnored
+    private let defaults: UserDefaults?
+
+    private static let preferencesKey = "media.playbackPreferences"
 
     public init(
         actions: MediaActions = .mock,
         preferences: PlaybackPreferences = PlaybackPreferences(),
         resumeStore: PlaybackResumeStore = PlaybackResumeStore(),
         subtitleOptions: [MediaTrackOption] = [],
-        audioOptions: [MediaTrackOption] = []
+        audioOptions: [MediaTrackOption] = [],
+        defaults: UserDefaults? = nil
     ) {
         self.actions = actions
         music = MusicPlayer(actions: actions)
@@ -164,6 +174,13 @@ public final class MediaViewModel {
         self.resumeStore = resumeStore
         self.subtitleOptions = subtitleOptions
         self.audioOptions = audioOptions
+        self.defaults = defaults
+        // 배속은 앱을 다시 열면 보통 속도로 돌아가도록 되살리지 않습니다.
+        if let data = defaults?.data(forKey: Self.preferencesKey),
+           let saved = try? JSONDecoder().decode(PlaybackPreferences.self, from: data) {
+            self.preferences.endBehavior = saved.endBehavior
+            self.preferences.scaleMode = saved.scaleMode
+        }
     }
 
     // MARK: - 현재 항목
@@ -292,6 +309,11 @@ public final class MediaViewModel {
     }
 
     private func resetPlaybackState() {
+        isRateBoosted = false
+        // 사진은 넘겨도 숨긴 채로 두고, 동영상은 재생 단추가 보이도록 다시 꺼냅니다.
+        if currentItem?.kind != .image {
+            hidesChrome = false
+        }
         isPlaying = false
         position = 0
         duration = 0
@@ -496,11 +518,24 @@ public final class MediaViewModel {
         if duration > 0, seconds >= duration - Self.playbackEndTolerance {
             position = duration
             if isPlaying {
-                isPlaying = false
-                saveResume()
+                playbackDidEnd()
             }
         } else {
             position = seconds
+        }
+    }
+
+    /// 끝까지 재생했을 때 설정에 따라 멈추거나, 되풀이하거나, 폴더의 다음 동영상으로 넘어갑니다.
+    private func playbackDidEnd() {
+        let behavior = currentItem?.kind == .video ? preferences.endBehavior : .stop
+        let nextVideoID = items.dropFirst(gallery.index + 1).first { $0.kind == .video }?.id
+        if behavior == .repeatOne {
+            seek(to: 0)
+        } else if behavior == .playNext, let nextVideoID {
+            goTo(itemID: nextVideoID)
+        } else {
+            isPlaying = false
+            saveResume()
         }
     }
 
@@ -521,6 +556,32 @@ public final class MediaViewModel {
     /// 재생 속도를 바꿉니다. 지원 범위 제한은 VaultCore가 맡습니다.
     public func setRate(_ rate: Double) {
         preferences.setRate(rate)
+    }
+
+    /// 플레이어에 실제로 넣을 속도입니다. 화면을 누르고 있으면 2배(이미 2배면 3배)로 올립니다.
+    public var effectiveRate: Double {
+        isRateBoosted ? max(2, preferences.rate * 1.5) : preferences.rate
+    }
+
+    /// 화면을 누르고 있는 동안 빠르게 재생합니다.
+    public func setRateBoosted(_ isBoosted: Bool) {
+        isRateBoosted = isBoosted && isPlaying
+    }
+
+    /// 동영상이 끝났을 때 할 일을 고릅니다.
+    public func setEndBehavior(_ behavior: PlaybackEndBehavior) {
+        preferences.endBehavior = behavior
+        savePreferences()
+    }
+
+    /// 동영상을 화면에 맞추는 방법을 고릅니다.
+    public func setScaleMode(_ mode: VideoScaleMode) {
+        preferences.scaleMode = mode
+        savePreferences()
+    }
+
+    private func savePreferences() {
+        defaults?.set(try? JSONEncoder().encode(preferences), forKey: Self.preferencesKey)
     }
 
     /// 자막 트랙을 고릅니다. `nil`이면 자막을 끕니다.

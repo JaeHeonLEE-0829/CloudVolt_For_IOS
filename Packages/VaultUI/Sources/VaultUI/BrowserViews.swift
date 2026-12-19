@@ -15,6 +15,10 @@ public struct VaultBrowserRootView: View {
     /// 아이패드 사이드바에서 펼쳐 둔 폴더 경로입니다.
     @State private var expandedFolders: Set<String> = []
     @State private var scrollToTopToken = 0
+    /// 아이패드 내용 화면의 이동 경로입니다. 늘 비어 있고, 탭을 바꿀 때 열어 둔 화면을 걷어 내는 데 씁니다.
+    @State private var detailPath = NavigationPath()
+    /// 같은 탭을 다시 누르면 올려, 그 탭의 첫 화면으로 돌아가게 합니다.
+    @State private var detailResetToken = 0
 
     /// 재생 캐시 설정 화면에 넘길 실제 저장소 경계입니다.
     private let playbackCacheActions: PlaybackCacheSettingsActions?
@@ -137,15 +141,26 @@ public struct VaultBrowserRootView: View {
         )
     }
 
+    /// 아이패드에서는 경로를 묶은 스택을 씁니다. 경로 없는 스택은 "더보기 > 설정"처럼 안으로 들어간
+    /// 화면이 남아, 사이드바에서 다른 탭이나 폴더를 눌러도 내용이 바뀌지 않았습니다.
+    @ViewBuilder
+    private func stack<Root: View>(@ViewBuilder _ root: () -> Root) -> some View {
+        if usesTabs {
+            NavigationStack(root: root)
+        } else {
+            NavigationStack(path: $detailPath, root: root)
+        }
+    }
+
     @ViewBuilder
     private func tabContent(_ tab: BrowserTab) -> some View {
         switch tab {
         case .vault:
-            NavigationStack { vaultView }
+            stack { vaultView }
         case .favorites:
             favoritesView
         case .transfers:
-            NavigationStack {
+            stack {
                 TransferListView(viewModel: transferViewModel) { path in
                     selectedTab = .vault
                     viewModel.navigate(to: path)
@@ -154,9 +169,9 @@ public struct VaultBrowserRootView: View {
                 }
             }
         case .search:
-            NavigationStack { VaultSearchView(viewModel: searchViewModel, browserViewModel: viewModel, onJump: handleJump) }
+            stack { VaultSearchView(viewModel: searchViewModel, browserViewModel: viewModel, onJump: handleJump) }
         case .more:
-            NavigationStack {
+            stack {
                 VaultMoreView(
                     trashViewModel: trashViewModel,
                     safetyViewModel: safetyViewModel,
@@ -182,7 +197,10 @@ public struct VaultBrowserRootView: View {
     private func selectSidebarTab(_ tab: BrowserTab) {
         if tab == .vault, selectedTab == .vault {
             scrollToTopToken += 1
+        } else if tab == selectedTab {
+            detailResetToken += 1
         }
+        detailPath = NavigationPath()
         selectedTab = tab
     }
 
@@ -192,6 +210,7 @@ public struct VaultBrowserRootView: View {
             toggleSidebarFolder(path)
             return
         }
+        detailPath = NavigationPath()
         selectedTab = .vault
         viewModel.navigate(to: path)
         expandSidebarFolder(path)
@@ -254,6 +273,8 @@ public struct VaultBrowserRootView: View {
             }
         } detail: {
             tabContent(selectedTab)
+                // 탭마다 화면을 새로 만들어, 앞 탭에서 열어 둔 화면이 따라오지 않게 합니다.
+                .id("\(selectedTab)-\(detailResetToken)")
                 .environment(\.horizontalSizeClass, .regular)
         }
     }

@@ -6,8 +6,6 @@ import VaultCore
 /// 사진과 동영상을 함께 넘겨 보는 갤러리입니다.
 struct PhotoGalleryView: View {
     @Bindable var viewModel: MediaViewModel
-    /// 사진을 한 번 탭하면 위쪽 막대를 숨기거나 보여 줍니다.
-    @Binding var hidesBars: Bool
     @State private var showsInfo = false
     @Environment(\.fallbackVideoPlayer) private var fallbackVideoPlayer
 
@@ -47,8 +45,9 @@ struct PhotoGalleryView: View {
     private func page(_ item: VaultBrowserItem) -> some View {
         ZStack {
             // 막대를 숨기거나 보일 때 사진이 움직이지 않도록 화면 전체를 기준으로 맞춥니다.
+            // 사진을 한 번 누르면 위쪽 막대를 숨기거나 보여 줍니다.
             ZoomablePhotoView(viewModel: viewModel, item: item) {
-                withAnimation { hidesBars.toggle() }
+                withAnimation { viewModel.hidesChrome.toggle() }
             }
             .ignoresSafeArea()
             if item.kind == .video, item.id == viewModel.gallery.currentID {
@@ -109,10 +108,6 @@ struct ZoomablePhotoView: View {
         viewModel.gallery.currentID == item.id
     }
 
-    private var isGIF: Bool {
-        (item.name as NSString).pathExtension.lowercased() == "gif"
-    }
-
     var body: some View {
         Group {
             if let image {
@@ -137,9 +132,9 @@ struct ZoomablePhotoView: View {
                 await showPreview(data)
             }
         }
-        // 원본은 GIF를 보고 있거나 사진을 확대했을 때만 받아 데이터를 아낍니다.
-        .task(id: isCurrent && (isGIF || needsOriginal)) {
-            guard isCurrent, isGIF || needsOriginal, !hasOriginal,
+        // 원본은 움직일 수 있는 그림(GIF, WebP 등)을 보고 있거나 사진을 확대했을 때만 받아 데이터를 아낍니다.
+        .task(id: isCurrent && (item.mayAnimate || needsOriginal)) {
+            guard isCurrent, item.mayAnimate || needsOriginal, !hasOriginal,
                   let data = await viewModel.originalImageData(for: item), !Task.isCancelled
             else {
                 return
@@ -148,7 +143,8 @@ struct ZoomablePhotoView: View {
                 image = original
                 hasOriginal = true
             }
-            if isGIF {
+            // 확장자가 아니라 파일 내용으로 판단해, 움직이는 WebP·APNG도 GIF처럼 재생합니다.
+            if Self.isAnimated(data) {
                 animation = AnimatedImageSource(data: data)
             }
         }
@@ -162,6 +158,19 @@ struct ZoomablePhotoView: View {
             return
         }
         image = preview
+    }
+
+    /// 장면이 여러 개인 움직이는 그림인지 여부입니다. 여러 쪽짜리 TIFF나 아이콘 묶음은 뺍니다.
+    private nonisolated static func isAnimated(_ data: Data) -> Bool {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetCount(source) > 1,
+              let type = CGImageSourceGetType(source) as String?
+        else {
+            return false
+        }
+        return [
+            "com.compuserve.gif", "public.png", "org.webmproject.webp", "public.heics", "public.avif", "public.avis",
+        ].contains(type)
     }
 
     /// 화면보다 충분히 큰 4096px까지만 풀어 메모리를 지킵니다.

@@ -269,7 +269,7 @@ struct VaultSearchView: View {
     private func resultPicture(_ item: VaultBrowserItem, size: Double) -> some View {
         if item.isDirectory, size > 44 {
             BrowserFolderTileView(viewModel: browserViewModel, folder: item, cellSize: size)
-        } else if !item.isDirectory, item.kind == .image || item.kind == .video {
+        } else if item.hasThumbnail {
             BrowserThumbnailView(viewModel: browserViewModel, item: item, size: size)
         } else {
             BrowserItemIcon(kind: item.kind, size: size)

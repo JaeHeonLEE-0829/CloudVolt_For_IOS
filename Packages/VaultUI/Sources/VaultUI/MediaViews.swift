@@ -10,9 +10,8 @@ public struct MediaViewerView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverEnabled
     @Environment(\.fallbackVideoPlayer) private var fallbackVideoPlayer
-    @State private var hidesBars = false
     @State private var shareURL: URL?
     @State private var sharedOriginal: SharedOriginal?
     @State private var shareTask: Task<Void, Never>?
@@ -60,6 +59,9 @@ public struct MediaViewerView: View {
                 ToolbarItemGroup(placement: .primaryAction) {
                     if horizontalSizeClass == .regular {
                         previousNextButtons
+                    }
+                    if viewModel.currentItem?.kind == .video {
+                        PlaybackOptionsMenu(viewModel: viewModel)
                     }
                     if let item = viewModel.currentItem, item.kind == .image || item.kind == .video {
                         Button {
@@ -132,6 +134,15 @@ public struct MediaViewerView: View {
             } message: {
                 Text("저장 위치: \(downloadLocation)\n전송 탭에서 진행 상황을 보고 폴더를 열 수 있어요.")
             }
+            .task(id: chromeAutoHideKey) {
+                guard chromeAutoHideKey.isWaiting else {
+                    return
+                }
+                try? await Task.sleep(for: .seconds(Self.chromeAutoHideSeconds))
+                if !Task.isCancelled {
+                    withAnimation { viewModel.hidesChrome = true }
+                }
+            }
             .task(id: viewModel.currentItem?.id) {
                 shareURL = nil
                 await viewModel.loadCurrentContent()
@@ -161,7 +172,7 @@ public struct MediaViewerView: View {
     private func content(for item: VaultBrowserItem) -> some View {
         switch item.kind {
         case .image, .video:
-            PhotoGalleryView(viewModel: viewModel, hidesBars: $hidesBars)
+            PhotoGalleryView(viewModel: viewModel)
         case .document where MediaViewModel.isPDF(item):
             PDFViewerView(viewModel: viewModel)
         case .text:
@@ -177,13 +188,27 @@ public struct MediaViewerView: View {
         viewModel.currentItem?.kind == .image || viewModel.currentItem?.kind == .video
     }
 
-    /// 사진은 탭해서 숨기고, 동영상은 폰을 가로로 돌리면 숨깁니다.
+    /// 사진과 동영상은 화면을 누르거나 잠시 두면 위쪽 막대를 숨기고, 다시 누르면 보여 줍니다.
     private var barsHidden: Bool {
-        switch viewModel.currentItem?.kind {
-        case .image: hidesBars
-        case .video: verticalSizeClass == .compact
-        default: false
-        }
+        isPhotoOrVideo && viewModel.hidesChrome
+    }
+
+    /// 손대지 않으면 이만큼(초) 뒤에 위쪽 막대를 숨깁니다.
+    private static let chromeAutoHideSeconds = 10
+
+    private struct ChromeAutoHideKey: Equatable {
+        let itemID: String?
+        let isWaiting: Bool
+    }
+
+    /// 사진을 보거나 동영상이 재생되는 동안에만 기다립니다. 멈춘 동영상과 VoiceOver에서는 숨기지 않습니다.
+    private var chromeAutoHideKey: ChromeAutoHideKey {
+        let kind = viewModel.currentItem?.kind
+        let isWatching = kind == .image || (kind == .video && viewModel.isPlaying)
+        return ChromeAutoHideKey(
+            itemID: viewModel.currentItem?.id,
+            isWaiting: isWatching && !viewModel.hidesChrome && !isVoiceOverEnabled
+        )
     }
 
     @ViewBuilder

@@ -58,6 +58,36 @@ public struct PlaybackResumeStore: Codable, Equatable, Sendable {
 
 // MARK: - 재생 설정
 
+/// 동영상이 끝났을 때 할 일입니다.
+public enum PlaybackEndBehavior: String, CaseIterable, Codable, Equatable, Sendable {
+    case stop
+    case repeatOne
+    case playNext
+
+    public var koreanTitle: String {
+        switch self {
+        case .stop: "한 번 재생하고 멈춤"
+        case .repeatOne: "이 영상 반복"
+        case .playNext: "폴더의 다음 영상 이어서 재생"
+        }
+    }
+}
+
+/// 동영상을 화면에 맞추는 방법입니다.
+public enum VideoScaleMode: String, CaseIterable, Codable, Equatable, Sendable {
+    /// 영상 전체가 보이게 맞춥니다.
+    case fit
+    /// 빈 곳이 없게 화면을 채우고 넘치는 곳은 자릅니다.
+    case fill
+
+    public var koreanTitle: String {
+        switch self {
+        case .fit: "화면에 맞춤"
+        case .fill: "화면 채움"
+        }
+    }
+}
+
 /// 재생 속도·자막·오디오 트랙 선택입니다.
 public struct PlaybackPreferences: Codable, Equatable, Sendable {
     /// 지원하는 재생 속도 목록입니다.
@@ -66,11 +96,21 @@ public struct PlaybackPreferences: Codable, Equatable, Sendable {
     public private(set) var rate: Double
     public var subtitleTrackID: String?
     public var audioTrackID: String?
+    public var endBehavior: PlaybackEndBehavior
+    public var scaleMode: VideoScaleMode
 
-    public init(rate: Double = 1, subtitleTrackID: String? = nil, audioTrackID: String? = nil) {
+    public init(
+        rate: Double = 1,
+        subtitleTrackID: String? = nil,
+        audioTrackID: String? = nil,
+        endBehavior: PlaybackEndBehavior = .stop,
+        scaleMode: VideoScaleMode = .fit
+    ) {
         self.rate = Self.snappedRate(rate)
         self.subtitleTrackID = subtitleTrackID
         self.audioTrackID = audioTrackID
+        self.endBehavior = endBehavior
+        self.scaleMode = scaleMode
     }
 
     /// 지원 목록 중 가장 가까운 속도로 맞춥니다. 동률이면 느린 쪽을 고릅니다.
@@ -92,6 +132,8 @@ public struct PlaybackPreferences: Codable, Equatable, Sendable {
         case rate
         case subtitleTrackID
         case audioTrackID
+        case endBehavior
+        case scaleMode
     }
 
     public init(from decoder: Decoder) throws {
@@ -100,6 +142,9 @@ public struct PlaybackPreferences: Codable, Equatable, Sendable {
         rate = try Self.snappedRate(container.decodeIfPresent(Double.self, forKey: .rate) ?? 1)
         subtitleTrackID = try container.decodeIfPresent(String.self, forKey: .subtitleTrackID)
         audioTrackID = try container.decodeIfPresent(String.self, forKey: .audioTrackID)
+        // 예전에 저장한 값에는 없으므로 기본값으로 읽습니다.
+        endBehavior = try container.decodeIfPresent(PlaybackEndBehavior.self, forKey: .endBehavior) ?? .stop
+        scaleMode = try container.decodeIfPresent(VideoScaleMode.self, forKey: .scaleMode) ?? .fit
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -107,6 +152,8 @@ public struct PlaybackPreferences: Codable, Equatable, Sendable {
         try container.encode(rate, forKey: .rate)
         try container.encodeIfPresent(subtitleTrackID, forKey: .subtitleTrackID)
         try container.encodeIfPresent(audioTrackID, forKey: .audioTrackID)
+        try container.encode(endBehavior, forKey: .endBehavior)
+        try container.encode(scaleMode, forKey: .scaleMode)
     }
 }
 

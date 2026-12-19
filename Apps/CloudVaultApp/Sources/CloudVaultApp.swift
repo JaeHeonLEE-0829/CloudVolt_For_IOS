@@ -153,7 +153,7 @@ struct CloudVaultRootView: View {
         _transferKeeper = State(initialValue: transferKeeper)
         // 파일을 눌렀을 때 뜨는 인앱 뷰어도 실제 보관함에서 내용을 읽습니다.
         _mediaViewModel = State(
-            initialValue: MediaViewModel(actions: services.makeMediaActions())
+            initialValue: MediaViewModel(actions: services.makeMediaActions(), defaults: .standard)
         )
     }
 

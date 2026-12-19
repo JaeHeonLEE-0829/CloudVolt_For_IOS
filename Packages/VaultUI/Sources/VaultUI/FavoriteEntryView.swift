@@ -104,7 +104,7 @@ struct FavoriteEntryView: View {
 
     /// 크기를 모르는 항목은 그림을 받을 수 없습니다.
     private var hasThumbnail: Bool {
-        entry.isResolved && (entry.item.kind == .image || entry.item.kind == .video)
+        entry.isResolved && entry.item.hasThumbnail
     }
 
     private var rowDetail: String {

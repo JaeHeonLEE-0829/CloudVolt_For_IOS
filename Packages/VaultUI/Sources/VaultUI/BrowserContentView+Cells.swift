@@ -134,7 +134,7 @@ extension BrowserContentView {
     func folderTileOrIcon(_ item: VaultBrowserItem, cellSize: Double) -> some View {
         if item.isDirectory {
             BrowserFolderTileView(viewModel: viewModel, folder: item, cellSize: cellSize)
-        } else if item.kind == .image || item.kind == .video {
+        } else if item.hasThumbnail {
             BrowserThumbnailView(
                 viewModel: viewModel,
                 item: item,
@@ -155,7 +155,7 @@ extension BrowserContentView {
     /// 두 보기가 함께 씁니다.
     @ViewBuilder
     func rowLeadingIcon(_ item: VaultBrowserItem) -> some View {
-        if !item.isDirectory, item.kind == .image || item.kind == .video {
+        if item.hasThumbnail {
             BrowserThumbnailView(viewModel: viewModel, item: item, size: 44)
                 .matchedTransitionSource(id: item.id, in: viewerTransition)
                 .accessibilityHidden(true)
@@ -195,7 +195,7 @@ extension BrowserContentView {
         // 호버 미리보기 크기는 200~1000px 범위입니다. (PRD 5.2)
         let previewSize = viewModel.hoverPreviewSize
         return VStack(spacing: 12) {
-            if item.kind == .image || item.kind == .video {
+            if item.hasThumbnail {
                 BrowserThumbnailView(
                     viewModel: viewModel,
                     item: item,

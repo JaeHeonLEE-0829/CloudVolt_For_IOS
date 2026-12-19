@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import VaultCore
 import VaultMedia
@@ -8,7 +9,7 @@ extension AppServiceIntegration {
     /// 앱 실행당 활동 로그에 남기는 썸네일 실패 건수의 상한입니다.
     private static let maximumLoggedThumbnailFailures = 10
 
-    /// 이미지·동영상 썸네일 데이터입니다. 만들 수 없으면 `nil`이라
+    /// 이미지·동영상 썸네일과 음악의 앨범 그림 데이터입니다. 만들 수 없으면 `nil`이라
     /// 화면이 종류 아이콘으로 폴백합니다.
     ///
     /// 한 번 만든 썸네일은 `AppThumbnailCache`(메모리 + 기기 Caches)에서
@@ -21,7 +22,7 @@ extension AppServiceIntegration {
         if item.isDirectory || item.id.hasPrefix("mock-") {
             return nil
         }
-        if item.kind != .image, item.kind != .video {
+        if !item.hasThumbnail {
             return nil
         }
         // 사진을 풀다가 꺼지는 것일 수 있어 안전 모드에서는 아이콘만 보여 줍니다.
@@ -60,7 +61,7 @@ extension AppServiceIntegration {
         if renditionPixelSize >= ThumbnailRenditionSize.largePreview.pixelSize {
             return .viewer
         }
-        return item.kind == .video || item.size > AppThumbnailCache.lightSourceByteLimit ? .heavy : .light
+        return item.kind != .image || item.size > AppThumbnailCache.lightSourceByteLimit ? .heavy : .light
     }
 
     /// 1024px 미리보기를 실제로 만듭니다. 사진은 원본을 읽어 줄이고, 동영상은 대표
@@ -83,9 +84,26 @@ extension AppServiceIntegration {
                 fileName: item.name,
                 rendition: .largePreview
             )
+        case .audio:
+            return try await makeAudioArtwork(for: item)
         default:
             return nil
         }
+    }
+
+    /// 음악 파일에 든 앨범 그림입니다. 재생할 때처럼 태그가 있는 부분만 읽고 파일을 다 받지 않습니다.
+    private func makeAudioArtwork(for item: VaultBrowserItem) async throws -> Data? {
+        let server = try await LoopbackStreamServer(provider: thumbnailService().blockCachingProvider)
+        try server.start()
+        defer { server.stop() }
+        let url = try await Self.waitForStreamURL(server: server, itemID: item.id, fileName: item.name)
+        guard let artwork = await Self.embeddedArtwork(of: AVURLAsset(url: url)) else {
+            // 그림이 없는 곡입니다. 실패로 남겨야 목록을 다시 그릴 때마다 되풀이하지 않습니다.
+            throw PlaybackError.engineUnavailable(
+                fileExtension: MediaContentTypes.fileExtension(ofFileName: item.name)
+            )
+        }
+        return try await Self.shrink(artwork, maxPixelSize: ThumbnailRenditionSize.largePreview.pixelSize)
     }
 
     /// 시스템이 못 여는 동영상은 재생할 때와 같은 주소를 VLCKit에 넘겨 장면을 뽑습니다.
@@ -134,6 +152,15 @@ extension AppServiceIntegration {
 // MARK: - 격리가 필요 없는 도우미
 
 extension AppServiceIntegration {
+    nonisolated static func embeddedArtwork(of asset: AVURLAsset) async -> Data? {
+        for entry in await (try? asset.load(.commonMetadata)) ?? [] where entry.commonKey == .commonKeyArtwork {
+            if let data = try? await entry.load(.dataValue) {
+                return data
+            }
+        }
+        return nil
+    }
+
     /// 사진 여러 장을 한꺼번에 줄일 때 화면이 멈추지 않도록 메인 스레드 밖에서 합니다.
     nonisolated static func shrink(_ data: Data, maxPixelSize: Int) async throws -> Data {
         try ThumbnailImageGenerator.makeThumbnail(data: data, maxPixelSize: maxPixelSize)

@@ -451,6 +451,7 @@ public enum ImageThumbnailEligibility: Equatable, Hashable, Sendable {
 /// 폴더 썸네일 미리보기에 쓸 대표 미디어를 고릅니다.
 public enum FolderPreviewSelector {
     /// 폴더의 직속 자식 중 사진·동영상만 이름순으로 최대 `limit`개 돌려줍니다.
+    /// 사진·동영상이 없는 음악 폴더는 첫 곡 하나를 돌려줘 앨범 그림을 표지로 씁니다.
     public static func select(
         from items: [VaultBrowserItem],
         folderPath: String,
@@ -458,11 +459,8 @@ public enum FolderPreviewSelector {
     ) -> [VaultBrowserItem] {
         guard limit > 0 else { return [] }
         let folder = VaultPath.normalized(folderPath)
-        return items
-            .filter { item in
-                VaultPath.parent(of: item.path) == folder
-                    && (item.kind == .image || item.kind == .video)
-            }
+        let files = items
+            .filter { VaultPath.parent(of: $0.path) == folder && $0.hasThumbnail }
             .sorted { lhs, rhs in
                 let order = lhs.name.localizedStandardCompare(rhs.name)
                 if order != .orderedSame {
@@ -470,7 +468,32 @@ public enum FolderPreviewSelector {
                 }
                 return lhs.id < rhs.id
             }
-            .prefix(limit)
-            .map(\.self)
+        let pictures = files.filter { $0.kind != .audio }
+        return Array((pictures.isEmpty ? Array(files.prefix(1)) : pictures).prefix(limit))
+    }
+
+    /// 폴더에 보여 줄 것이 없으면 하위 폴더를 가까운 것부터 찾아봅니다. 폴더만 든 폴더에도 표지가 생깁니다.
+    ///
+    /// `children`은 폴더 경로의 직속 항목을 돌려줍니다. 폴더가 아주 많은 보관함에서 오래 걸리지
+    /// 않도록 `maximumFolders`개까지만 들여다봅니다.
+    public static func selectDeep(
+        folderPath: String,
+        limit: Int = 4,
+        maximumFolders: Int = 12,
+        children: @Sendable (String) async -> [VaultBrowserItem]
+    ) async -> [VaultBrowserItem] {
+        var queue = [VaultPath.normalized(folderPath)]
+        var visited = 0
+        while !queue.isEmpty, visited < maximumFolders {
+            let folder = queue.removeFirst()
+            visited += 1
+            let items = await children(folder)
+            let previews = select(from: items, folderPath: folder, limit: limit)
+            if !previews.isEmpty {
+                return previews
+            }
+            queue += items.filter { $0.isDirectory && VaultPath.parent(of: $0.path) == folder }.map(\.path)
+        }
+        return []
     }
 }

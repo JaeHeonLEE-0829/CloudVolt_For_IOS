@@ -151,8 +151,9 @@ extension AppServiceIntegration {
         )
         if let index = nameIndex() {
             actions.folderPreviewItems = { path in
-                let children = await (try? index.children(ofFolderPath: path, limit: 200)) ?? []
-                return FolderPreviewSelector.select(from: children, folderPath: path)
+                await FolderPreviewSelector.selectDeep(folderPath: path) { folder in
+                    await (try? index.children(ofFolderPath: folder, limit: 200)) ?? []
+                }
             }
             actions.itemsByID = { itemIDs in
                 try? await index.items(ids: itemIDs)

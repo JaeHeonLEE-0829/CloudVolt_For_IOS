@@ -24,6 +24,8 @@ final class VLCVideoEngine {
     private(set) var subtitleTracks: [Track] = []
     private(set) var audioTrackID: Int32 = -1
     private(set) var subtitleTrackID: Int32 = -1
+    /// 영상의 가로세로 크기입니다. 화면을 채울 배율을 셈할 때 씁니다. 알기 전에는 0입니다.
+    private(set) var videoSize = CGSize.zero
 
     /// VLC가 영상을 그리는 뷰입니다.
     @ObservationIgnored
@@ -37,6 +39,9 @@ final class VLCVideoEngine {
     /// 재생이 한 번이라도 움직였는지입니다. 새 플레이어의 "정지"와 끝난 뒤의 "정지"를 가릅니다.
     @ObservationIgnored
     private var wasActive = false
+    /// 재생 속도입니다. 되풀이하느라 새로 연 플레이어에도 다시 넣습니다.
+    @ObservationIgnored
+    private var rate: Float = 1
 
     /// 소리 없이 이보다 짧은 동영상(움짤)은 GIF처럼 되풀이합니다.
     private static let loopMaximumDuration: TimeInterval = 60
@@ -104,6 +109,13 @@ final class VLCVideoEngine {
         tracker.noteSeek(now: ProcessInfo.processInfo.systemUptime)
     }
 
+    func setRate(_ newRate: Double) {
+        rate = Float(newRate)
+        if hasStarted {
+            player?.rate = rate
+        }
+    }
+
     func selectAudioTrack(_ id: Int32) {
         player?.currentAudioTrackIndex = id
         audioTrackID = id
@@ -137,6 +149,7 @@ final class VLCVideoEngine {
             break
         case .started:
             hasStarted = true
+            player.rate = rate
             if viewModel.position > 1 {
                 seek(to: viewModel.position)
             }
@@ -154,6 +167,10 @@ final class VLCVideoEngine {
             return
         }
         refreshTracks(of: player)
+        let size = player.videoSize
+        if size.width > 0, size != videoSize {
+            videoSize = size
+        }
     }
 
     /// VLC가 자기 스레드에서 영상 레이어를 바꾸면 상위 뷰에 "배치 필요" 표시가 남아,
@@ -185,8 +202,18 @@ final class VLCVideoEngine {
         }
     }
 
+    /// 움짤은 따로 고르지 않아도 되풀이하고, 동영상은 재생 설정에서 고른 대로 합니다.
     private func isLoopCandidate(_ viewModel: MediaViewModel) -> Bool {
-        audioTracks.isEmpty && max(viewModel.duration, viewModel.position) < Self.loopMaximumDuration
+        let isShortClip = audioTracks.isEmpty
+            && max(viewModel.duration, viewModel.position) < Self.loopMaximumDuration
+        guard viewModel.currentItem?.kind == .video else {
+            return isShortClip
+        }
+        return switch viewModel.preferences.endBehavior {
+        case .repeatOne: true
+        case .playNext: false
+        case .stop: isShortClip
+        }
     }
 
     private func finish(viewModel: MediaViewModel) {

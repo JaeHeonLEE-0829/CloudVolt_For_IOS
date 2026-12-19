@@ -32,6 +32,10 @@ public enum VaultFileKind: String, CaseIterable, Codable, Equatable, Sendable {
         "ogg", "oga", "opus", "spx", "wma", "ape", "mka", "amr", "wv", "tta", "ac3", "dts", "mp2", "mpc", "ra", "au",
     ]
 
+    /// 움직일 수 있는 그림 확장자입니다. 정말 움직이는지는 뷰어가 파일을 열어 장면 수로 판단하므로,
+    /// 새 형식이 나오면 여기에 확장자만 더하면 됩니다. PNG는 흔해서 뺐고, 확대하면 그때 확인합니다.
+    public static let animatedImageExtensions: Set<String> = ["gif", "webp", "apng", "heics", "avif"]
+
     /// 확장자(또는 폴더 여부)로 종류를 분류합니다.
     public static func classify(name: String, isDirectory: Bool) -> VaultFileKind {
         if isDirectory {
@@ -121,6 +125,17 @@ public struct VaultBrowserItem: Codable, Equatable, Identifiable, Sendable {
     public var playsInMusicPlayer: Bool {
         let ext = (name as NSString).pathExtension.lowercased()
         return kind == .audio && !VaultFileKind.fallbackAudioExtensions.contains(ext)
+    }
+
+    /// 목록에 썸네일을 보여 줄 수 있는 파일입니다. 음악은 파일에 든 앨범 그림을 씁니다.
+    public var hasThumbnail: Bool {
+        !isDirectory && (kind == .image || kind == .video || playsInMusicPlayer)
+    }
+
+    /// 뷰어에서 열면 원본을 받아 움직이는 그림인지 확인할 파일입니다.
+    public var mayAnimate: Bool {
+        kind == .image
+            && VaultFileKind.animatedImageExtensions.contains((name as NSString).pathExtension.lowercased())
     }
 
     /// 이름 비교 키입니다. NFC + 대소문자 무시로 통일합니다.
