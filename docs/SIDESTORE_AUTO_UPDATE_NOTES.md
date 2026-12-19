@@ -110,6 +110,10 @@ DeviceEndpointNotInitialized
   - 근본 해결은 SideStore 쪽 "Background Keepalive"가 들어간
     고친 나이틀리입니다. 앱(CloudVault)을 고쳐서 막을 수 있는
     문제가 아닙니다.
+  - Connection Config의 Confirm을 눌러 "Changes saved"가 떠도
+    Active가 No로 남으면 이 경우입니다. 설정값은 멀쩡하니 고치지
+    말고 SideStore를 완전히 껐다 켭니다.
+  - 이 상태를 오래 두면 저장 공간이 찹니다(아래 5번).
 - 정상화 신호: 로그에 `tcpProbe 10.7.0.1:49152 -> reachable`,
   피어 IP 확정, `tunnel_create_rppairing succeeded`가 찍힙니다.
   여기까지 오면 연결은 정상이고 다음 단계 오류를 봐야 합니다.
@@ -187,6 +191,36 @@ App ID 등록 7일에 10개. 앱 본체와 확장이 각각 App ID를 차지하�
 확장 3개짜리 앱은 한 번에 4개를 씁니다. My Apps 아래에 남은
 App ID 수가 표시됩니다.
 
+### 5. SideStore가 켜자마자 꺼짐 / 저장 공간 부족 (콘솔 로그 폭주)
+
+2026-12-19, 아이패드에서 실제로 겪었습니다.
+
+- 증상: "Operation Failed"가 되풀이되다가 어느 날 SideStore가
+  열리자마자 홈 화면으로 떨어집니다. 충돌 보고서도 남지 않습니다.
+  기기 여유 공간이 0.1GB대였습니다.
+- 원인: 1번의 원인 후보 3 상태(EMProxy 연결이 죽은 SideStore)에서
+  SideStore가 `Unable to set UDP timeout … Rebinding to socket`
+  오류를 끝없이 되풀이하며 앱 컨테이너의
+  `Documents/ConsoleLogs/console_*.log`에 초당 약 1.5MB를 씁니다.
+  49분에 4.45GB가 쌓인 파일이 있었고, 사흘 치가 7.1GB였습니다.
+- 해결: 그 폴더의 `console_*.log`를 지웁니다. 지우자마자 SideStore가
+  정상으로 열렸고 업데이트도 한 번에 됐습니다. PC에서는
+  pymobiledevice3의 house arrest(앱 컨테이너 접근)로 지울 수
+  있습니다. 같은 폴더가 파일 앱에 보이면 거기서 지워도 됩니다.
+- 이 로그는 끌 수 없었습니다.
+  - 설정값 `isDebugModeEnabled`를 꺼도 실행할 때마다 새 로그가
+    생깁니다. Developer Options에는 상세 로깅 스위치와 "Rotate
+    Logs on Startup"만 있습니다.
+  - `ConsoleLogs` 자리에 빈 파일을 두어 폴더 생성을 막으면
+    SideStore가 실행 직후 죽습니다. 하지 마세요.
+- 재발 방지: PC의 예약 작업이 하루 두 번 pymobiledevice3로 기기의
+  SideStore를 끄고(1번 원인 후보 3을 줄임) 콘솔 로그를 지우게
+  했습니다. SideStore를 끈 다음에 지워야 열린 파일을 건드리지
+  않습니다. 기기가 PC 가까이에 없거나 PC가 꺼진 날은 돌지 않으니,
+  저장 공간이 갑자기 줄면 이 폴더부터 봅니다.
+- 교훈: "앱이 조용히 꺼진다"는 기기 여유 공간과 앱 컨테이너 크기를
+  먼저 잽니다. syslog와 충돌 보고서에는 단서가 없었습니다.
+
 ## 알려진 표시 문제 (다음 릴리즈에서 수정)
 
 - **What's New에 "nil" 표시**: 소스 JSON의 `versions` 항목에
@@ -211,6 +245,8 @@ App ID 수가 표시됩니다.
 - [ ] 사용자에게 안내: WireGuard 터널, anisette 설정 순서, 확장
       선택지, 7일 갱신 자동화
 - [ ] 릴리즈 전 macOS CI 성공 확인 후 태그 발행
+- [ ] SideStore 콘솔 로그(`Documents/ConsoleLogs`)를 주기적으로
+      지우는 수단 마련 (위 5번)
 
 ## 보안 메모
 
