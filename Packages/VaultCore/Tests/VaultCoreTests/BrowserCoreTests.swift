@@ -259,7 +259,9 @@ final class BrowserCoreTests: XCTestCase {
         XCTAssertFalse(song("a.mkv").playsInMusicPlayer)
         XCTAssertEqual(BrowserViewMode.iconsExtraLarge.iconCellSize, 192)
     }
+}
 
+extension BrowserCoreTests {
     /// 이슈 #27: 보기·정렬·분류 설정이 저장·복원을 왕복하고,
     /// 깨진 데이터에서는 기본값으로 돌아갑니다.
     func testDisplayPreferencesStorageRoundTrip() {

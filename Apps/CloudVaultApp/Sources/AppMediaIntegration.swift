@@ -50,10 +50,7 @@ extension AppServiceIntegration {
             },
             thumbnailData: { [weak self] item, renditionPixelSize in
                 guard let self else { return nil }
-                return try await viewerImageData(
-                    for: item,
-                    renditionPixelSize: renditionPixelSize
-                )
+                return try await viewerImageData(for: item, renditionPixelSize: renditionPixelSize)
             },
             saveToPhotos: { [weak self] item in
                 guard let self else {

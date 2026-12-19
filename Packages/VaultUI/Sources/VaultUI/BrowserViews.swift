@@ -215,7 +215,10 @@ public struct VaultBrowserRootView: View {
             }
         }
     }
+}
 
+/// 아이패드 사이드바 화면입니다.
+extension VaultBrowserRootView {
     private func selectSidebarTab(_ tab: BrowserTab) {
         if tab == .vault, selectedTab == .vault {
             scrollToTopToken += 1

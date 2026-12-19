@@ -193,9 +193,8 @@ final class VLCVideoEngine {
             }
         }
         // 옆 자막이 다 들어온 뒤에 골라야, 늦게 들어온 자막이 선택을 바꾸지 않습니다.
-        if let id = pendingSubtitle, subtitleTracks.count > subtitleURLs.count,
-           subtitleTracks.contains(where: { $0.id == id })
-        {
+        let hasExternalTracks = subtitleTracks.count > subtitleURLs.count
+        if let id = pendingSubtitle, hasExternalTracks, subtitleTracks.contains(where: { $0.id == id }) {
             pendingSubtitle = nil
             if player.currentVideoSubTitleIndex != id {
                 player.currentVideoSubTitleIndex = id
@@ -225,22 +224,7 @@ final class VLCVideoEngine {
         case .none:
             break
         case .started:
-            hasStarted = true
-            for (index, subtitle) in subtitleURLs.enumerated() {
-                // 첫 자막은 바로 켜고, 나머지는 자막 메뉴에서 고를 수 있게 붙이기만 합니다.
-                // 지난번에 고른 자막이 있으면 그것을 따르도록 바로 켜지 않습니다.
-                _ = player.addPlaybackSlave(subtitle, type: .subtitle, enforce: index == 0 && pendingSubtitle == nil)
-            }
-            // 보통 속도일 때는 플레이어를 건드리지 않습니다(0.2.38과 같은 시작 순서).
-            if rate != 1 {
-                player.rate = rate
-            }
-            if viewModel.position > 1 {
-                seek(to: viewModel.position)
-            }
-            if !viewModel.isPlaying {
-                player.pause()
-            }
+            didStart(player, viewModel: viewModel)
         case let .advanced(time):
             syncPosition(time, viewModel: viewModel)
         case .ended:
@@ -259,6 +243,29 @@ final class VLCVideoEngine {
         }
     }
 
+    /// 첫 장면이 나온 때에 한 번, 옆 자막을 붙이고 속도·위치·멈춤을 뷰 모델에 맞춥니다.
+    private func didStart(_ player: VLCMediaPlayer, viewModel: MediaViewModel) {
+        hasStarted = true
+        for (index, subtitle) in subtitleURLs.enumerated() {
+            // 첫 자막은 바로 켜고, 나머지는 자막 메뉴에서 고를 수 있게 붙이기만 합니다.
+            // 지난번에 고른 자막이 있으면 그것을 따르도록 바로 켜지 않습니다.
+            _ = player.addPlaybackSlave(subtitle, type: .subtitle, enforce: index == 0 && pendingSubtitle == nil)
+        }
+        // 보통 속도일 때는 플레이어를 건드리지 않습니다(0.2.38과 같은 시작 순서).
+        if rate != 1 {
+            player.rate = rate
+        }
+        if viewModel.position > 1 {
+            seek(to: viewModel.position)
+        }
+        if !viewModel.isPlaying {
+            player.pause()
+        }
+    }
+}
+
+/// 재생이 시작된 뒤의 처리입니다: 위치 맞추기, 끝났을 때, 트랙 목록.
+extension VLCVideoEngine {
     /// VLC가 자기 스레드에서 영상 레이어를 바꾸면 상위 뷰에 "배치 필요" 표시가 남아,
     /// 조절 막대와 페이지 넘기기가 멈춥니다. 메인 스레드에서 배치를 끝내 표시를 풉니다.
     func refreshLayout() {
