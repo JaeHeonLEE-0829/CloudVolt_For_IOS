@@ -101,12 +101,8 @@ struct VLCPlayerControls: View {
                 Text(MediaViewModel.timeText(position))
                     .accessibilityLabel("지난 시간 \(MediaViewModel.timeText(position))")
                 Spacer()
-                if engine.audioTracks.count > 1 {
-                    trackMenu("음성", systemImage: "waveform", tracks: engine.audioTracks, selection: audioSelection)
-                }
-                if engine.subtitleTracks.count > 1 {
-                    trackMenu("자막", systemImage: "captions.bubble", tracks: engine.subtitleTracks, selection: subtitleSelection)
-                }
+                VLCTrackMenu(engine: engine, isAudio: true)
+                VLCTrackMenu(engine: engine, isAudio: false)
                 if viewModel.duration > 0 {
                     Text("-" + MediaViewModel.timeText(viewModel.duration - position))
                         .accessibilityLabel("남은 시간 \(MediaViewModel.timeText(viewModel.duration - position))")
@@ -154,32 +150,37 @@ struct VLCPlayerControls: View {
             set: { viewModel.seek(to: $0) }
         )
     }
+}
 
-    private func trackMenu(
-        _ title: String,
-        systemImage: String,
-        tracks: [VLCVideoEngine.Track],
-        selection: Binding<Int32>
-    ) -> some View {
-        Menu {
-            Picker(title, selection: selection) {
-                ForEach(tracks) { Text($0.title).tag($0.id) }
+/// 음성·자막을 고르는 메뉴입니다.
+///
+/// 조절 막대는 재생 시간 때문에 0.5초마다 다시 그려집니다. 메뉴를 그 안에서 만들면 열어 둔 목록도
+/// 그때마다 새로 만들어져 스크롤이 맨 위로 돌아가므로, 시간을 읽지 않는 뷰로 따로 둡니다.
+private struct VLCTrackMenu: View {
+    let engine: VLCVideoEngine
+    let isAudio: Bool
+
+    var body: some View {
+        let tracks = isAudio ? engine.audioTracks : engine.subtitleTracks
+        if tracks.count > 1 {
+            Menu {
+                Picker(isAudio ? "음성" : "자막", selection: selection) {
+                    ForEach(tracks) { Text($0.title).tag($0.id) }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                Label(isAudio ? "음성" : "자막", systemImage: isAudio ? "waveform" : "captions.bubble")
+                    .labelStyle(.titleAndIcon)
+                    .padding(.horizontal, 8)
+                    .frame(height: 44)
+                    .contentShape(Rectangle())
             }
-            .pickerStyle(.inline)
-        } label: {
-            Label(title, systemImage: systemImage)
-                .labelStyle(.titleAndIcon)
-                .padding(.horizontal, 8)
-                .frame(height: 44)
-                .contentShape(Rectangle())
         }
     }
 
-    private var audioSelection: Binding<Int32> {
-        Binding(get: { engine.audioTrackID }, set: { engine.selectAudioTrack($0) })
-    }
-
-    private var subtitleSelection: Binding<Int32> {
-        Binding(get: { engine.subtitleTrackID }, set: { engine.selectSubtitleTrack($0) })
+    private var selection: Binding<Int32> {
+        isAudio
+            ? Binding(get: { engine.audioTrackID }, set: { engine.selectAudioTrack($0) })
+            : Binding(get: { engine.subtitleTrackID }, set: { engine.selectSubtitleTrack($0) })
     }
 }
