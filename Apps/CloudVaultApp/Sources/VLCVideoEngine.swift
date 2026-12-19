@@ -207,7 +207,8 @@ final class VLCVideoEngine {
     private func finishOrLoop(viewModel: MediaViewModel) {
         if isLoopCandidate(viewModel), let url {
             // VLCKit은 같은 주소를 다시 넣으면 무시하고, 끝난 플레이어는 다시 틀어도 움직이지 않아 새로 엽니다.
-            start(url: url, repeats: true)
+            // 옆 자막은 재생을 시작할 때마다 붙여야 해서, 자막이 있으면 VLC에 되풀이를 맡기지 않고 매번 새로 엽니다.
+            start(url: url, repeats: subtitleURLs.isEmpty)
             viewModel.syncPlaybackPosition(0)
         } else {
             finish(viewModel: viewModel)

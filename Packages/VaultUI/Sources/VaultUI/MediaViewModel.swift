@@ -130,10 +130,8 @@ public final class MediaViewModel {
     public private(set) var isRateBoosted = false
     /// 사진·동영상 뷰어의 위쪽 막대와 재생 단추를 숨겼는지 여부입니다.
     public var hidesChrome = false
-    /// 위쪽 막대의 메뉴를 열어 둔 동안 `true`입니다. 그동안은 막대와 재생 단추를 저절로 숨기지 않습니다.
+    /// 재생 설정 창을 띄워 둔 동안 `true`입니다. 그동안은 막대와 재생 단추를 저절로 숨기지 않습니다.
     public var isChromePinned = false
-    /// 위쪽 막대에서 설정을 바꾼 횟수입니다. 바뀌면 숨기기까지의 시간을 다시 셉니다.
-    public private(set) var chromeActivity = 0
     /// 동영상 화면을 쓸어서 닫아 달라고 한 횟수입니다. 뷰어가 이 값이 바뀌면 닫습니다.
     public private(set) var closeRequestCount = 0
     /// 이어보기 위치 저장소입니다.
@@ -573,7 +571,6 @@ public final class MediaViewModel {
     /// 재생 속도를 바꿉니다. 지원 범위 제한은 VaultCore가 맡습니다.
     public func setRate(_ rate: Double) {
         preferences.setRate(rate)
-        chromeActivity += 1
     }
 
     /// 지금 동영상 옆에 있는 자막 파일과 그것을 읽을 주소입니다. 재생을 시작한 뒤에 부릅니다.
@@ -611,14 +608,12 @@ public final class MediaViewModel {
     /// 동영상이 끝났을 때 할 일을 고릅니다.
     public func setEndBehavior(_ behavior: PlaybackEndBehavior) {
         preferences.endBehavior = behavior
-        chromeActivity += 1
         savePreferences()
     }
 
     /// 동영상을 화면에 맞추는 방법을 고릅니다.
     public func setScaleMode(_ mode: VideoScaleMode) {
         preferences.scaleMode = mode
-        chromeActivity += 1
         savePreferences()
     }
 

@@ -1,14 +1,31 @@
 import SwiftUI
 import VaultCore
 
-/// 동영상 뷰어 위쪽 막대의 재생 설정 메뉴입니다. 배속, 끝났을 때 할 일, 화면 크기를 고릅니다.
+/// 동영상 뷰어 위쪽 막대의 재생 설정입니다. 배속, 끝났을 때 할 일, 화면 크기를 고릅니다.
+///
+/// 메뉴는 열려 있는지 알 수 없어 막대가 숨을 때 함께 닫혔습니다. 그래서 아래에서 올라오는 창으로 띄우고,
+/// 창이 떠 있는 동안(`isChromePinned`)에는 막대와 재생 단추를 숨기지 않습니다.
 ///
 /// 시스템 플레이어와 VLC 플레이어가 같은 설정을 씁니다.
 struct PlaybackOptionsMenu: View {
-    let viewModel: MediaViewModel
+    @Bindable var viewModel: MediaViewModel
 
     var body: some View {
-        Menu {
+        Button {
+            viewModel.isChromePinned = true
+        } label: {
+            Label("재생 설정", systemImage: "slider.horizontal.3")
+        }
+        .accessibilityLabel("재생 설정")
+        .sheet(isPresented: $viewModel.isChromePinned) {
+            options
+                .presentationDetents([.height(260)])
+                .presentationDragIndicator(.visible)
+        }
+    }
+
+    private var options: some View {
+        Form {
             Picker(selection: rate) {
                 ForEach(PlaybackPreferences.supportedRates, id: \.self) { rate in
                     Text(Self.rateText(rate)).tag(rate)
@@ -16,10 +33,6 @@ struct PlaybackOptionsMenu: View {
             } label: {
                 Label("재생 속도", systemImage: "speedometer")
             }
-            .pickerStyle(.menu)
-            // 메뉴를 연 동안에는 위쪽 막대가 저절로 숨지 않게 붙잡아 둡니다.
-            .onAppear { viewModel.isChromePinned = true }
-            .onDisappear { viewModel.isChromePinned = false }
             Picker(selection: endBehavior) {
                 ForEach(PlaybackEndBehavior.allCases, id: \.self) { behavior in
                     Text(behavior.koreanTitle).tag(behavior)
@@ -27,7 +40,6 @@ struct PlaybackOptionsMenu: View {
             } label: {
                 Label("끝나면", systemImage: "repeat")
             }
-            .pickerStyle(.menu)
             Picker(selection: scaleMode) {
                 ForEach(VideoScaleMode.allCases, id: \.self) { mode in
                     Text(mode.koreanTitle).tag(mode)
@@ -35,11 +47,7 @@ struct PlaybackOptionsMenu: View {
             } label: {
                 Label("화면 크기", systemImage: "arrow.up.left.and.arrow.down.right")
             }
-            .pickerStyle(.menu)
-        } label: {
-            Label("재생 설정", systemImage: "slider.horizontal.3")
         }
-        .accessibilityLabel("재생 설정")
     }
 
     static func rateText(_ rate: Double) -> String {
