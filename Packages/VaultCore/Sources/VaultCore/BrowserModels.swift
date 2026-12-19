@@ -34,9 +34,13 @@ public enum VaultFileKind: String, CaseIterable, Codable, Equatable, Sendable {
         }
         let ext = (name as NSString).pathExtension.lowercased()
         switch ext {
-        case "jpg", "jpeg", "png", "gif", "heic", "heif", "webp", "bmp", "tiff", "tif", "avif":
+        case "jpg", "jpeg", "png", "gif", "heic", "heif", "webp", "bmp", "tiff", "tif", "avif",
+             "jfif", "jpe", "jfi", "pjpeg", "pjp", "apng", "ico", "dng", "jxl":
             return .image
-        case "mp4", "mov", "m4v", "mkv", "avi", "wmv", "flv", "webm":
+        // shortcut: "ts"는 전부터 글(TypeScript)로 분류해 와서 그대로 둡니다. 동영상 .ts 요청이 오면 옮기세요.
+        case "mp4", "mov", "m4v", "mkv", "avi", "wmv", "flv", "webm",
+             "divx", "xvid", "mpg", "mpeg", "mpe", "m2v", "vob", "m2ts", "mts", "3gp", "3g2",
+             "ogv", "ogm", "rm", "rmvb", "asf", "f4v", "mxf":
             return .video
         case "mp3", "m4a", "aac", "wav", "flac", "ogg", "opus":
             return .audio

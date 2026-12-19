@@ -243,6 +243,8 @@ final class BrowserCoreTests: XCTestCase {
         XCTAssertEqual(trail.map(\.title), ["보관함", "사진", "2026", "여행"])
         XCTAssertEqual(trail.last?.path, "/사진/2026/여행")
         XCTAssertEqual(VaultFileKind.classify(name: "영화.MKV", isDirectory: false), .video)
+        XCTAssertEqual(VaultFileKind.classify(name: "영화.DivX", isDirectory: false), .video)
+        XCTAssertEqual(VaultFileKind.classify(name: "그림.jfif", isDirectory: false), .image)
         XCTAssertEqual(VaultFileKind.classify(name: "백업.7z", isDirectory: false), .archive)
         XCTAssertEqual(BrowserViewMode.iconsExtraLarge.iconCellSize, 192)
     }

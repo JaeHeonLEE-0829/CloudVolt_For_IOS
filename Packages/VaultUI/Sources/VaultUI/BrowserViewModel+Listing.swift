@@ -9,6 +9,27 @@ public extension BrowserViewModel {
             .sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
     }
 
+    /// 아이패드 사이드바의 폴더 나무입니다. 펼친 폴더만 그 아래 폴더를 바로 밑에 넣습니다.
+    func sidebarFolderRows(expanded: Set<String>) -> [SidebarFolderRow] {
+        let pendingIDs = pendingDeletions.pendingItemIDs
+        func rows(under path: String, depth: Int) -> [SidebarFolderRow] {
+            children(of: path)
+                .filter { $0.isDirectory && !pendingIDs.contains($0.id) }
+                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                .flatMap { folder in
+                    [SidebarFolderRow(folder: folder, depth: depth)]
+                        + (expanded.contains(folder.path) ? rows(under: folder.path, depth: depth + 1) : [])
+                }
+        }
+        return rows(under: VaultPath.root, depth: 0)
+    }
+
+    /// 안을 불러왔는데 폴더가 없으면 펼칠 것이 없습니다. 아직 모르면 펼칠 수 있다고 봅니다.
+    func sidebarCanExpand(_ folder: VaultBrowserItem) -> Bool {
+        let isKnown = actions.loadFolderItems == nil || folderLoadStates[folder.path] == .loaded
+        return !isKnown || children(of: folder.path).contains(where: \.isDirectory)
+    }
+
     var selectionSummary: BrowserSelectionSummary {
         let selected = selectedItems
         let selectedPaths = selected.filter(\.isDirectory).map(\.path)
@@ -80,6 +101,16 @@ public extension BrowserViewModel {
         let previews = FolderPreviewSelector.select(from: children, folderPath: folder.path)
         listingCache.folderPreviews[folder.path] = previews
         return previews
+    }
+}
+
+/// 사이드바 폴더 나무의 한 줄입니다. `depth`는 맨 위 폴더가 0입니다.
+public struct SidebarFolderRow: Identifiable, Equatable, Sendable {
+    public let folder: VaultBrowserItem
+    public let depth: Int
+
+    public var id: String {
+        folder.id
     }
 }
 

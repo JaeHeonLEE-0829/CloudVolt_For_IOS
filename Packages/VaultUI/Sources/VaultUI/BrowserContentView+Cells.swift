@@ -445,6 +445,11 @@ extension BrowserContentView {
     var browsingToolbarContent: some ToolbarContent {
         if viewModel.history.canGoUp {
             ToolbarItem(placement: .topBarLeading) { backMenu }
+            ToolbarItem(placement: .topBarLeading) {
+                Button("보관함 홈", systemImage: "house") { viewModel.goHome() }
+                    .keyboardShortcut("h", modifiers: [.command, .shift])
+                    .accessibilityHint("맨 위 폴더로 돌아가요")
+            }
         }
         ToolbarItemGroup(placement: .primaryAction) {
             if viewModel.history.canGoUp {

@@ -31,6 +31,23 @@ final class BrowserViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.currentPath, "/사진")
     }
 
+    func testSidebarShowsSubfoldersOnlyUnderExpandedFolders() {
+        let folders = ["/가", "/가/나", "/가/나/다", "/라"].map {
+            VaultBrowserItem(id: $0, name: VaultPath.lastComponent(of: $0), isDirectory: true, path: $0)
+        }
+        let viewModel = BrowserViewModel(items: folders)
+        func rows(_ expanded: Set<String>) -> [String] {
+            viewModel.sidebarFolderRows(expanded: expanded).map { "\($0.depth)\($0.folder.name)" }
+        }
+        XCTAssertEqual(rows([]), ["0가", "0라"])
+        XCTAssertEqual(rows(["/가"]), ["0가", "1나", "0라"])
+        XCTAssertEqual(rows(["/가", "/가/나"]), ["0가", "1나", "2다", "0라"])
+        // 위 폴더를 접으면 펼쳐 둔 아래 폴더도 함께 숨습니다.
+        XCTAssertEqual(rows(["/가/나"]), ["0가", "0라"])
+        XCTAssertTrue(viewModel.sidebarCanExpand(folders[0]))
+        XCTAssertFalse(viewModel.sidebarCanExpand(folders[3]))
+    }
+
     func testScrollAnchorReturnsToOpenedFolder() throws {
         let viewModel = BrowserViewModel()
         let photoFolder = try XCTUnwrap(viewModel.currentItems.first { $0.name == "사진" })

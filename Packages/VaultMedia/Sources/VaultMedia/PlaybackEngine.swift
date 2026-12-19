@@ -14,6 +14,8 @@ public enum MediaPlaybackRouter {
     /// AVFoundation이 열지 못해 VLCKit 폴백이 필요한 확장자입니다.
     public static let vlcFallbackExtensions: Set<String> = [
         "mkv", "avi", "wmv", "flv", "webm",
+        "divx", "xvid", "mpg", "mpeg", "mpe", "m2v", "vob", "m2ts", "mts", "3gp", "3g2",
+        "ogv", "ogm", "rm", "rmvb", "asf", "f4v", "mxf",
     ]
 
     public static func preferredEngineKind(fileExtension: String) -> PlaybackEngineKind {
@@ -59,6 +61,8 @@ public struct FallbackPlaybackTracker: Sendable {
     static let seekSettleTime: TimeInterval = 1
 
     private var hasStarted = false
+    /// 움짤처럼 짧은 파일은 "시작"으로 치기 전에 끝날 수 있습니다.
+    private var hasProgressed = false
     private var ignoresTimeUntil: TimeInterval = 0
 
     public init() {}
@@ -73,8 +77,11 @@ public struct FallbackPlaybackTracker: Sendable {
             return .failed
         case .ended:
             // VLC는 열 수 없는 파일도 오류 없이 "끝남"으로 알려 줄 때가 있습니다.
-            return hasStarted ? .ended : .failed
+            return hasStarted || hasProgressed || sample.time > 0 ? .ended : .failed
         case .active:
+            if sample.time > 0 {
+                hasProgressed = true
+            }
             if !hasStarted {
                 guard sample.time > 0, sample.duration > 0 || sample.time >= Self.unknownDurationGrace else {
                     return .none
