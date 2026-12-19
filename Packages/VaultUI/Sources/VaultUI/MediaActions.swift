@@ -95,9 +95,9 @@ public struct MediaTrackOption: Equatable, Identifiable, Sendable {
     }
 }
 
-extension MediaViewModel {
+public extension MediaViewModel {
     /// 지금 동영상 옆에 있는 자막 파일과 그것을 읽을 주소입니다. 재생을 시작한 뒤에 부릅니다.
-    public func externalSubtitleURLs() async -> [URL] {
+    func externalSubtitleURLs() async -> [URL] {
         guard let video = currentItem, let sidecarURL = actions.sidecarURL else {
             return []
         }
@@ -111,7 +111,7 @@ extension MediaViewModel {
     }
 
     /// 같은 폴더에 있는 이 동영상의 자막 파일입니다.
-    public func externalSubtitles(for video: VaultBrowserItem) -> [VaultBrowserItem] {
+    func externalSubtitles(for video: VaultBrowserItem) -> [VaultBrowserItem] {
         guard video.kind == .video, actions.sidecarURL != nil else {
             return []
         }
