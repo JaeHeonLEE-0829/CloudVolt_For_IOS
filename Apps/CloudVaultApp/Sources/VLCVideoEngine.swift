@@ -34,6 +34,9 @@ final class VLCVideoEngine {
     private var tracker = FallbackPlaybackTracker()
     @ObservationIgnored
     private var url: URL?
+    /// 재생이 한 번이라도 움직였는지입니다. 새 플레이어의 "정지"와 끝난 뒤의 "정지"를 가릅니다.
+    @ObservationIgnored
+    private var wasActive = false
 
     /// 소리 없이 이보다 짧은 동영상(움짤)은 GIF처럼 되풀이합니다.
     private static let loopMaximumDuration: TimeInterval = 60
@@ -65,6 +68,7 @@ final class VLCVideoEngine {
         }
         self.player = nil
         tracker = FallbackPlaybackTracker()
+        wasActive = false
         hasStarted = false
         audioTracks = []
         subtitleTracks = []
@@ -119,8 +123,12 @@ final class VLCVideoEngine {
         if viewModel.duration <= 0, duration > 0 {
             viewModel.duration = duration
         }
+        let state = player.state
+        if state != .stopped {
+            wasActive = true
+        }
         let sample = FallbackPlaybackSample(
-            phase: Self.phase(player.state),
+            phase: Self.phase(state, wasActive: wasActive),
             time: Self.seconds(player.time),
             duration: duration
         )
@@ -217,9 +225,11 @@ final class VLCVideoEngine {
         }
     }
 
-    private static func phase(_ state: VLCMediaPlayerState) -> FallbackPlaybackSample.Phase {
+    private static func phase(_ state: VLCMediaPlayerState, wasActive: Bool) -> FallbackPlaybackSample.Phase {
         switch state {
         case .ended: .ended
+        // VLC는 끝난 직후 "정지"로 넘어가, 0.5초마다 읽으면 "끝남"을 놓칩니다.
+        case .stopped where wasActive: .ended
         case .error: .failed
         default: .active
         }
