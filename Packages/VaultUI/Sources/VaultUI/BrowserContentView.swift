@@ -26,6 +26,9 @@ struct BrowserContentView: View {
     let onSearch: () -> Void
     let onShowTransfers: () -> Void
     var onOpenMusic: () -> Void
+    /// 값이 바뀌면 목록을 맨 위로 올립니다(아이패드 사이드바의 보관함을 다시 누를 때).
+    var scrollToTopToken = 0
+    static let topAnchorID = "browser-top"
 
     @State var searchText = ""
     @State var newFolderName = ""
@@ -373,6 +376,9 @@ struct BrowserContentView: View {
                         proxy.scrollTo(anchor, anchor: .center)
                     }
                 }
+                .onChange(of: scrollToTopToken) {
+                    withAnimation { proxy.scrollTo(Self.topAnchorID, anchor: .top) }
+                }
                 // 폴더를 옮기면 맨 위나 돌아온 항목부터 보여 줍니다. 이전 폴더의 위치가 남으면
                 // 다른 항목을 누르기 쉽습니다.
                 .id(viewModel.currentPath)
@@ -504,6 +510,7 @@ struct BrowserContentView: View {
         VaultList {
             Section {
                 header.plainListRow()
+                    .id(Self.topAnchorID)
             }
             ForEach(filteredGroups) { group in
                 Section {
@@ -547,6 +554,7 @@ struct BrowserContentView: View {
                 }
             }
             .padding(BrowserGridLayout.margin)
+            .id(Self.topAnchorID)
         }
         .refreshable { await refresh() }
         .scrollDisabled(dragStart != nil)

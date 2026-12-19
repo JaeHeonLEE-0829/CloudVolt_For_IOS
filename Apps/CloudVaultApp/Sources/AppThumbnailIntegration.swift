@@ -75,6 +75,9 @@ extension AppServiceIntegration {
             try Task.checkCancellation()
             return try await Self.shrink(data, maxPixelSize: ThumbnailRenditionSize.largePreview.pixelSize)
         case .video:
+            if VideoThumbnailService.requiresFallback(fileName: item.name) {
+                return try await makeVLCPreview(for: item)
+            }
             return try await thumbnailService().makeThumbnail(
                 itemID: item.id,
                 fileName: item.name,
@@ -83,6 +86,21 @@ extension AppServiceIntegration {
         default:
             return nil
         }
+    }
+
+    /// 시스템이 못 여는 동영상은 재생할 때와 같은 주소를 VLCKit에 넘겨 장면을 뽑습니다.
+    private func makeVLCPreview(for item: VaultBrowserItem) async throws -> Data? {
+        let server = try await LoopbackStreamServer(provider: thumbnailService().blockCachingProvider)
+        try server.start()
+        defer { server.stop() }
+        let url = try await Self.waitForStreamURL(server: server, itemID: item.id, fileName: item.name)
+        guard let frame = await VLCThumbnailFetcher.thumbnail(url: url) else {
+            // 실패로 남겨야 목록을 다시 그릴 때마다 되풀이하지 않습니다.
+            throw PlaybackError.engineUnavailable(
+                fileExtension: MediaContentTypes.fileExtension(ofFileName: item.name)
+            )
+        }
+        return try await Self.shrink(frame, maxPixelSize: ThumbnailRenditionSize.largePreview.pixelSize)
     }
 
     /// 썸네일 실패를 종류와 오류 영역/코드만으로 기록합니다.

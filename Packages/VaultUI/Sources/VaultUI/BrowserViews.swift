@@ -12,6 +12,9 @@ public struct VaultBrowserRootView: View {
     @State private var safetyViewModel: SafetyViewModel
     @State private var selectedTab: BrowserTab = .vault
     @State private var showsMusic = false
+    /// 아이패드 사이드바에서 펼쳐 둔 폴더 경로입니다.
+    @State private var expandedFolders: Set<String> = []
+    @State private var scrollToTopToken = 0
 
     /// 재생 캐시 설정 화면에 넘길 실제 저장소 경계입니다.
     private let playbackCacheActions: PlaybackCacheSettingsActions?
@@ -116,7 +119,8 @@ public struct VaultBrowserRootView: View {
             activeTransferCount: transferViewModel.hasActiveTransfers ? transferViewModel.remainingItemCount : 0,
             onSearch: { selectedTab = .search },
             onShowTransfers: { selectedTab = .transfers },
-            onOpenMusic: { showsMusic = true }
+            onOpenMusic: { showsMusic = true },
+            scrollToTopToken: scrollToTopToken
         )
     }
 
@@ -175,37 +179,79 @@ public struct VaultBrowserRootView: View {
         }
     }
 
+    private func selectSidebarTab(_ tab: BrowserTab) {
+        if tab == .vault, selectedTab == .vault {
+            scrollToTopToken += 1
+        }
+        selectedTab = tab
+    }
+
+    /// 다른 폴더는 열면서 펼치고, 이미 열려 있는 폴더는 접거나 펼칩니다.
+    private func openSidebarFolder(_ path: String) {
+        guard selectedTab != .vault || viewModel.currentPath != path else {
+            toggleSidebarFolder(path)
+            return
+        }
+        selectedTab = .vault
+        viewModel.navigate(to: path)
+        expandSidebarFolder(path)
+    }
+
+    private func toggleSidebarFolder(_ path: String) {
+        if expandedFolders.contains(path) {
+            expandedFolders.remove(path)
+        } else {
+            expandSidebarFolder(path)
+        }
+    }
+
+    private func expandSidebarFolder(_ path: String) {
+        expandedFolders.insert(path)
+        if viewModel.folderLoadStates[path] != .loaded {
+            Task { await viewModel.loadFolderDirectly(path: path) }
+        }
+    }
+
     private var regularSplitView: some View {
         NavigationSplitView {
-            List(
-                selection: Binding(
-                    get: { selectedTab },
-                    set: { newValue in
-                        if let newValue {
-                            selectedTab = newValue
-                        }
-                    }
-                )
-            ) {
+            List {
                 Section {
+                    // 선택 목록은 이미 고른 줄을 다시 눌러도 알려 주지 않아 단추로 둡니다.
                     ForEach(BrowserTab.allCases, id: \.self) { tab in
-                        Label(tab.koreanTitle, systemImage: tab.systemImage)
-                            .tag(tab)
+                        Button {
+                            selectSidebarTab(tab)
+                        } label: {
+                            Label(tab.koreanTitle, systemImage: tab.systemImage)
+                                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .tint(.primary)
+                        .listRowBackground(selectedTab == tab ? SidebarHighlight() : nil)
+                        .accessibilityAddTraits(selectedTab == tab ? .isSelected : [])
+                        .accessibilityHint(tab == .vault ? "보관함에서 다시 누르면 맨 위로 올라가요" : "")
                     }
                 }
                 Section("폴더") {
-                    ForEach(viewModel.folderTree) { folder in
-                        Button {
-                            selectedTab = .vault
-                            viewModel.navigate(to: folder.path)
-                        } label: {
-                            Label(folder.name, systemImage: "folder")
-                        }
-                        .accessibilityLabel("\(folder.name) 폴더 열기")
+                    ForEach(viewModel.sidebarFolderRows(expanded: expandedFolders)) { row in
+                        let path = row.folder.path
+                        SidebarFolderRowView(
+                            row: row,
+                            isCurrent: selectedTab == .vault && viewModel.currentPath == path,
+                            isExpanded: expandedFolders.contains(path),
+                            canExpand: viewModel.sidebarCanExpand(row.folder),
+                            isLoading: viewModel.folderLoadStates[path] == .loading,
+                            onOpen: { openSidebarFolder(path) },
+                            onToggle: { toggleSidebarFolder(path) }
+                        )
                     }
                 }
             }
             .navigationTitle("CloudVault")
+            // 내용 화면에서 폴더를 옮겨도 그 폴더가 사이드바에 보이도록 위쪽 폴더를 펼칩니다.
+            .onChange(of: viewModel.currentPath, initial: true) { _, path in
+                expandedFolders.formUnion(BreadcrumbSegment.trail(for: path).dropLast().map(\.path))
+            }
         } detail: {
             tabContent(selectedTab)
                 .environment(\.horizontalSizeClass, .regular)

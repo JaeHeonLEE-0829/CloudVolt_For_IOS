@@ -32,6 +32,11 @@ final class VLCVideoEngine {
     private var player: VLCMediaPlayer?
     @ObservationIgnored
     private var tracker = FallbackPlaybackTracker()
+    @ObservationIgnored
+    private var url: URL?
+
+    /// 소리 없이 이보다 짧은 동영상(움짤)은 GIF처럼 되풀이합니다.
+    private static let loopMaximumDuration: TimeInterval = 60
 
     var isReady: Bool {
         player != nil
@@ -46,6 +51,7 @@ final class VLCVideoEngine {
         player.media = VLCMedia(url: url)
         player.play()
         self.player = player
+        self.url = url
     }
 
     func stop() {
@@ -127,10 +133,16 @@ final class VLCVideoEngine {
         case let .advanced(time):
             // 멈춘 채 옮긴 위치를 이전 시간으로 되돌리지 않습니다.
             if viewModel.isPlaying {
-                viewModel.syncPlaybackPosition(time)
+                // 끝에 닿았다고 알리면 뷰 모델이 재생을 멈춰, 움짤이 되풀이되지 않습니다.
+                let loops = isLoopCandidate(viewModel) && viewModel.duration > 0
+                viewModel.syncPlaybackPosition(loops ? max(0, min(time, viewModel.duration - 0.5)) : time)
             }
         case .ended:
-            finish(viewModel: viewModel)
+            if isLoopCandidate(viewModel), let url {
+                loop(player, url: url, viewModel: viewModel)
+            } else {
+                finish(viewModel: viewModel)
+            }
             return
         case .failed:
             stop()
@@ -147,6 +159,22 @@ final class VLCVideoEngine {
             view.setNeedsLayout()
             view.layoutIfNeeded()
         }
+    }
+
+    private func isLoopCandidate(_ viewModel: MediaViewModel) -> Bool {
+        audioTracks.isEmpty && max(viewModel.duration, viewModel.position) < Self.loopMaximumDuration
+    }
+
+    /// 같은 플레이어로 처음부터 다시 틀어, 화면이 대표 장면으로 돌아가지 않게 합니다.
+    private func loop(_ player: VLCMediaPlayer, url: URL, viewModel: MediaViewModel) {
+        let media = VLCMedia(url: url)
+        // 다음부터는 VLC가 끝나기 전에 스스로 처음으로 돌아갑니다.
+        media.addOption(":input-repeat=65535")
+        player.media = media
+        player.play()
+        tracker = FallbackPlaybackTracker()
+        hasStarted = true
+        viewModel.syncPlaybackPosition(0)
     }
 
     private func finish(viewModel: MediaViewModel) {

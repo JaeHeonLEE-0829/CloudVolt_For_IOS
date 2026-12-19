@@ -4,7 +4,7 @@ import XCTest
 
 final class PlaybackRouterTests: XCTestCase {
     func testVLCOnlyExtensionsUseFallback() {
-        for ext in ["mkv", "avi", "wmv", "flv", "webm"] {
+        for ext in ["mkv", "avi", "wmv", "flv", "webm", "divx", "mpg", "rmvb"] {
             XCTAssertEqual(
                 MediaPlaybackRouter.preferredEngineKind(fileExtension: ext),
                 .vlcFallback,
@@ -59,6 +59,15 @@ final class FallbackPlaybackTrackerTests: XCTestCase {
         tracker.noteSeek(now: 10)
         XCTAssertEqual(tracker.event(for: active(1.5), now: 10.5), .none)
         XCTAssertEqual(tracker.event(for: active(60), now: 11), .advanced(to: 60))
+    }
+
+    func testShortClipEndingBeforeStartIsNotFailure() {
+        var tracker = FallbackPlaybackTracker()
+        XCTAssertEqual(tracker.event(for: active(0.8, of: 0), now: 0), .none)
+        XCTAssertEqual(
+            tracker.event(for: FallbackPlaybackSample(phase: .ended, time: 0, duration: 0), now: 1),
+            .ended
+        )
     }
 
     func testEndWithoutAnyFrameIsFailure() {
