@@ -132,6 +132,10 @@ public final class MediaViewModel {
     public var hidesChrome = false
     /// 재생 설정 창을 띄워 둔 동안 `true`입니다. 그동안은 막대와 재생 단추를 저절로 숨기지 않습니다.
     public var isChromePinned = false
+    /// 동영상을 작은 화면으로 내려 보고 있는 동안 `true`입니다. 뷰어는 닫혀도 재생 상태는 남깁니다.
+    public private(set) var isMiniPlayer = false
+    /// 작은 화면을 눌러 다시 크게 열어 달라고 한 횟수입니다. 루트 화면이 이 값이 바뀌면 뷰어를 엽니다.
+    public private(set) var expandRequestCount = 0
     /// 동영상 화면을 쓸어서 닫아 달라고 한 횟수입니다. 뷰어가 이 값이 바뀌면 닫습니다.
     public private(set) var closeRequestCount = 0
     /// 이어보기 위치 저장소입니다.
@@ -260,6 +264,7 @@ public final class MediaViewModel {
     /// 수행하므로, 이 메서드는 상태 전이만 합니다.
     public func open(item: VaultBrowserItem, in siblings: [VaultBrowserItem]) {
         saveResume()
+        isMiniPlayer = false
         var viewable = siblings.filter(Self.isViewable)
         if !viewable.contains(where: { $0.id == item.id }) {
             // 직접 연 항목이 필터에 걸리면(일반 파일 등) 그 항목만 보여줍니다.
@@ -312,6 +317,7 @@ public final class MediaViewModel {
     /// 뷰어를 닫고 상태를 비웁니다. 이어보기 위치는 먼저 저장합니다.
     public func close() {
         saveResume()
+        isMiniPlayer = false
         items = []
         gallery = GalleryNavigationState(itemIDs: [])
         resetPlaybackState()
@@ -471,6 +477,25 @@ public final class MediaViewModel {
     /// 뷰어를 닫아 달라고 합니다. 플레이어 화면에서 아래로 쓸었을 때 부릅니다.
     public func requestClose() {
         closeRequestCount += 1
+    }
+
+    /// 뷰어를 닫고 동영상을 작은 화면으로 이어 봅니다. 동영상이 아니면 그냥 닫습니다.
+    public func minimize() {
+        if currentItem?.kind == .video {
+            saveResume()
+            isChromePinned = false
+            isMiniPlayer = true
+        }
+        closeRequestCount += 1
+    }
+
+    /// 작은 화면을 다시 뷰어로 키웁니다.
+    public func expand() {
+        guard isMiniPlayer else {
+            return
+        }
+        isMiniPlayer = false
+        expandRequestCount += 1
     }
 
     /// 오류 배너를 닫습니다.

@@ -21,7 +21,12 @@ struct FavoritesView: View {
         .task(id: viewModel.favorites.items.map(\.itemID)) {
             await viewModel.refreshFavoriteItems()
         }
-        .fullScreenCover(isPresented: $showsMediaViewer, onDismiss: { mediaViewModel.close() }, content: {
+        .fullScreenCover(isPresented: $showsMediaViewer, onDismiss: {
+            // 작은 화면으로 내린 것이면 재생 상태를 남깁니다.
+            if !mediaViewModel.isMiniPlayer {
+                mediaViewModel.close()
+            }
+        }, content: {
             NavigationStack {
                 MediaViewerView(viewModel: mediaViewModel) {
                     showsMediaViewer = false

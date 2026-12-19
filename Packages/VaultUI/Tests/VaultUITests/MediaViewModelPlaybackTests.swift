@@ -93,6 +93,32 @@ final class MediaViewModelPlaybackTests: XCTestCase {
         XCTAssertFalse(viewModel.isPlaying)
     }
 
+    func testMinimizeKeepsVideoUntilClosed() {
+        let items = [item(id: "a", name: "가.mp4"), item(id: "photo", name: "나.jpg")]
+        let viewModel = MediaViewModel()
+        viewModel.open(item: items[0], in: items)
+        viewModel.minimize()
+        // 뷰어는 닫아 달라고 하되 동영상은 남깁니다.
+        XCTAssertTrue(viewModel.isMiniPlayer)
+        XCTAssertEqual(viewModel.closeRequestCount, 1)
+        XCTAssertEqual(viewModel.currentItem?.id, "a")
+
+        viewModel.expand()
+        XCTAssertFalse(viewModel.isMiniPlayer)
+        XCTAssertEqual(viewModel.expandRequestCount, 1)
+
+        // 사진은 작은 화면으로 내리지 않고 닫기만 합니다.
+        viewModel.open(item: items[1], in: items)
+        viewModel.minimize()
+        XCTAssertFalse(viewModel.isMiniPlayer)
+
+        viewModel.open(item: items[0], in: items)
+        viewModel.minimize()
+        viewModel.close()
+        XCTAssertFalse(viewModel.isMiniPlayer)
+        XCTAssertNil(viewModel.currentItem)
+    }
+
     func testSwipeClosesOnlyDownwardOrFromLeftEdge() {
         let middle = CGPoint(x: 200, y: 300)
         XCTAssertTrue(PlayerGestures.closes(start: middle, translation: CGPoint(x: 20, y: 160)))

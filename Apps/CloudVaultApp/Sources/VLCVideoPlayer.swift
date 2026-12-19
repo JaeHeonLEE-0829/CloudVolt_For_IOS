@@ -36,9 +36,15 @@ struct VLCVideoPlayerView: View {
                     .allowsHitTesting(false)
                 // 누르면 단추를 숨기거나 보이고, 누르고 있으면 빠르게 재생하고, 벌리면 확대하고, 아래로 쓸면 닫습니다.
                 VLCTouchSurface(
-                    onTap: { withAnimation { viewModel.hidesChrome.toggle() } },
-                    onClose: { viewModel.requestClose() },
-                    onHoldChanged: { viewModel.setRateBoosted($0) },
+                    onTap: {
+                        if viewModel.isMiniPlayer {
+                            viewModel.expand()
+                        } else {
+                            withAnimation { viewModel.hidesChrome.toggle() }
+                        }
+                    },
+                    onClose: { viewModel.minimize() },
+                    onHoldChanged: { viewModel.setRateBoosted($0 && !viewModel.isMiniPlayer) },
                     onPinch: { scale, ended in
                         pinchChange = ended ? 1 : scale
                         if ended {
@@ -47,7 +53,10 @@ struct VLCVideoPlayerView: View {
                     }
                 )
                 .accessibilityHidden(true)
-                VLCPlayerControls(viewModel: viewModel, engine: engine, isVisible: showsControls)
+                // 작은 화면에는 큰 재생 단추와 막대를 올리지 않습니다.
+                if !viewModel.isMiniPlayer {
+                    VLCPlayerControls(viewModel: viewModel, engine: engine, isVisible: showsControls)
+                }
                 if viewModel.isRateBoosted {
                     boostBadge
                 }

@@ -12,6 +12,8 @@ public struct VaultBrowserRootView: View {
     @State private var safetyViewModel: SafetyViewModel
     @State private var selectedTab: BrowserTab = .vault
     @State private var showsMusic = false
+    /// 작은 화면을 눌러 다시 연 뷰어입니다.
+    @State private var showsExpandedViewer = false
     /// 아이패드 사이드바에서 펼쳐 둔 폴더 경로입니다.
     @State private var expandedFolders: Set<String> = []
     @State private var scrollToTopToken = 0
@@ -89,6 +91,26 @@ public struct VaultBrowserRootView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, usesTabs ? 64 : 16)
         }
+        .overlay(alignment: .bottomTrailing) {
+            MiniVideoPlayer(viewModel: mediaViewModel)
+                .padding(.trailing, 16)
+                .padding(.bottom, usesTabs ? 124 : 24)
+        }
+        .animation(.easeInOut(duration: 0.2), value: mediaViewModel.isMiniPlayer)
+        .onChange(of: mediaViewModel.expandRequestCount) { _, _ in
+            showsExpandedViewer = true
+        }
+        .fullScreenCover(isPresented: $showsExpandedViewer, onDismiss: {
+            if !mediaViewModel.isMiniPlayer {
+                mediaViewModel.close()
+            }
+        }, content: {
+            NavigationStack {
+                MediaViewerView(viewModel: mediaViewModel) {
+                    showsExpandedViewer = false
+                }
+            }
+        })
         .sheet(isPresented: $showsMusic) {
             NowPlayingView(player: mediaViewModel.music)
                 .presentationDetents([.large])

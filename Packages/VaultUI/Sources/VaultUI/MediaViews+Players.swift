@@ -15,8 +15,15 @@ struct VideoPlayerView: View {
                 SystemVideoPlayer(
                     player: player,
                     fills: viewModel.preferences.scaleMode == .fill,
-                    onTap: { withAnimation { viewModel.hidesChrome.toggle() } },
-                    onClose: { viewModel.requestClose() }
+                    showsControls: !viewModel.isMiniPlayer,
+                    onTap: {
+                        if viewModel.isMiniPlayer {
+                            viewModel.expand()
+                        } else {
+                            withAnimation { viewModel.hidesChrome.toggle() }
+                        }
+                    },
+                    onClose: { viewModel.minimize() }
                 )
             } else {
                 Color.clear
@@ -31,6 +38,8 @@ private struct SystemVideoPlayer: UIViewControllerRepresentable {
     let player: AVPlayer
     /// 빈 곳이 없게 화면을 채울지 여부입니다.
     let fills: Bool
+    /// 작은 화면에서는 시스템 재생 단추를 감춥니다.
+    let showsControls: Bool
     /// 영상을 한 번 누르면 불립니다. 시스템 재생 단추와 함께 위쪽 막대를 숨기거나 보여 줍니다.
     let onTap: () -> Void
     /// 아래로 쓸면 불립니다.
@@ -57,6 +66,9 @@ private struct SystemVideoPlayer: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
         if controller.player !== player {
             controller.player = player
+        }
+        if controller.showsPlaybackControls != showsControls {
+            controller.showsPlaybackControls = showsControls
         }
         context.coordinator.gestures.onTap = onTap
         context.coordinator.gestures.onClose = onClose

@@ -19,7 +19,7 @@ struct PlaybackOptionsMenu: View {
         .accessibilityLabel("재생 설정")
         .sheet(isPresented: $viewModel.isChromePinned) {
             options
-                .presentationDetents([.height(320)])
+                .presentationDetents([.height(380)])
                 .presentationDragIndicator(.visible)
         }
     }
@@ -53,6 +53,12 @@ struct PlaybackOptionsMenu: View {
                 }
             } label: {
                 Label("자막 크기", systemImage: "textformat.size")
+            }
+            // 동영상을 아래로 쓸어내린 것과 같습니다.
+            Button {
+                viewModel.minimize()
+            } label: {
+                Label("작은 화면으로 보기", systemImage: "pip.enter")
             }
         }
     }
