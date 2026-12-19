@@ -139,25 +139,27 @@ elif [[ "$OS" == "Darwin" ]]; then
     if [[ -n "${XCODE_DESTINATION:-}" ]]; then
       DEST="$XCODE_DESTINATION"
     else
-      SIM_NAME="$(xcrun simctl list devices available --json 2>/dev/null | python3 -c '
+      SIM_ID="$(xcrun simctl list devices available --json 2>/dev/null | python3 -c '
 import json, sys
 try:
     data = json.load(sys.stdin)
 except Exception:
     sys.exit(0)
-names = []
+found = []
 for runtime, devices in data.get("devices", {}).items():
     if "iOS" not in runtime:
         continue
     for device in devices:
         if device.get("isAvailable") and device.get("name", "").startswith("iPhone"):
-            names.append(device["name"])
+            found.append((device["name"], runtime, device["udid"]))
 # Pro 모델을 우선하고, 그다음 이름순 마지막을 고릅니다.
-names.sort(key=lambda n: ("Pro" in n, n))
-print(names[-1] if names else "")
+found.sort(key=lambda d: ("Pro" in d[0], d[0], d[1]))
+print(found[-1][2] if found else "")
 ' || true)"
-      if [[ -n "$SIM_NAME" ]]; then
-        DEST="platform=iOS Simulator,name=$SIM_NAME"
+      if [[ -n "$SIM_ID" ]]; then
+        DEST="platform=iOS Simulator,id=$SIM_ID"
+        # 시뮬레이터가 켜지는 데 4분쯤 걸립니다. 빌드하는 동안 미리 켜 둡니다.
+        (xcrun simctl boot "$SIM_ID" >/dev/null 2>&1 || true) &
       else
         DEST="platform=iOS Simulator,name=iPhone 16 Pro"
       fi
