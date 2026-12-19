@@ -42,13 +42,18 @@ final class VLCVideoEngine {
         player != nil
     }
 
-    func start(url: URL) {
+    /// `repeats`이면 VLC가 끝에서 스스로 처음으로 돌아가 되풀이합니다.
+    func start(url: URL, repeats: Bool = false) {
         stop()
         // 기본 로그에는 파일 이름과 토큰이 든 주소가 남을 수 있어 모두 버립니다.
         VLCLibrary.shared().loggers = nil
         let player = VLCMediaPlayer()
         player.drawable = surface
-        player.media = VLCMedia(url: url)
+        let media = VLCMedia(url: url)
+        if repeats {
+            media.addOption("input-repeat=65535")
+        }
+        player.media = media
         player.play()
         self.player = player
         self.url = url
@@ -133,7 +138,7 @@ final class VLCVideoEngine {
         case let .advanced(time):
             syncPosition(time, viewModel: viewModel)
         case .ended:
-            finishOrLoop(player, viewModel: viewModel)
+            finishOrLoop(viewModel: viewModel)
             return
         case .failed:
             stop()
@@ -162,9 +167,11 @@ final class VLCVideoEngine {
         viewModel.syncPlaybackPosition(loops ? max(0, min(time, viewModel.duration - 0.5)) : time)
     }
 
-    private func finishOrLoop(_ player: VLCMediaPlayer, viewModel: MediaViewModel) {
+    private func finishOrLoop(viewModel: MediaViewModel) {
         if isLoopCandidate(viewModel), let url {
-            loop(player, url: url, viewModel: viewModel)
+            // VLCKit은 같은 주소를 다시 넣으면 무시하고, 끝난 플레이어는 다시 틀어도 움직이지 않아 새로 엽니다.
+            start(url: url, repeats: true)
+            viewModel.syncPlaybackPosition(0)
         } else {
             finish(viewModel: viewModel)
         }
@@ -172,18 +179,6 @@ final class VLCVideoEngine {
 
     private func isLoopCandidate(_ viewModel: MediaViewModel) -> Bool {
         audioTracks.isEmpty && max(viewModel.duration, viewModel.position) < Self.loopMaximumDuration
-    }
-
-    /// 같은 플레이어로 처음부터 다시 틀어, 화면이 대표 장면으로 돌아가지 않게 합니다.
-    private func loop(_ player: VLCMediaPlayer, url: URL, viewModel: MediaViewModel) {
-        let media = VLCMedia(url: url)
-        // 다음부터는 VLC가 끝나기 전에 스스로 처음으로 돌아갑니다.
-        media.addOption(":input-repeat=65535")
-        player.media = media
-        player.play()
-        tracker = FallbackPlaybackTracker()
-        hasStarted = true
-        viewModel.syncPlaybackPosition(0)
     }
 
     private func finish(viewModel: MediaViewModel) {
