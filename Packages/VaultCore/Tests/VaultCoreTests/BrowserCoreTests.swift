@@ -220,6 +220,27 @@ final class BrowserCoreTests: XCTestCase {
         XCTAssertEqual(history.currentPath, "/")
     }
 
+    func testFavoritesEntryStaysAtTheOpenedFolderOnly() {
+        var history = BrowserNavigationHistory()
+        history.navigate(to: "/문서")
+        history.navigate(to: "/사진/여행")
+        history.markFavoritesEntry()
+        XCTAssertTrue(history.isAtFavoritesEntry)
+
+        // 하위 폴더로 들어가면 즐겨찾기로 돌아가는 칸이 아닙니다.
+        history.navigate(to: "/사진/여행/첫날")
+        XCTAssertFalse(history.isAtFavoritesEntry)
+        history.goBack()
+        XCTAssertEqual(history.currentPath, "/사진/여행")
+        XCTAssertTrue(history.isAtFavoritesEntry)
+
+        history.clearFavoritesEntry()
+        XCTAssertFalse(history.isAtFavoritesEntry)
+        // 표시를 지우면 원래 보관함 히스토리로 돌아갑니다.
+        history.goBack()
+        XCTAssertEqual(history.currentPath, "/문서")
+    }
+
     func testSelectionAndSummary() {
         var selection = BrowserSelection(isSelectionMode: true)
         selection.selectAll(["1", "2", "3"])

@@ -157,3 +157,62 @@ public extension BrowserViewModel {
         }
     }
 }
+
+/// 보관함 뒤로 가기 단추와 뒤로 쓸기가 할 일입니다.
+public enum BrowserBackAction: Equatable, Sendable {
+    /// 히스토리의 이전 위치로 돌아갑니다.
+    case back
+    /// 즐겨찾기에서 연 폴더의 맨 위라서 즐겨찾기 화면으로 돌아갑니다.
+    case favorites
+    /// 돌아갈 히스토리가 없어 상위 폴더로 올라갑니다.
+    case up
+}
+
+/// 즐겨찾기에서 연 폴더의 탐색과 뒤로 가기입니다.
+@MainActor
+public extension BrowserViewModel {
+    /// 지금 위치가 즐겨찾기에서 연 폴더의 맨 위인지 여부입니다.
+    var returnsToFavoritesOnBack: Bool {
+        history.isAtFavoritesEntry
+    }
+
+    /// 지금 뒤로 가기가 할 일입니다. 즐겨찾기에서 연 폴더의 맨 위에서는 보관함의
+    /// 이전 위치가 아니라 즐겨찾기 화면으로 돌아갑니다.
+    var backAction: BrowserBackAction {
+        if returnsToFavoritesOnBack {
+            return .favorites
+        }
+        return history.canGoBack ? .back : .up
+    }
+
+    /// 뒤로 가기 단추에 보여 줄 돌아갈 곳의 이름입니다.
+    var backDestinationTitle: String {
+        switch backAction {
+        case .favorites:
+            "즐겨찾기"
+        case .back:
+            VaultPath.lastComponent(of: history.entries[history.currentIndex - 1].path)
+        case .up:
+            VaultPath.lastComponent(of: VaultPath.parent(of: currentPath))
+        }
+    }
+
+    /// 즐겨찾기에서 폴더를 엽니다. 그 폴더가 이 탐색의 맨 위가 되어, 하위 폴더에서는
+    /// 뒤로 갈 때마다 한 단계씩 위로 올라가고 맨 위에서는 즐겨찾기 화면으로 돌아갑니다.
+    func openFromFavorites(path: String) {
+        endSelection()
+        navigate(to: path)
+        history.markFavoritesEntry()
+    }
+
+    /// 즐겨찾기에서 항목의 원래 위치로 가서 그 항목을 골라 둡니다.
+    func jumpFromFavorites(to target: SearchJumpTarget) {
+        openFromFavorites(path: target.folderPath)
+        selection = BrowserSelection(selectedIDs: [target.itemID], isSelectionMode: false)
+    }
+
+    /// 즐겨찾기에서 연 탐색을 끝냅니다. 보관함 탭을 떠날 때 부릅니다.
+    func endFavoritesEntry() {
+        history.clearFavoritesEntry()
+    }
+}

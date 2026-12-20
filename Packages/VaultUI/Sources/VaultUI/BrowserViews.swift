@@ -119,6 +119,10 @@ public struct VaultBrowserRootView: View {
         .onChange(of: selectedTab) { _, tab in
             // 더보기 안의 화면(설정 등)에서 다른 탭으로 가면 그 화면을 걷어 냅니다.
             detailPath = NavigationPath()
+            if tab != .vault {
+                // 즐겨찾기에서 연 폴더 탐색은 보관함 탭을 떠나면 끝냅니다.
+                viewModel.endFavoritesEntry()
+            }
             if tab == .search {
                 searchViewModel.currentFolderPath = viewModel.currentPath
             }
@@ -146,7 +150,8 @@ public struct VaultBrowserRootView: View {
             onSearch: { selectedTab = .search },
             onShowTransfers: { selectedTab = .transfers },
             onOpenMusic: { showsMusic = true },
-            scrollToTopToken: scrollToTopToken
+            scrollToTopToken: scrollToTopToken,
+            onReturnToFavorites: { selectedTab = .favorites }
         )
     }
 
@@ -156,9 +161,12 @@ public struct VaultBrowserRootView: View {
             mediaViewModel: mediaViewModel,
             onOpenFolder: { path in
                 selectedTab = .vault
-                viewModel.navigate(to: path)
+                viewModel.openFromFavorites(path: path)
             },
-            onJump: handleJump,
+            onJump: { target in
+                selectedTab = .vault
+                viewModel.jumpFromFavorites(to: target)
+            },
             onOpenMusic: { showsMusic = true }
         )
     }

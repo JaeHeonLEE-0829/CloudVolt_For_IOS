@@ -382,6 +382,47 @@ final class BrowserViewModelTests: XCTestCase {
         XCTAssertFalse(viewModel.hasLoadedLiveItems)
     }
 
+    /// 즐겨찾기에서 연 폴더는 탐색의 맨 위가 되어, 하위 폴더에서는 한 단계씩 위로
+    /// 올라가고 맨 위에서는 보관함의 이전 위치가 아니라 즐겨찾기로 돌아갑니다.
+    func testFavoriteFolderEntryGoesUpOneFolderThenBackToFavorites() {
+        let folder = VaultBrowserItem(id: "trip", name: "여행", isDirectory: true, path: "/사진/여행")
+        let day = VaultBrowserItem(id: "day", name: "첫날", isDirectory: true, path: "/사진/여행/첫날")
+        let photo = VaultBrowserItem(id: "trip-photo", name: "a.jpg", isDirectory: false, path: "/사진/여행/첫날/a.jpg")
+        let viewModel = BrowserViewModel(items: [folder, day, photo])
+        // 보관함에서는 다른 폴더를 보고 있었습니다.
+        viewModel.navigate(to: "/문서")
+        viewModel.openFromFavorites(path: folder.path)
+        XCTAssertEqual(viewModel.currentPath, "/사진/여행")
+        XCTAssertEqual(viewModel.backAction, .favorites)
+        XCTAssertEqual(viewModel.backDestinationTitle, "즐겨찾기")
+        // 위쪽 폴더는 경로 메뉴에서 그대로 고를 수 있습니다.
+        XCTAssertEqual(viewModel.breadcrumbs.map(\.title), ["보관함", "사진", "여행"])
+
+        viewModel.open(day)
+        XCTAssertEqual(viewModel.currentPath, "/사진/여행/첫날")
+        XCTAssertEqual(viewModel.backAction, .back)
+        XCTAssertEqual(viewModel.backDestinationTitle, "여행")
+
+        viewModel.goBack()
+        XCTAssertEqual(viewModel.currentPath, "/사진/여행")
+        XCTAssertEqual(viewModel.backAction, .favorites)
+
+        // 보관함 탭을 떠나면 보관함의 이전 위치로 돌아가는 뒤로 가기로 돌아옵니다.
+        viewModel.endFavoritesEntry()
+        XCTAssertEqual(viewModel.backAction, .back)
+        XCTAssertEqual(viewModel.backDestinationTitle, "문서")
+    }
+
+    func testFavoriteOriginalJumpSelectsItemAndReturnsToFavorites() {
+        let viewModel = BrowserViewModel()
+        viewModel.navigate(to: "/문서")
+        viewModel.jumpFromFavorites(to: SearchJumpTarget(itemID: "mock-memo", folderPath: "/", itemName: "메모.txt"))
+        XCTAssertEqual(viewModel.currentPath, "/")
+        XCTAssertTrue(viewModel.selection.isSelected("mock-memo"))
+        XCTAssertFalse(viewModel.selection.isSelectionMode)
+        XCTAssertEqual(viewModel.backAction, .favorites)
+    }
+
     private func waitUntil(
         timeoutSeconds: Double = 5,
         condition: @MainActor () -> Bool

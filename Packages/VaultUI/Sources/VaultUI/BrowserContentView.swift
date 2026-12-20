@@ -28,6 +28,8 @@ struct BrowserContentView: View {
     var onOpenMusic: () -> Void
     /// 값이 바뀌면 목록을 맨 위로 올립니다(아이패드 사이드바의 보관함을 다시 누를 때).
     var scrollToTopToken = 0
+    /// 즐겨찾기에서 연 폴더의 맨 위에서 뒤로 가면 즐겨찾기 화면으로 돌아갑니다.
+    var onReturnToFavorites: () -> Void = {}
     static let topAnchorID = "browser-top"
 
     @State var searchText = ""

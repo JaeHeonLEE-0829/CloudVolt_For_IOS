@@ -5,7 +5,7 @@ import VaultCore
 extension BrowserContentView {
     /// 누르면 뒤로 가고, 길게 누르면 위쪽 폴더를 고릅니다.
     var backMenu: some View {
-        let title = VaultPath.lastComponent(of: backDestinationPath)
+        let title = viewModel.backDestinationTitle
         return Menu {
             ForEach(viewModel.breadcrumbs.dropLast().reversed()) { segment in
                 Button(segment.title, systemImage: segment.path == VaultPath.root ? "house" : "folder") {
@@ -26,23 +26,20 @@ extension BrowserContentView {
                 }
             }
         } primaryAction: {
-            goBackOrUp()
+            goBack()
         }
         .accessibilityLabel("뒤로, \(title)")
         .accessibilityHint("길게 누르면 위쪽 폴더를 고를 수 있어요")
     }
 
-    private var backDestinationPath: String {
-        let history = viewModel.history
-        return history.canGoBack
-            ? history.entries[history.currentIndex - 1].path
-            : VaultPath.parent(of: viewModel.currentPath)
-    }
-
-    private func goBackOrUp() {
-        if viewModel.history.canGoBack {
+    /// 뒤로 가기 단추와 뒤로 쓸기가 함께 쓰는 한 번의 이동입니다.
+    private func goBack() {
+        switch viewModel.backAction {
+        case .favorites:
+            onReturnToFavorites()
+        case .back:
             viewModel.goBack()
-        } else {
+        case .up:
             viewModel.goUp()
         }
     }
@@ -50,9 +47,9 @@ extension BrowserContentView {
     /// 키보드로 폴더를 옮기는 단축키입니다. 화면에는 보이지 않습니다.
     var navigationShortcuts: some View {
         Group {
-            Button("뒤로") { viewModel.goBack() }
+            Button("뒤로") { goBack() }
                 .keyboardShortcut("[", modifiers: .command)
-                .disabled(!viewModel.history.canGoBack)
+                .disabled(viewModel.backAction == .up)
             Button("앞으로") { viewModel.goForward() }
                 .keyboardShortcut("]", modifiers: .command)
                 .disabled(!viewModel.history.canGoForward)
@@ -68,7 +65,7 @@ extension BrowserContentView {
     var backSwipeGesture: BackSwipeGesture {
         BackSwipeGesture(
             isEnabled: horizontalSizeClass == .compact
-                && viewModel.history.canGoBack
+                && viewModel.backAction != .up
                 && !viewModel.selection.isSelectionMode,
             startsAtEdge: viewModel.preferences.viewMode == .list,
             onMove: { backSwipeOffset = $0 },
@@ -80,7 +77,7 @@ extension BrowserContentView {
                 withAnimation(.easeOut(duration: 0.15)) {
                     backSwipeOffset = width
                 } completion: {
-                    viewModel.goBack()
+                    goBack()
                     backSwipeOffset = 0
                 }
             }

@@ -248,6 +248,9 @@ public struct NavigationHistoryEntry: Equatable, Sendable {
 public struct BrowserNavigationHistory: Equatable, Sendable {
     public private(set) var entries: [NavigationHistoryEntry]
     public private(set) var currentIndex: Int
+    /// 즐겨찾기에서 폴더를 열었을 때 그 폴더가 놓인 칸입니다.
+    /// 이 칸에서는 뒤로 가면 보관함의 이전 위치가 아니라 즐겨찾기 화면으로 돌아갑니다.
+    public private(set) var favoritesEntryIndex: Int?
 
     public init(rootPath: String = VaultPath.root) {
         entries = [NavigationHistoryEntry(path: rootPath)]
@@ -274,6 +277,21 @@ public struct BrowserNavigationHistory: Equatable, Sendable {
         currentPath != VaultPath.root
     }
 
+    /// 지금 칸이 즐겨찾기에서 연 폴더인지 여부입니다.
+    public var isAtFavoritesEntry: Bool {
+        favoritesEntryIndex == currentIndex
+    }
+
+    /// 지금 칸을 즐겨찾기에서 연 폴더로 표시합니다.
+    public mutating func markFavoritesEntry() {
+        favoritesEntryIndex = currentIndex
+    }
+
+    /// 즐겨찾기에서 연 폴더 표시를 지웁니다.
+    public mutating func clearFavoritesEntry() {
+        favoritesEntryIndex = nil
+    }
+
     /// 현재 칸의 스크롤·선택 상태를 갱신합니다. 떠나기 전에 호출하세요.
     public mutating func updateCurrent(scrollAnchorItemID: String?, selectedItemIDs: Set<String>) {
         entries[currentIndex].scrollAnchorItemID = scrollAnchorItemID
@@ -289,6 +307,9 @@ public struct BrowserNavigationHistory: Equatable, Sendable {
         entries.removeSubrange((currentIndex + 1)...)
         entries.append(NavigationHistoryEntry(path: normalized))
         currentIndex = entries.count - 1
+        if let favoritesEntryIndex, favoritesEntryIndex > currentIndex {
+            self.favoritesEntryIndex = nil
+        }
     }
 
     @discardableResult
