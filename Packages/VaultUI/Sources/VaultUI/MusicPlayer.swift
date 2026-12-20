@@ -107,7 +107,9 @@ public final class MusicPlayer {
     }
 
     func toggleShuffle() {
-        queue?.setShuffled(queue?.isShuffled != true)
+        // 한 줄로 쓰면 queue를 고치는 도중에 다시 읽게 되어 앱이 종료됩니다(동시 접근 검사).
+        let shuffled = queue?.isShuffled != true
+        queue?.setShuffled(shuffled)
     }
 
     func cycleRepeatMode() {

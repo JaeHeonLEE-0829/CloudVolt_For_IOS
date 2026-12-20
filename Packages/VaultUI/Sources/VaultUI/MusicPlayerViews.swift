@@ -63,15 +63,19 @@ struct NowPlayingView: View {
         return VStack(spacing: 4) {
             Slider(
                 value: Binding(get: { shown }, set: { scrubPosition = $0 }),
-                in: 0 ... max(player.duration, 1),
-                onEditingChanged: { editing in
-                    if !editing, let target = scrubPosition {
-                        player.seek(to: target)
-                        scrubPosition = nil
-                    }
-                }
+                in: 0 ... max(player.duration, 1)
             )
             .disabled(player.duration <= 0)
+            // 손을 뗐다는 알림에 기대면, 알림이 오지 않을 때 막대가 그 자리에 굳습니다.
+            // 값이 잠깐 멈추면 그 위치로 옮기고 막대를 다시 재생 위치에 맡깁니다.
+            .task(id: scrubPosition) {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled, let target = scrubPosition else {
+                    return
+                }
+                player.seek(to: target)
+                scrubPosition = nil
+            }
             .accessibilityLabel("재생 위치")
             .accessibilityValue(MediaViewModel.timeText(shown))
             HStack {
