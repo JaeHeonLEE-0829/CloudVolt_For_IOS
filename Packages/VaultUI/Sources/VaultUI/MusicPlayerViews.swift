@@ -7,7 +7,7 @@ struct NowPlayingView: View {
     @Bindable var player: MusicPlayer
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @State private var scrubPosition: Double?
+    @GestureState private var scrubPosition: Double?
     @State private var downloadLocation: String?
     @State private var downloadFailed = false
 
@@ -49,7 +49,7 @@ struct NowPlayingView: View {
             Text(player.title)
                 .font(.title2.bold())
                 .lineLimit(2)
-            Text(player.errorMessage ?? player.artist ?? " ")
+            Text(player.errorMessage ?? (player.isBusy ? "불러오는 중…" : player.artist ?? " "))
                 .font(.title3)
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
@@ -62,20 +62,13 @@ struct NowPlayingView: View {
         let shown = scrubPosition ?? player.position
         return VStack(spacing: 4) {
             Slider(
-                value: Binding(get: { shown }, set: { scrubPosition = $0 }),
+                // 손으로 누르고 끄는 것은 `scrubArea`가 받으므로 VoiceOver로 조절할 때만 불립니다.
+                value: Binding(get: { shown }, set: { player.seek(to: $0) }),
                 in: 0 ... max(player.duration, 1)
             )
             .disabled(player.duration <= 0)
-            // 손을 뗐다는 알림에 기대면, 알림이 오지 않을 때 막대가 그 자리에 굳습니다.
-            // 값이 잠깐 멈추면 그 위치로 옮기고 막대를 다시 재생 위치에 맡깁니다.
-            .task(id: scrubPosition) {
-                try? await Task.sleep(for: .milliseconds(250))
-                guard !Task.isCancelled, let target = scrubPosition else {
-                    return
-                }
-                player.seek(to: target)
-                scrubPosition = nil
-            }
+            .frame(height: 44)
+            .overlay { scrubArea }
             .accessibilityLabel("재생 위치")
             .accessibilityValue(MediaViewModel.timeText(shown))
             HStack {
@@ -89,13 +82,31 @@ struct NowPlayingView: View {
         }
     }
 
+    /// 막대 어디를 누르거나 끌어도 그 위치로 옮깁니다(동영상 막대와 같은 방식).
+    /// 끌다가 취소되면 `scrubPosition`이 저절로 비워져 막대가 굳지 않습니다.
+    private var scrubArea: some View {
+        GeometryReader { proxy in
+            let time = { (x: CGFloat) in min(max(x / max(proxy.size.width, 1), 0), 1) * player.duration }
+            Color.clear
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .updating($scrubPosition) { value, position, _ in position = time(value.location.x) }
+                        .onEnded { player.seek(to: time($0.location.x)) }
+                )
+        }
+        .allowsHitTesting(player.duration > 0)
+        .accessibilityHidden(true)
+    }
+
     private var controls: some View {
-        HStack {
+        let needsRetry = player.errorMessage != nil
+        return HStack {
             controlButton("이전 곡", systemImage: "backward.fill", size: 30) { player.previous() }
             Spacer()
             controlButton(
-                player.isPlaying ? "일시정지" : "재생",
-                systemImage: player.isPlaying ? "pause.fill" : "play.fill",
+                needsRetry ? "다시 시도" : player.isPlaying ? "일시정지" : "재생",
+                systemImage: needsRetry ? "arrow.clockwise" : player.isPlaying ? "pause.fill" : "play.fill",
                 size: 44
             ) { player.togglePlay() }
                 .keyboardShortcut(.space, modifiers: [])
@@ -201,9 +212,14 @@ struct MiniMusicBar: View {
                 .contentShape(Rectangle())
             }
             .accessibilityLabel("재생 화면 열기, \(player.title)")
+            if player.isBusy {
+                ProgressView()
+                    .accessibilityLabel("불러오는 중")
+            }
+            let needsRetry = player.errorMessage != nil
             barButton(
-                player.isPlaying ? "일시정지" : "재생",
-                systemImage: player.isPlaying ? "pause.fill" : "play.fill"
+                needsRetry ? "다시 시도" : player.isPlaying ? "일시정지" : "재생",
+                systemImage: needsRetry ? "arrow.clockwise" : player.isPlaying ? "pause.fill" : "play.fill"
             ) { player.togglePlay() }
             barButton("다음 곡", systemImage: "forward.fill") { player.next() }
             barButton("재생 끝내기", systemImage: "xmark") { player.stop() }

@@ -13,6 +13,9 @@ public final class MusicPlayer {
     private(set) var queue: MusicQueue?
     private(set) var isPlaying = false
     private(set) var isLoading = false
+    /// 재생 중에 다음 부분을 받느라 소리가 잠깐 멈춘 상태입니다.
+    private(set) var isBuffering = false
+    var isBusy: Bool { isLoading || isBuffering }
     private(set) var position: TimeInterval = 0
     private(set) var duration: TimeInterval = 0
     private(set) var title = ""
@@ -32,6 +35,9 @@ public final class MusicPlayer {
     private var pausedAt: Date?
     @ObservationIgnored
     private var observers: Set<AnyCancellable> = []
+    /// 불러오기가 이보다 오래 걸리면 멈춘 것으로 보고 다시 시도할 수 있게 오류로 바꿉니다.
+    @ObservationIgnored
+    var loadTimeout: Duration = .seconds(30)
 
     /// 멈춘 지 이만큼 지나면 앱이 잠들어 스트림이 끊겼을 수 있으므로 다시 엽니다.
     private static let streamLifetime: TimeInterval = 60
@@ -62,7 +68,8 @@ public final class MusicPlayer {
     }
 
     func togglePlay() {
-        if isPlaying {
+        // 오류가 난 뒤에는 누르면 항상 다시 시도합니다.
+        if isPlaying, errorMessage == nil {
             pause()
         } else {
             resume()
@@ -151,7 +158,7 @@ public final class MusicPlayer {
         errorMessage = nil
         isLoading = true
         updateNowPlaying()
-        loadTask = Task {
+        let task = Task {
             do {
                 guard let url = try await actions.streamURL(item) else {
                     throw MediaActionUserError(message: "이 파일을 재생하지 못했어요.")
@@ -178,6 +185,8 @@ public final class MusicPlayer {
                 }
             }
         }
+        loadTask = task
+        failIfStillLoading(task)
     }
 
     private struct Tags: Sendable {
@@ -228,6 +237,8 @@ public final class MusicPlayer {
 
     private func fail(_ error: Error) {
         isLoading = false
+        // 멈춰 두지 않으면 곡이 없는데도 '기다리는 중'으로 남습니다.
+        player.pause()
         player.replaceCurrentItem(with: nil)
         errorMessage = (error as? MediaActionUserError)?.message
             ?? "재생하지 못했어요. 연결을 확인하고 다시 눌러 주세요."
@@ -249,7 +260,10 @@ private extension MusicPlayer {
         // 전화나 이어폰 분리처럼 시스템이 멈춘 경우도 여기로 들어옵니다.
         player.publisher(for: \.timeControlStatus)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] status in self?.playbackChanged(isPlaying: status != .paused) }
+            .sink { [weak self] status in
+                self?.isBuffering = status == .waitingToPlayAtSpecifiedRate
+                self?.playbackChanged(isPlaying: status != .paused)
+            }
             .store(in: &observers)
         let center = NotificationCenter.default
         center.publisher(for: AVPlayerItem.didPlayToEndTimeNotification)
@@ -282,6 +296,18 @@ private extension MusicPlayer {
             Task { @MainActor in self?.advance(to: seconds) }
         }
         registerRemoteCommands()
+    }
+
+    func failIfStillLoading(_ task: Task<Void, Never>) {
+        let timeout = loadTimeout
+        Task { [weak self] in
+            try? await Task.sleep(for: timeout)
+            guard let self, isLoading, loadTask == task else {
+                return
+            }
+            task.cancel()
+            fail(MediaActionUserError(message: "불러오는 데 너무 오래 걸려요. 연결을 확인하고 다시 눌러 주세요."))
+        }
     }
 
     func playbackChanged(isPlaying playing: Bool) {
