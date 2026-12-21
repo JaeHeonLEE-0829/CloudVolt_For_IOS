@@ -7,6 +7,8 @@ import VaultCore
 /// AirPlay, 화면 속 화면(PiP)을 사진 앱과 같은 방식으로 다룹니다.
 struct VideoPlayerView: View {
     @Bindable var viewModel: MediaViewModel
+    /// 시스템 플레이어가 영상을 그리지 못하는 동영상을 대체 재생기로 넘길 수 있는지 여부입니다.
+    var allowsFallback: Bool = true
     @State private var streamPlayer = MediaStreamPlayer()
 
     var body: some View {
@@ -30,7 +32,11 @@ struct VideoPlayerView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .mediaStreamPlayback(viewModel: viewModel, streamPlayer: streamPlayer)
+        .mediaStreamPlayback(
+            viewModel: viewModel,
+            streamPlayer: streamPlayer,
+            allowsFallback: allowsFallback
+        )
     }
 }
 

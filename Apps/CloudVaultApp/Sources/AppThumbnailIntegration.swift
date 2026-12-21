@@ -79,11 +79,17 @@ extension AppServiceIntegration {
             if VideoThumbnailService.requiresFallback(fileName: item.name) {
                 return try await makeVLCPreview(for: item)
             }
-            return try await thumbnailService().makeThumbnail(
-                itemID: item.id,
-                fileName: item.name,
-                rendition: .largePreview
-            )
+            do {
+                return try await thumbnailService().makeThumbnail(
+                    itemID: item.id,
+                    fileName: item.name,
+                    rendition: .largePreview
+                )
+            } catch MediaThumbnailError.frameExtractionFailed {
+                // 확장자가 `.mp4`여도 AVFoundation이 영상 트랙을 그리지 못하는 파일(VP9, `hev1` HEVC 등)이
+                // 있습니다. 재생할 때처럼 VLCKit으로 대표 장면을 뽑습니다.
+                return try await makeVLCPreview(for: item)
+            }
         case .audio:
             return try await makeAudioArtwork(for: item)
         default:

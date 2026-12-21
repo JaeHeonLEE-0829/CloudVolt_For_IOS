@@ -1249,3 +1249,23 @@
 - 식별자는 요청마다 새로 만듭니다. 같은 것을 두 번 등록하면 앱이 꺼집니다.
 - 잠금 화면에 보이는 제목과 부제에는 파일 이름을 넣지 않습니다.
 - 중간에 끊긴 업로드는 그 파일의 처음부터 다시 올립니다(업로드 세션을 저장하지 않음).
+
+### 특정 MP4가 소리만 나오던 문제 (2026-12-21)
+
+- 증상: `.mp4`인데 재생은 되고 소리도 나지만 화면에 QuickTime 오디오 아이콘만
+  보이는 파일이 있었습니다. 같은 `.mp4`라도 정상 재생되는 파일도 있었습니다.
+- 원인: 재생 엔진을 확장자만으로 골랐습니다(`MediaPlaybackRouter`).
+  `.mp4`/`.mov`/`.m4v`는 항상 `AVPlayer`로 보냈는데, 파일 안의 영상 코덱이
+  AVFoundation에 없으면(VP9·AV1·10비트 H.264, `hev1`로 표시된 HEVC,
+  MPEG-4 Part 2 등) AVKit은 그 파일을 오디오로 보고 소리만 재생합니다.
+- 수정: 재생 전에 `SystemVideoProbe`가 `AVURLAsset`의 트랙 정보
+  (`isPlayable`·`isDecodable`·`naturalSize`)를 읽어 `SystemVideoCapability`로
+  판정하고, 영상을 그릴 수 없으면 `MediaViewModel`에 기록해 VLCKit 화면으로
+  넘깁니다. 판정 결과는 항목 ID별로 기억해 다시 열 때는 바로 VLC로 엽니다.
+  대표 장면 썸네일도 AVFoundation이 프레임을 못 뽑으면 VLCKit으로 뽑습니다.
+- 함정: `AVAsset`의 `isPlayable`만 보면 안 됩니다. 영상 트랙이 없거나
+  트랙별 `isPlayable`·`isDecodable`·크기가 0이면 영상을 그리지 못합니다.
+  판정을 읽지 못한 경우(취소·연결 오류)는 기존처럼 시스템 플레이어로 엽니다.
+- 테스트: 코덱별로 만든 작은 `.mp4`(H.264, VP9, `hev1` HEVC, MPEG-4 Part 2)를
+  `Packages/VaultUI/Tests/VaultUITests/Fixtures`에 두고 시뮬레이터에서
+  `SystemVideoProbe`를 검증합니다.

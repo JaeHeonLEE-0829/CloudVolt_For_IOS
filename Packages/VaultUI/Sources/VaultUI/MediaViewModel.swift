@@ -64,6 +64,10 @@ public final class MediaViewModel {
     public private(set) var pdfData: Data?
     /// 현재 항목의 스트리밍 URL입니다. 목에서는 `nil`입니다.
     public private(set) var currentStreamURL: URL?
+    /// 시스템 플레이어가 영상 트랙을 그리지 못해 대체 재생기로 여는 동영상 항목 ID입니다.
+    ///
+    /// 한 번 판별한 항목은 기억해 두어, 다시 열 때 판별을 건너뛰고 바로 대체 재생기로 엽니다.
+    public private(set) var fallbackItemIDs: Set<String> = []
     /// 현재 사진의 썸네일/미리보기 데이터입니다.
     public private(set) var currentThumbnailData: Data?
     /// 선택 가능한 자막 트랙입니다. 비어 있으면 "없음"만 보여줍니다.
@@ -487,6 +491,23 @@ public final class MediaViewModel {
             isPlaying = false
             saveResume()
         }
+    }
+
+    /// 이 동영상이 시스템 플레이어로는 영상이 나오지 않아 대체 재생기로 열어야 하는지 여부입니다.
+    ///
+    /// 확장자가 `.mp4`여도 영상 코덱이 시스템 디코더에 없으면 소리만 나오므로,
+    /// 뷰가 실제 재생 전에 판별해 이 값을 기록합니다.
+    public func requiresFallbackPlayback(for item: VaultBrowserItem) -> Bool {
+        item.kind == .video && fallbackItemIDs.contains(item.id)
+    }
+
+    /// 시스템 플레이어가 이 동영상의 영상 트랙을 그리지 못한다고 알려 왔을 때 기록합니다.
+    /// 동영상 항목이 아니거나 지금 목록에 없으면 기록하지 않습니다.
+    public func useFallbackPlayback(for itemID: String) {
+        guard let item = items.first(where: { $0.id == itemID }), item.kind == .video else {
+            return
+        }
+        fallbackItemIDs.insert(itemID)
     }
 
     /// 플레이어가 스트림을 열지 못했을 때 뷰가 호출합니다. 재생을 멈추고

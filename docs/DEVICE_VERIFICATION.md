@@ -60,5 +60,6 @@
 - 사진 썸네일은 원본(48MB 이하)을 내려받아 만듭니다. 사진 많은 폴더 첫 열람 시 데이터 사용량이 큽니다.
 - 7z/RAR/XZ 해제는 미지원입니다.
 - MKV/AVI/WMV/FLV/WEBM은 VLCKit으로 재생합니다. 화면 속 화면(PiP), AirPlay 영상, 백그라운드 재생, 대표 장면 썸네일은 지원하지 않습니다.
+- 확장자가 `.mp4`/`.mov`/`.m4v`여도 영상 코덱이 AVFoundation에 없으면(VP9·AV1·10비트 H.264, `hev1`로 표시된 HEVC, MPEG-4 Part 2 등) 소리만 나오고 화면에는 오디오 아이콘만 보입니다. CloudVault는 재생 전에 자산의 영상 트랙 정보를 확인해 이런 파일을 VLCKit으로 넘기고, 대표 장면 썸네일도 VLCKit으로 만듭니다. VLC 화면의 제한(PiP, AirPlay 영상 등)은 위와 같습니다.
 - MEGA에서 가져오기는 PC 버전 전용입니다.
 - 설치 경로는 AltStore에서 SideStore로 바꿨습니다. SideStore 소스는 v0.2.2부터 릴리즈에 붙습니다. 무료 Apple ID는 앱 ID가 7일에 10개로 제한되며, 앱 확장도 하나씩 차지하는지 확인이 필요합니다.

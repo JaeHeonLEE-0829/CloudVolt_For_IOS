@@ -26,7 +26,12 @@ import SwiftUI
 
         /// 스트리밍 URL로 플레이어를 만들고 길이와 이어보기 위치를 맞춥니다.
         /// URL이 `nil`이면 이전 플레이어만 정리합니다.
-        func prepare(url: URL?, viewModel: MediaViewModel) async {
+        ///
+        /// 동영상인데 AVFoundation이 영상 트랙을 그리지 못하면(확장자가 `.mp4`여도
+        /// 안의 코덱이 시스템 디코더에 없는 경우) 소리만 나오고 화면에는 오디오
+        /// 아이콘만 나옵니다. 그때는 플레이어를 만들지 않고 대체 재생기(VLC)로
+        /// 넘기도록 뷰 모델에 기록합니다.
+        func prepare(url: URL?, viewModel: MediaViewModel, allowsFallback: Bool) async {
             teardown()
             guard let url else {
                 return
@@ -34,6 +39,14 @@ import SwiftUI
             let currentGeneration = generation
             boundViewModel = viewModel
             Self.activatePlaybackAudioSession()
+            guard let needsFallback = await recordFallbackIfNeeded(
+                url: url,
+                viewModel: viewModel,
+                allowsFallback: allowsFallback,
+                generation: currentGeneration
+            ), !needsFallback else {
+                return
+            }
             let newPlayer = AVPlayer(url: url)
             player = newPlayer
             timeObserver = newPlayer.addPeriodicTimeObserver(
@@ -45,23 +58,12 @@ import SwiftUI
                     self?.playerDidAdvance(to: seconds, generation: currentGeneration)
                 }
             }
-            do {
-                let duration = try await newPlayer.currentItem?.asset.load(.duration)
-                guard currentGeneration == generation else {
-                    return
-                }
-                if let duration, duration.isNumeric {
-                    viewModel.duration = duration.seconds
-                }
-            } catch {
-                guard currentGeneration == generation, !(error is CancellationError) else {
-                    return
-                }
-                let nsError = error as NSError
-                viewModel.reportPlaybackFailure(
-                    errorDomain: nsError.domain,
-                    errorCode: nsError.code
-                )
+            let loaded = await loadDuration(
+                of: newPlayer.currentItem,
+                viewModel: viewModel,
+                generation: currentGeneration
+            )
+            guard loaded else {
                 return
             }
             if viewModel.position > 0 {
@@ -73,6 +75,35 @@ import SwiftUI
             if viewModel.isPlaying {
                 newPlayer.play()
                 newPlayer.rate = Float(viewModel.effectiveRate)
+            }
+        }
+
+        /// 항목에서 길이를 읽어 뷰 모델에 알립니다. 읽지 못하면 오류를 보고합니다.
+        /// 준비하는 사이에 항목이 바뀌거나 취소됐으면 `false`입니다.
+        private func loadDuration(
+            of item: AVPlayerItem?,
+            viewModel: MediaViewModel,
+            generation: Int
+        ) async -> Bool {
+            do {
+                let duration = try await item?.asset.load(.duration)
+                guard generation == self.generation else {
+                    return false
+                }
+                if let duration, duration.isNumeric {
+                    viewModel.duration = duration.seconds
+                }
+                return true
+            } catch {
+                guard generation == self.generation, !(error is CancellationError) else {
+                    return false
+                }
+                let nsError = error as NSError
+                viewModel.reportPlaybackFailure(
+                    errorDomain: nsError.domain,
+                    errorCode: nsError.code
+                )
+                return false
             }
         }
 
@@ -137,6 +168,31 @@ import SwiftUI
             boundViewModel?.syncPlaybackPosition(seconds)
         }
 
+        /// AVFoundation이 이 주소의 영상 트랙을 그릴 수 없다고 답하면 대체 재생기로
+        /// 넘기도록 뷰 모델에 기록하고 `true`를 돌려줍니다.
+        ///
+        /// 준비하는 사이에 다른 항목으로 넘어갔거나 취소됐으면 `nil`입니다.
+        /// 판단하지 못했거나 시스템 플레이어로 그릴 수 있으면 `false`입니다.
+        private func recordFallbackIfNeeded(
+            url: URL,
+            viewModel: MediaViewModel,
+            allowsFallback: Bool,
+            generation: Int
+        ) async -> Bool? {
+            guard allowsFallback, viewModel.currentItem?.kind == .video else {
+                return false
+            }
+            let capability = await SystemVideoProbe.capability(of: url)
+            guard generation == self.generation, !Task.isCancelled else {
+                return nil
+            }
+            guard let capability, !capability.canRenderVideo, let itemID = viewModel.currentItem?.id else {
+                return false
+            }
+            viewModel.useFallbackPlayback(for: itemID)
+            return true
+        }
+
         /// 무음 스위치가 켜져 있어도 소리가 나도록 재생 세션으로 바꿉니다.
         private static func activatePlaybackAudioSession() {
             #if os(iOS)
@@ -151,7 +207,8 @@ import SwiftUI
         /// 뷰 모델의 스트리밍 URL·재생 상태 변화를 실제 플레이어에 연결합니다.
         func mediaStreamPlayback(
             viewModel: MediaViewModel,
-            streamPlayer: MediaStreamPlayer
+            streamPlayer: MediaStreamPlayer,
+            allowsFallback: Bool = true
         ) -> some View {
             task(id: viewModel.currentStreamURL) {
                 // 기본 앱처럼 열면 바로 재생합니다.
@@ -160,7 +217,8 @@ import SwiftUI
                 }
                 await streamPlayer.prepare(
                     url: viewModel.currentStreamURL,
-                    viewModel: viewModel
+                    viewModel: viewModel,
+                    allowsFallback: allowsFallback
                 )
             }
             .onChange(of: viewModel.isPlaying) { _, isPlaying in

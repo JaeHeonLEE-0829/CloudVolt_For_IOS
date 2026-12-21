@@ -26,6 +26,9 @@ let package = Package(
         .testTarget(
             name: "VaultUITests",
             dependencies: ["DriveClient", "VaultUI", "VaultCore"],
+            resources: [
+                .copy("Fixtures"),
+            ],
             swiftSettings: [
                 .enableExperimentalFeature("StrictConcurrency"),
             ]

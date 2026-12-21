@@ -51,12 +51,13 @@ struct PhotoGalleryView: View {
             }
             .ignoresSafeArea()
             if item.kind == .video, item.id == viewModel.gallery.currentID {
-                // 옆에 자막 파일이 있는 동영상은 바깥 자막을 읽을 수 있는 VLC 화면으로 엽니다.
-                if fallbackVideoPlayer.supports(item) || !viewModel.externalSubtitles(for: item).isEmpty {
+                // 옆에 자막 파일이 있거나 시스템 플레이어가 영상 트랙을 그리지 못하는 동영상은
+                // 바깥 자막과 모든 코덱을 읽을 수 있는 VLC 화면으로 엽니다.
+                if fallbackVideoPlayer.handles(item, viewModel: viewModel) || !viewModel.externalSubtitles(for: item).isEmpty {
                     fallbackVideoPlayer.content(viewModel)
                         .ignoresSafeArea()
                 } else {
-                    VideoPlayerView(viewModel: viewModel)
+                    VideoPlayerView(viewModel: viewModel, allowsFallback: fallbackVideoPlayer.isAvailable)
                         .ignoresSafeArea()
                 }
             }

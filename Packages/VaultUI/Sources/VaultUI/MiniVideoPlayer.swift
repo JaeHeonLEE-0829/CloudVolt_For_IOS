@@ -32,10 +32,10 @@ struct MiniVideoPlayer: View {
         let width: CGFloat = horizontalSizeClass == .regular ? 360 : 240
         return ZStack(alignment: .top) {
             Color.black
-            if fallbackVideoPlayer.supports(item) || !viewModel.externalSubtitles(for: item).isEmpty {
+            if fallbackVideoPlayer.handles(item, viewModel: viewModel) || !viewModel.externalSubtitles(for: item).isEmpty {
                 fallbackVideoPlayer.content(viewModel)
             } else {
-                VideoPlayerView(viewModel: viewModel)
+                VideoPlayerView(viewModel: viewModel, allowsFallback: fallbackVideoPlayer.isAvailable)
             }
             // 플레이어 대신 손길을 받아, 누르면 키우고 끌면 옮깁니다.
             Color.clear
