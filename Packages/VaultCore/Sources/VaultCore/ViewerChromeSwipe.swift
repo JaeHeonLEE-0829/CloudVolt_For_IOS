@@ -1,4 +1,16 @@
-import Foundation
+/// 화면 위의 한 점이나 손가락이 움직인 거리입니다(단위 pt, 화면 좌표).
+///
+/// `VaultCore`는 Apple 전용 `CoreGraphics` 없이 모든 플랫폼에서 시험되므로
+/// `CGPoint` 대신 이 값을 씁니다. 화면 계층이 `CGPoint`에서 바꿔 넘깁니다.
+public struct ViewerChromeSwipePoint: Equatable, Sendable {
+    public var x: Double
+    public var y: Double
+
+    public init(x: Double, y: Double) {
+        self.x = x
+        self.y = y
+    }
+}
 
 /// 미디어 뷰어 위쪽 막대(닫기·파일명·툴바)를 손가락으로 쓸어 숨기거나 보이는 동작입니다.
 ///
@@ -14,19 +26,19 @@ public enum ViewerChromeSwipe: Equatable, Sendable {
     case none
 
     /// 위쪽 막대 영역에 더 여유를 주는 높이(pt)입니다(내비게이션 막대 높이 포함).
-    public static let barAllowance: CGFloat = 64
+    public static let barAllowance: Double = 64
     /// 쓸었다고 인정할 최소 세로 이동 거리(pt)입니다.
-    public static let minimumDistance: CGFloat = 24
+    public static let minimumDistance: Double = 24
     /// 세로 쓸기로 보려면 가로 이동보다 이만큼 커야 합니다.
-    public static let verticalDominance: CGFloat = 1.5
+    public static let verticalDominance: Double = 1.5
 
     /// 안전 영역 위쪽 높이에 막대 높이를 더한 손잡이 영역 높이입니다.
-    public static func topZoneHeight(safeAreaTop: CGFloat) -> CGFloat {
+    public static func topZoneHeight(safeAreaTop: Double) -> Double {
         max(0, safeAreaTop) + barAllowance
     }
 
     /// 화면 맨 위에서 시작한 손길인지 여부입니다(좌표는 화면 기준, y가 아래로 증가).
-    public static func isInTopZone(start: CGPoint, safeAreaTop: CGFloat) -> Bool {
+    public static func isInTopZone(start: ViewerChromeSwipePoint, safeAreaTop: Double) -> Bool {
         start.y >= 0 && start.y <= topZoneHeight(safeAreaTop: safeAreaTop)
     }
 
@@ -40,9 +52,9 @@ public enum ViewerChromeSwipe: Equatable, Sendable {
     ///   - isZoomed: 사진을 확대해 보고 있는지 여부입니다.
     /// - Returns: `.hide`, `.show` 또는 바꾸지 않을 때 `.none`입니다.
     public static func action(
-        start: CGPoint,
-        translation: CGPoint,
-        safeAreaTop: CGFloat,
+        start: ViewerChromeSwipePoint,
+        translation: ViewerChromeSwipePoint,
+        safeAreaTop: Double,
         isChromeHidden: Bool,
         isZoomed: Bool = false
     ) -> ViewerChromeSwipe {

@@ -53,7 +53,10 @@ public final class PlayerGestures: NSObject, UIGestureRecognizerDelegate {
         // 100pt 넘게 쓸어야 닫고, 왼쪽 40pt 안에서 시작한 것만 가장자리로 칩니다.
         let closeDistance: CGFloat = 100
         let edgeWidth: CGFloat = 40
-        let inTopZone = ViewerChromeSwipe.isInTopZone(start: start, safeAreaTop: safeAreaTop)
+        let inTopZone = ViewerChromeSwipe.isInTopZone(
+            start: ViewerChromeSwipePoint(x: Double(start.x), y: Double(start.y)),
+            safeAreaTop: Double(safeAreaTop)
+        )
         let isDownward = !inTopZone
             && translation.y > closeDistance
             && translation.y > abs(translation.x) * 1.5

@@ -78,10 +78,11 @@ struct ChromeSwipeGestureView: UIViewRepresentable {
                 let location = recognizer.location(in: window)
                 startPoint = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
             case .ended, .cancelled:
+                let translation = recognizer.translation(in: window)
                 let action = ViewerChromeSwipe.action(
-                    start: startPoint,
-                    translation: recognizer.translation(in: window),
-                    safeAreaTop: window.safeAreaInsets.top,
+                    start: ViewerChromeSwipePoint(x: Double(startPoint.x), y: Double(startPoint.y)),
+                    translation: ViewerChromeSwipePoint(x: Double(translation.x), y: Double(translation.y)),
+                    safeAreaTop: Double(window.safeAreaInsets.top),
                     isChromeHidden: isChromeHidden,
                     isZoomed: isZoomed
                 )
@@ -99,7 +100,10 @@ struct ChromeSwipeGestureView: UIViewRepresentable {
                 return false
             }
             let point = touch.location(in: window)
-            return ViewerChromeSwipe.isInTopZone(start: point, safeAreaTop: window.safeAreaInsets.top)
+            return ViewerChromeSwipe.isInTopZone(
+                start: ViewerChromeSwipePoint(x: Double(point.x), y: Double(point.y)),
+                safeAreaTop: Double(window.safeAreaInsets.top)
+            )
         }
 
         /// 지금 상태에서 의미 있는 방향(보이면 위로, 숨겼으면 아래로)의 세로 쓸기만 시작합니다.
