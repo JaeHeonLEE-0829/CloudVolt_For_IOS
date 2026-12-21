@@ -75,6 +75,21 @@ enum AppServiceError: Error, LocalizedError {
     }
 }
 
+/// Drive API 요청에 함께 쓰는 HTTP 세션입니다.
+///
+/// `URLSession.shared`는 iOS에서 호스트당 연결이 4개로 묶여, 1MB 블록을 8개까지
+/// 미리 받는 동영상 스트리밍과 8구간 병렬 내려받기가 줄을 섭니다. 연결 한도를
+/// 넓혀 주고, 응답은 디스크 캐시에 남기지 않습니다.
+enum DriveHTTPSession {
+    static let shared: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.httpMaximumConnectionsPerHost = 8
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: configuration)
+    }()
+}
+
 /// 공유 Keychain·Drive·VaultMedia·구독 알림·복호화 백업을 앱 루트와
 /// 화면 경계(`SetupActions`·`BrowserActions`·`SafetyActions`·
 /// `PlaybackCacheSettingsActions`)에 연결하는 통합 지점입니다.
@@ -142,6 +157,7 @@ final class AppServiceIntegration {
                 vaultFolderName: VaultCoreModule.defaultVaultFolderName
             ),
             tokenProvider: KeychainOAuthTokenStore(configuration: configuration),
+            transport: URLSessionDriveHTTPTransport(session: DriveHTTPSession.shared),
             onFailure: { AppActivityLog.logDriveFailure($0) }
         )
     }

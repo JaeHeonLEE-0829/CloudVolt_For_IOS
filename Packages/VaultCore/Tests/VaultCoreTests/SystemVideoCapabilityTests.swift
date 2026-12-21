@@ -18,7 +18,7 @@ final class SystemVideoCapabilityTests: XCTestCase {
     }
 
     func testUnsupportedCodecTrackCannotRenderVideo() {
-        // VP9·AV1·`hev1` HEVC·MPEG-4 Part 2 처럼 시스템 디코더에 없는 트랙입니다.
+        // VP9·AV1·`hev1` HEVC 처럼 시스템 디코더에 없는 트랙입니다.
         let capability = SystemVideoCapability(
             assetIsPlayable: false,
             videoTracks: [track(playable: false, decodable: false)]

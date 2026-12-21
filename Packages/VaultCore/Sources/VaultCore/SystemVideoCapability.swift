@@ -29,7 +29,8 @@ public struct SystemVideoTrackInfo: Equatable, Sendable {
 /// 시스템 플레이어(AVPlayer)가 한 동영상 파일의 영상을 그릴 수 있는지 판정할 때 쓰는 값입니다.
 ///
 /// 확장자가 `.mp4`여도 파일 안의 영상 코덱이 시스템 디코더에 없으면(VP9·AV1·10비트 H.264,
-/// `hev1`로 표시된 HEVC, MPEG-4 Part 2 등) 소리만 나오고 화면에는 오디오 아이콘만 보입니다.
+/// `hev1`로 표시된 HEVC 등) 소리만 나오고 화면에는 오디오 아이콘만 보입니다.
+/// 어떤 코덱을 재생할 수 있는지는 기기·OS의 AVFoundation이 답한 값으로 판정합니다.
 /// 그래서 재생 엔진은 확장자만 믿지 않고 자산의 트랙 정보로 이 값(`canRenderVideo`)을
 /// 만든 뒤 시스템 플레이어와 대체 재생기(VLCKit) 중 하나를 고릅니다.
 public struct SystemVideoCapability: Equatable, Sendable {

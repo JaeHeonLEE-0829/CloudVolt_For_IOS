@@ -1256,8 +1256,8 @@
   보이는 파일이 있었습니다. 같은 `.mp4`라도 정상 재생되는 파일도 있었습니다.
 - 원인: 재생 엔진을 확장자만으로 골랐습니다(`MediaPlaybackRouter`).
   `.mp4`/`.mov`/`.m4v`는 항상 `AVPlayer`로 보냈는데, 파일 안의 영상 코덱이
-  AVFoundation에 없으면(VP9·AV1·10비트 H.264, `hev1`로 표시된 HEVC,
-  MPEG-4 Part 2 등) AVKit은 그 파일을 오디오로 보고 소리만 재생합니다.
+  기기의 AVFoundation에 없으면(VP9·AV1·10비트 H.264, `hev1`로 표시된 HEVC 등)
+  AVKit은 그 파일을 오디오로 보고 소리만 재생합니다.
 - 수정: 재생 전에 `SystemVideoProbe`가 `AVURLAsset`의 트랙 정보
   (`isPlayable`·`isDecodable`·`naturalSize`)를 읽어 `SystemVideoCapability`로
   판정하고, 영상을 그릴 수 없으면 `MediaViewModel`에 기록해 VLCKit 화면으로
@@ -1266,6 +1266,46 @@
 - 함정: `AVAsset`의 `isPlayable`만 보면 안 됩니다. 영상 트랙이 없거나
   트랙별 `isPlayable`·`isDecodable`·크기가 0이면 영상을 그리지 못합니다.
   판정을 읽지 못한 경우(취소·연결 오류)는 기존처럼 시스템 플레이어로 엽니다.
-- 테스트: 코덱별로 만든 작은 `.mp4`(H.264, VP9, `hev1` HEVC, MPEG-4 Part 2)를
+- 테스트: 코덱별로 만든 작은 `.mp4`(H.264, VP9, `hev1` HEVC)를
   `Packages/VaultUI/Tests/VaultUITests/Fixtures`에 두고 시뮬레이터에서
-  `SystemVideoProbe`를 검증합니다.
+  `SystemVideoProbe`를 검증합니다. MPEG-4 Part 2(`mp4v`)는 시뮬레이터의
+  AVFoundation이 재생 가능으로 답해 표본에서 뺐습니다 — 어떤 코덱을 재생할 수
+  있는지는 기기·OS의 AVFoundation 답을 따릅니다.
+
+### 마이너 확장자 재생 버퍼링 조사 (2026-12-21)
+
+- 계기: `.mov` 재생이 버퍼링된다는 보고. 확장자(`mov` 등)별 캐시 결함인지,
+  큰 파일·비트레이트 문제인지 조사했습니다.
+- 결론: **확장자별 캐시·라우팅 결함은 없습니다.** `.mov`는 `.mp4`와 같은
+  경로(`MediaPlaybackRouter` → AVFoundation → `LoopbackStreamServer` →
+  `ReadAheadMediaDataProvider` → `BlockCachingMediaDataProvider`)를 탑니다.
+  확장자로 갈리는 곳은 재생 엔진(MP4/MOV/M4V=AVPlayer, MKV/AVI 등=VLCKit)
+  뿐이고, 블록 캐시 키(`itemID#blockIndex`)·프록시·Range 처리에는 확장자가
+  들어가지 않습니다.
+- 대신 스트리밍 계층의 공통 한계가 큰 동영상을 느리게 만들고 있었습니다.
+  1. 미리 받기 폭이 1MB 블록 4개(4MB)뿐이었습니다. Drive는 요청마다 첫 응답에
+     1초 넘게 걸려(내려받기 8구간 병렬 처리 주석 참고), 1MB 요청 4~5개가
+     동시에 나가는 이 구조는 초당 2~3MB 안팎이 한도로 추정됩니다. 아이폰
+     카메라 `.mov`(4K HEVC, 초당 5~8MB)는 이 한도에 걸립니다. → 8블록(8MB)으로
+     넓혔습니다.
+  2. `prefetch`가 "바로 앞 블록이 캐시에 있을 때만" 시작돼, 시크·첫 재생 직후
+     첫 1MB를 받은 뒤에야 미리 받기가 시작되었습니다. → 1MB 이상 스트리밍
+     읽기는 앞 블록이 없어도 미리 받기를 시작합니다(작은 탐침 요청·목차 읽기는
+     기존처럼 건너뜀).
+  3. `readPlainRange`와 `prepareForThumbnail`이 걸친 블록을 하나씩 차례로
+     기다렸습니다. 여러 블록에 걸친 읽기(시크 직후, 대표 장면 추출)가 블록 수만큼
+     왕복을 기다렸습니다. → 요청 범위의 블록을 동시에 받습니다.
+  4. Drive 클라이언트가 `URLSession.shared`를 써서 iOS 호스트당 연결 한도(4개)에
+     묶여 있었습니다. → `DriveHTTPSession`(연결 한도 8, 디스크 응답 캐시 없음)을
+     만들어 Drive 클라이언트에 넣었습니다.
+- 주의: `.mov`도 `.mp4`처럼 첫 열기·시크 직후 파일 끝의 목차(moov)를 읽기 때문에,
+  목차가 파일 끝에 있는 큰 `.mov`는 목차가 앞에 있는 `faststart` `.mp4`보다 첫
+  재생까지 오래 걸립니다. 이는 캐시 버그가 아니라 컨테이너 구조 차이입니다.
+- 아직 연결하지 않은 것: 설정 화면의 **재생 캐시 저장소(`PlaybackCacheStore`,
+  10GB·1일)** 는 재생 스트리밍과 연결돼 있지 않습니다. 지금은 앱 메모리의 64MB
+  블록 캐시만 있어 앱을 다시 켜거나 오래된 블록이 밀려나면 다시 내려받습니다.
+  "한 번 본 영상은 다시 버퍼링 없이" 같은 디스크 캐시는 별도 설계·검증이
+  필요해 이번 수정에 넣지 않았습니다.
+- 테스트: `ReadAheadMediaDataProviderTests`에 블록 크기 읽기의 즉시 미리 받기,
+  시크 직후 미리 받기, 작은 탐침 요청은 미리 받지 않음, 여러 블록 동시 읽기,
+  썸네일 준비 동시 받기 검사를 추가했습니다.

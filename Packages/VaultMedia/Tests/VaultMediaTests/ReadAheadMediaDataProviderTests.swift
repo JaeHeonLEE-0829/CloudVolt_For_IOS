@@ -76,4 +76,79 @@ final class ReadAheadMediaDataProviderTests: XCTestCase {
         let reads = await base.readRanges
         XCTAssertEqual(reads.map(\.lowerBound).sorted(), [0, mib, 5 * mib])
     }
+
+    // MARK: - 큰 파일 스트리밍 개선 (2026-12-21)
+
+    func testBlockSizedStreamingReadStartsReadAheadWithoutPreviousBlock() async throws {
+        let base = GatedProvider(fileSize: 12 * mib)
+        let provider = ReadAheadMediaDataProvider(cache: BlockCachingMediaDataProvider(base: base))
+        let aheadBlocks = Int(ReadAheadMediaDataProvider.readAheadByteCount / mib) + 1
+        // 앞 블록이 하나도 없는 첫 1MB 스트리밍 읽기가 블록들을 함께 받아야 합니다.
+        await base.setGate(Swift.min(aheadBlocks, 6))
+
+        let data = try await provider.readPlainRange(itemID: "item", range: 0 ..< mib)
+        XCTAssertEqual(data.count, Int(mib))
+        let reads = await base.readRanges
+        XCTAssertEqual(
+            reads.map(\.lowerBound).sorted(),
+            (0 ..< Int64(aheadBlocks)).map { $0 * mib }
+        )
+    }
+
+    func testReadAfterSeekPrefetchesAheadWithoutPreviousBlock() async throws {
+        let base = GatedProvider(fileSize: 16 * mib)
+        let provider = ReadAheadMediaDataProvider(cache: BlockCachingMediaDataProvider(base: base))
+        // 시크 직후처럼 블록 9를 읽은 적이 없이 블록 10부터 읽습니다.
+        await base.setGate(4)
+
+        let data = try await provider.readPlainRange(itemID: "item", range: 10 * mib ..< 11 * mib)
+        XCTAssertEqual(data.count, Int(mib))
+        let reads = await base.readRanges
+        let aheadBlocks = Int(ReadAheadMediaDataProvider.readAheadByteCount / mib) + 1
+        let expectedEnd = Swift.min(Int64(16), 11 + Int64(aheadBlocks) - 1)
+        XCTAssertEqual(
+            reads.map(\.lowerBound).sorted(),
+            (10 ..< expectedEnd).map { $0 * mib }
+        )
+    }
+
+    func testSmallProbeReadDoesNotStartReadAhead() async throws {
+        let base = GatedProvider(fileSize: 12 * mib)
+        let provider = ReadAheadMediaDataProvider(cache: BlockCachingMediaDataProvider(base: base))
+
+        // `bytes=0-1` 같은 작은 탐침 요청은 목차를 먼저 받도록 미리 받기를 시작하지 않습니다.
+        _ = try await provider.readPlainRange(itemID: "item", range: 0 ..< 2)
+        _ = try await provider.readPlainRange(itemID: "item", range: 11 * mib ..< 11 * mib + 64)
+        try await Task.sleep(nanoseconds: 100_000_000)
+
+        let reads = await base.readRanges
+        XCTAssertEqual(reads.map(\.lowerBound).sorted(), [0, 11 * mib])
+    }
+
+    func testMultiBlockReadFetchesBlocksConcurrently() async throws {
+        let base = GatedProvider(fileSize: 10 * mib)
+        let cache = BlockCachingMediaDataProvider(base: base)
+        // 블록 2·3·4가 함께 도착해야 응답합니다. 차례로 읽으면 여기서 멈춥니다.
+        await base.setGate(3)
+
+        let data = try await cache.readPlainRange(itemID: "item", range: 2 * mib ..< 5 * mib)
+        XCTAssertEqual(data.count, Int(3 * mib))
+        XCTAssertEqual(data[data.startIndex], 2)
+        XCTAssertEqual(data[data.startIndex + Int(mib)], 3)
+        XCTAssertEqual(data[data.startIndex + Int(2 * mib)], 4)
+        let reads = await base.readRanges
+        XCTAssertEqual(reads.map(\.lowerBound).sorted(), [2 * mib, 3 * mib, 4 * mib])
+    }
+
+    func testPrepareForThumbnailFetchesInitialBlocksConcurrently() async throws {
+        let base = GatedProvider(fileSize: 10 * mib)
+        let cache = BlockCachingMediaDataProvider(base: base)
+        // HEAD 두 블록과 TAIL 한 블록이 함께 도착해야 응답합니다.
+        await base.setGate(3)
+
+        let size = try await cache.prepareForThumbnail(itemID: "item")
+        XCTAssertEqual(size, 10 * mib)
+        let reads = await base.readRanges
+        XCTAssertEqual(reads.map(\.lowerBound).sorted(), [0, mib, 9 * mib])
+    }
 }

@@ -27,9 +27,11 @@ final class SystemVideoProbeTests: XCTestCase {
     }
 
     func testUnsupportedVideoCodecsCannotRenderVideo() async throws {
-        // VP9, `hev1`로 표시된 HEVC, MPEG-4 Part 2는 AVFoundation이 소리만 재생하고
+        // VP9와 `hev1`로 표시된 HEVC는 AVFoundation이 소리만 재생하고
         // 화면에는 오디오 아이콘을 보여 줍니다. 모두 대체 재생기로 넘어가야 합니다.
-        for name in ["vp9", "hev1", "mp4v"] {
+        // (MPEG-4 Part 2는 시뮬레이터의 AVFoundation이 재생 가능으로 답해 넣지 않습니다.
+        //  코덱 지원은 기기·OS의 AVFoundation 답을 따릅니다.)
+        for name in ["vp9", "hev1"] {
             let url = try fixtureURL(name)
             let capability = await SystemVideoProbe.capability(of: url)
             let probed = try XCTUnwrap(capability, name)
