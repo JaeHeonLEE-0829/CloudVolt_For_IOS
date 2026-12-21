@@ -71,7 +71,27 @@ public final class MediaViewModel {
     /// PDF 뷰어 데이터입니다.
     public private(set) var pdfData: Data?
     /// 현재 항목의 스트리밍 URL입니다. 목에서는 `nil`입니다.
-    public private(set) var currentStreamURL: URL?
+    ///
+    /// 주소가 바뀌면(화질 변경·다시 불러오기) 재생 세대를 올려 이전 플레이어의 콜백을 무효화합니다.
+    public private(set) var currentStreamURL: URL? {
+        didSet {
+            if oldValue != currentStreamURL {
+                playbackSession.renew()
+            }
+        }
+    }
+
+    /// 재생 세션 세대입니다. 항목이 바뀌거나 스트림·세션을 다시 묶을 때마다 세대가 올라
+    /// 이전 플레이어·PiP 콜백이 지금 뷰 모델 상태를 건드리지 못하게 합니다.
+    public private(set) var playbackSession = PlaybackSessionGuard()
+    /// 사용자 요청이나 자동 자가 복구로 플레이어를 완전히 다시 묶은 횟수입니다.
+    public private(set) var recoveryCount = 0
+    /// 자동 자가 복구(위치 재동기화 포함)가 일어난 횟수입니다.
+    public private(set) var selfHealCount = 0
+    /// 마지막으로 복구한 이유입니다.
+    public private(set) var lastRecoveryReason: PlaybackRecoveryReason?
+    /// 복구가 일어났을 때 잠깐 보여 줄 안내 문구입니다.
+    public private(set) var recoveryNotice: String?
     /// 지금 재생 중인 화질입니다. 유효한 경량 사본이 있으면 기본으로 그 사본을 고릅니다.
     public internal(set) var quality: PlaybackQuality = .original
     /// 지금 항목에서 고를 수 있는 화질입니다. 원본은 항상 들어가고 유효한 사본 화질만 더합니다.
@@ -132,6 +152,7 @@ public final class MediaViewModel {
             self.preferences.endBehavior = saved.endBehavior
             self.preferences.scaleMode = saved.scaleMode
             self.preferences.subtitleSize = saved.subtitleSize
+            self.preferences.pipSafeMode = saved.pipSafeMode
         }
         // 파일별로 기억한 화질과 폴더별 화질 정책을 되살립니다.
         let storedPolicy = defaults?.data(forKey: Self.qualityPolicyKey)
@@ -298,6 +319,12 @@ public final class MediaViewModel {
         availableQualities = [.original]
         companionItems = [:]
         qualitiesLoadedItemID = nil
+        // 항목이 바뀌었거나 뷰어가 닫혔으니 이전 세션의 플레이어·PiP·시간 콜백을 모두 무효로 만듭니다.
+        if let currentItemID = currentItem?.id {
+            playbackSession.begin(itemID: currentItemID)
+        } else {
+            playbackSession.invalidate()
+        }
     }
 
     /// 길이를 알게 된 시점에 이어보기 위치를 적용합니다.
@@ -546,6 +573,144 @@ public final class MediaViewModel {
         }
     }
 
+    /// 지금 유효한 재생 세션 토큰입니다.
+    public var playbackToken: PlaybackSessionToken? {
+        playbackSession.currentToken
+    }
+
+    /// 현재 세션 토큰이 맞을 때만 플레이어 위치를 반영합니다.
+    ///
+    /// 항목을 넘긴 뒤 도착한 이전 플레이어의 시간·PiP 복귀 값은 `false`로 거절됩니다.
+    @discardableResult
+    public func syncPlaybackPosition(_ seconds: TimeInterval, token: PlaybackSessionToken) -> Bool {
+        guard playbackSession.isCurrent(token) else {
+            return false
+        }
+        syncPlaybackPosition(seconds)
+        return true
+    }
+
+    /// 현재 세션 토큰이 맞을 때만 플레이어의 재생 여부를 반영합니다.
+    @discardableResult
+    public func syncPlaybackState(isPlaying: Bool, token: PlaybackSessionToken) -> Bool {
+        guard playbackSession.isCurrent(token) else {
+            return false
+        }
+        syncPlaybackState(isPlaying: isPlaying)
+        return true
+    }
+
+    /// 플레이어가 읽은 길이를 현재 세션일 때만 반영합니다.
+    @discardableResult
+    public func reportDuration(_ seconds: TimeInterval, token: PlaybackSessionToken) -> Bool {
+        guard playbackSession.isCurrent(token), seconds.isFinite, seconds > 0 else {
+            return false
+        }
+        duration = seconds
+        return true
+    }
+
+    /// 플레이어가 스트림을 열지 못했을 때 현재 세션일 때만 오류를 알립니다.
+    @discardableResult
+    public func reportPlaybackFailure(
+        errorDomain: String,
+        errorCode: Int,
+        token: PlaybackSessionToken
+    ) -> Bool {
+        guard playbackSession.isCurrent(token) else {
+            return false
+        }
+        reportPlaybackFailure(errorDomain: errorDomain, errorCode: errorCode)
+        return true
+    }
+
+    /// 대체 재생기로 넘겨야 한다는 판단을 현재 세션일 때만 기록합니다.
+    @discardableResult
+    public func useFallbackPlayback(for itemID: String, token: PlaybackSessionToken) -> Bool {
+        guard playbackSession.isCurrent(token, itemID: itemID) else {
+            return false
+        }
+        useFallbackPlayback(for: itemID)
+        return true
+    }
+
+    // MARK: - 플랜 B: 재생 문제 복구
+
+    /// 사용자용 "재생 문제 복구 (재동기화)"입니다.
+    ///
+    /// 현재 항목과 재생 위치·재생 여부는 그대로 두고, 재생 세대를 새로 열어 플레이어와 PiP 세션을
+    /// 완전히 새로 묶습니다. 이전 플레이어·PiP의 늦은 콜백은 모두 무효가 되고, 뷰는 새 세대를 보고
+    /// `AVPlayerLayer`에 플레이어를 다시 연결합니다. 스트림 주소가 비어 있으면 다시 불러옵니다.
+    @discardableResult
+    public func recoverPlayback(reason: PlaybackRecoveryReason = .userRequested) -> PlaybackSessionToken? {
+        guard isPlayable else {
+            return nil
+        }
+        clampCurrentPosition()
+        recoveryCount += 1
+        if reason != .userRequested {
+            selfHealCount += 1
+        }
+        lastRecoveryReason = reason
+        recoveryNotice = reason == .userRequested ? "재생을 다시 맞췄어요" : "재생 문제를 자동으로 복구했어요"
+        let token = playbackSession.renew()
+        if currentStreamURL == nil {
+            Task { [weak self] in
+                await self?.loadCurrentContent()
+            }
+        }
+        return token
+    }
+
+    /// 가벼운 자가 복구: 잘못된 재생을 멈추고 신뢰하는 위치로 다시 맞춥니다(플레이어 재생성 없음).
+    @discardableResult
+    public func resyncPlayback(
+        to position: TimeInterval,
+        reason: PlaybackRecoveryReason,
+        token: PlaybackSessionToken
+    ) -> Bool {
+        guard playbackSession.isCurrent(token), isPlayable else {
+            return false
+        }
+        let target = PlaybackHealthEvaluator.clampedPosition(position, duration: duration)
+        self.position = target
+        selfHealCount += 1
+        lastRecoveryReason = reason
+        recoveryNotice = "재생 위치를 다시 맞췄어요"
+        return true
+    }
+
+    /// 자가 복구 판정이 플레이어를 완전히 새로 묶기로 하면 부릅니다(세대 갱신 + 뷰 재바인딩).
+    @discardableResult
+    public func rebindPlayback(
+        reason: PlaybackRecoveryReason,
+        token: PlaybackSessionToken
+    ) -> PlaybackSessionToken? {
+        guard playbackSession.isCurrent(token), isPlayable else {
+            return nil
+        }
+        return recoverPlayback(reason: reason)
+    }
+
+    /// PiP 안전 모드에서 PiP가 끝난 뒤 플레이어를 깨끗하게 다시 묶기 위해 새 세대만 엽니다.
+    @discardableResult
+    public func renewPlaybackSessionForSafeMode() -> PlaybackSessionToken? {
+        guard isPlayable else {
+            return nil
+        }
+        clampCurrentPosition()
+        return playbackSession.renew()
+    }
+
+    /// 복구 안내 문구를 닫습니다.
+    public func dismissRecoveryNotice() {
+        recoveryNotice = nil
+    }
+
+    private func clampCurrentPosition() {
+        position = PlaybackHealthEvaluator.clampedPosition(position, duration: duration)
+    }
+
     /// 끝까지 재생했을 때 설정에 따라 멈추거나, 되풀이하거나, 폴더의 다음 동영상으로 넘어갑니다.
     private func playbackDidEnd() {
         let behavior = currentItem?.kind == .video ? preferences.endBehavior : .stop
@@ -615,6 +780,14 @@ public final class MediaViewModel {
     /// 동영상을 화면에 맞추는 방법을 고릅니다.
     public func setScaleMode(_ mode: VideoScaleMode) {
         preferences.scaleMode = mode
+        savePreferences()
+    }
+
+    /// 화면 속 화면(PiP) 안전 모드를 켜고 끕니다.
+    ///
+    /// 자동 PiP와 주기적 외부 재생 추적을 끄고, PiP가 끝날 때마다 플레이어를 깨끗하게 다시 묶습니다.
+    public func setPiPSafeMode(_ enabled: Bool) {
+        preferences.pipSafeMode = enabled
         savePreferences()
     }
 

@@ -40,7 +40,7 @@ struct PhotoGalleryView: View {
                     fallbackVideoPlayer.content(viewModel)
                         .ignoresSafeArea()
                 } else {
-                    VideoPlayerView(viewModel: viewModel, allowsFallback: fallbackVideoPlayer.isAvailable)
+                    VideoPlayerView(viewModel: viewModel, itemID: item.id, allowsFallback: fallbackVideoPlayer.isAvailable)
                         .ignoresSafeArea()
                 }
             }

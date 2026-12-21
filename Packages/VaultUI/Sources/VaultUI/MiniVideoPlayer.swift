@@ -35,7 +35,7 @@ struct MiniVideoPlayer: View {
             if fallbackVideoPlayer.handles(item, viewModel: viewModel) || !viewModel.externalSubtitles(for: item).isEmpty {
                 fallbackVideoPlayer.content(viewModel)
             } else {
-                VideoPlayerView(viewModel: viewModel, allowsFallback: fallbackVideoPlayer.isAvailable)
+                VideoPlayerView(viewModel: viewModel, itemID: item.id, allowsFallback: fallbackVideoPlayer.isAvailable)
             }
             // 플레이어 대신 손길을 받아, 누르면 키우고 끌면 옮깁니다.
             Color.clear

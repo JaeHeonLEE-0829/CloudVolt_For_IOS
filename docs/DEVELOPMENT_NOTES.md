@@ -1715,3 +1715,95 @@
   VaultUI(UIKit/SwiftUI·AVKit)와 VaultUITests는 Linux에서 구문 검사만 가능해 macOS Release 아카이브
   빌드와 실기기 테스트로 확인합니다.
 - 버전 1.0.13(빌드 104).
+
+### PiP 반복 버그·자가 복구(플랜 B)·백그라운드 재생/검은 화면 수정 (1.0.14, 2026-12-22)
+
+- 실기기(1.0.13) 보고:
+  ① PiP가 한두 번은 괜찮지만 세 번 이상 이어 가면(가끔 두 번 만에) 다른 영상이 재생되거나
+  타임라인이 엉뚱하게 어긋납니다.
+  ② 앱을 백그라운드로 보내도 동영상 재생(소리)이 이어지지 않습니다.
+  ③ 시청 중 백그라운드로 보냈다가 돌아오면 소리는 들리는데 화면이 검게 남습니다.
+  추가 요청: 개선 뒤 생길 후속 버그까지 막고, 예기치 못한 AVKit/iOS 버그를 피할 플랜 B까지.
+- **원인 분석** (`VideoPictureInPicture`·`MediaViews+Players`·`MediaStreamPlayer`·`MediaViewModel`·`MediaViews+Gallery`·`MiniVideoPlayer`·`VideoPlayerLayerView`):
+  - **PiP 반복 뒤 다른 영상·어긋난 타임라인**: 1.0.13은 콜백을 콜백을 보낸 항목·플레이어·세션 세대와
+    대조하지 않았습니다. `MediaStreamPlayer`의 `generation`은 인스턴스마다 별개라, 갤러리를 넘겨
+    이전 영상의 `VideoPlayerView`(플레이어·PiP)가 내려가고 새 영상의 `VideoPlayerView`가 올라오는
+    사이에 두 인스턴스가 같은 `MediaViewModel`에 동시에 붙어 있었습니다.
+    - 이전 영상의 0.5초 시간 관찰(`syncPlaybackPosition`)·길이(`duration = …`)·재생 여부
+      (`syncPlaybackState`)가 새 영상의 `position`/`duration`/`isPlaying`을 덮어썼고, 그 값이 새
+      플레이어의 시크 위치가 되어 타임라인이 튀었습니다.
+    - 이전 영상 PiP의 `restoreUserInterfaceForPictureInPictureStop`은 `viewModel.isPlayable`만 보고
+      (새 영상도 재생 가능) `true`를 돌려줘 새 화면을 되돌린 채 이전 플레이어 시간을 새 영상에 썼고,
+      불려 있던 `AVPictureInPictureController`가 같은 `VideoPictureInPicture` 인스턴스의 단일
+      `handle(event)`로 늦은 willStop/didStop을 보내 새 세션의 `isActive`·`observesExternalPlayback`을
+      흔들었습니다.
+    - `MediaViewModel.playbackDidEnd()`가 직전 위치 값으로 다음 영상(`.playNext`)이나 끝으로
+      넘기면서 "다른 영상이 재생"되는 경로도 열려 있었습니다.
+    - `attach`가 새 컨트롤러를 만들 때 이전 컨트롤러를 끊지 않고 `delegate`를 닮아 둔 채 교체했고,
+      연속 누르기에서 `startPictureInPicture()` 요청이 겹칠 수 있었습니다.
+  - **백그라운드 재생 소실**: 1.0.12에서 `AVPlayerViewController`를 버리고 `AVPlayerLayer`로 직접 그리면서
+    `AVPlayer.audiovisualBackgroundPlaybackPolicy`를 설정하지 않았습니다(기본 `.automatic`). Apple 문서대로
+    영상을 표시하는 플레이어는 백그라운드에서 자동 일시정지되므로, `.continuesIfPossible`과 백그라운드에서
+    레이어 분리가 필요했습니다. `AVAudioSession` `.playback`/`.moviePlayback`, `UIBackgroundModes` `audio`는
+    이미 `project.yml`과 `MediaStreamPlayer`에 있었습니다.
+  - **복귀 뒤 검은 화면(소리만)**: 배경에서 `AVPlayerLayer`의 영상 표면이 회수되거나 플레이어가 분리된 뒤
+    앞으로 나와도 `playerLayer.player`를 다시 붙이는 경로가 없었습니다(화질 변경 등으로 플레이어가 바뀔 때만
+    `updateUIView`가 다시 붙였음).
+- **수정 — 세대(itemID + generation) 가드(Defense-in-depth)**:
+  - `VaultCore/PlaybackSessionCore.swift`(신규)에 `PlaybackSessionToken`·`PlaybackSessionGuard`·
+    `PlaybackHealthEvaluator`·`PictureInPictureSession`·`VideoSurfaceState`를 추가했습니다(Linux 단위 시험 대상).
+  - `MediaViewModel`이 `playbackSession`을 관리하고 항목이 바뀌거나(`open`·`next`·`previous`·`goTo`·`close`)
+    스트림 주소가 바뀌면(화질 변경·다시 불러오기) 새 세대를 엽니다. `syncPlaybackPosition`·`syncPlaybackState`·
+    `reportDuration`·`reportPlaybackFailure`·`useFallbackPlayback`의 토큰 판 `…(token:)`를 추가하고,
+    기존 무토큰 API는 기존 호출자(목 시험·VLC)용으로 남겨 두었습니다.
+  - `MediaStreamPlayer`는 항목 ID·세션 토큰·스트림 주소(`boundItemID`/`boundToken`/`boundURL`)에 묶이고,
+    0.5초 시간 관찰·길이 알림·시크·재생 상태·PiP 복귀 콜백마다 토큰과 실제 `AVPlayerItem.asset` 주소를
+    대조합니다. 묶이지 않은 플레이어는 다음 콜백에서 소리를 멈추고 해제됩니다. 재생 세대나 주소가 바뀌면
+    `mediaStreamPlayback`의 `.task(id: PlaybackStreamBinding(url:generation:))`이 다시 돌아 새 플레이어를
+    만듭니다.
+  - `VideoPictureInPicture`는 컨트롤러를 붙일 때마다 `PictureInPictureSession` 세대를 올리고, 옵저버가
+    세대를 들고 와 세대가 다르면 시작·종료·복귀 알림을 모두 무시합니다. 레이어·플레이어가 바뀌면 이전
+    컨트롤러의 delegate를 먼저 끊습니다. 연속 누르기에서 시작 요청이 겹치지 않고(`toggle()`이
+    `.cancelPendingStart`를 돌려주고 AVKit이 늦게 시작하면 didStart 직후 멈춤), 이전 항목의 PiP 복귀는
+    `streamPlayer.isBound(to:)`가 거절합니다.
+  - `VideoPlayerView`는 `itemID`를 받아 뷰가 다른 항목으로 재사용되면 PiP 세션을 끊고, 앱 화면의
+    영상 페이지(`PhotoGalleryView`)·작은 화면(`MiniVideoPlayer`) 모두 해당 항목 ID를 넘깁니다.
+    한 번에 현재 항목 세션의 플레이어·PiP만 살아 있게 되어 인접/이전 페이지가 소리나 시간을 건드리지 못합니다.
+- **수정 — 자가 복구(플랜 B)**:
+  - `PlaybackHealthEvaluator.evaluateBinding`: 이전 세대·항목 불일치는 즉시 해제(`.releaseStale`),
+    플레이어 자산 주소나 스트림 주소가 다르면 현재 항목·위치로 재바인딩(`.rebind`).
+  - `evaluateTimeline`: `NaN`·무한·음수(`.invalidTime`), 길이를 0.25초 넘게 벗어남(`.outOfRangeTime`),
+    PiP 복귀 직후 마지막 동기화 위치에서 `경과 시간 × 배속 + 3초` 넘게 뛴 경우(`.restoreJump`)를 잡아
+    잘못된 재생을 즉시 멈추고(pause) 신뢰 위치로 시크·재개하거나 플레이어를 새로 묶습니다. 오래 PiP를 켜 둔
+    정상 진행은 경과 시간으로 허용해 오탐하지 않습니다.
+  - 자가 복구 횟수·이유·안내(`selfHealCount`·`recoveryCount`·`lastRecoveryReason`·`recoveryNotice`)를
+    `MediaViewModel`에 두고, 복구 순간 화면 위에 2.5초 안내 캡슐을 띄웁니다.
+  - **사용자용 플랜 B**: 재생 설정 시트와 PiP 중 중앙 영역에 **"재생 문제 복구 (재동기화)"** 단추를
+    추가했습니다. `MediaViewModel.recoverPlayback()`이 현재 항목·위치·재생 여부를 유지한 채 세대를 새로 열어
+    플레이어·PiP를 완전히 새로 묶고(주소가 비었으면 다시 불러옴), `recoveryCount` 변화를 본 뷰가
+    `AVPlayerLayer`에 플레이어를 다시 붙입니다. 재생 설정 시트의 **"PiP 안전 모드"** 토글
+    (`PlaybackPreferences.pipSafeMode`, 기본 꺼짐)은 자동 PiP(`canStartPictureInPictureAutomaticallyFromInline`)와
+    주기적 외부 재생 추적을 끄고 PiP가 끝날 때마다 위치를 맞춘 뒤 깨끗한 플레이어로 다시 묶습니다.
+- **수정 — 백그라운드 재생 복구·검은 화면 방지**:
+  - `MediaStreamPlayer`가 새 `AVPlayer`마다 `audiovisualBackgroundPlaybackPolicy = .continuesIfPossible`을
+    설정하고, 재생 준비와 레이어 재연결 때 `AVAudioSession`을 `.playback`/`.moviePlayback`으로 활성화합니다
+    (`UIBackgroundModes: [processing, audio]` 확인).
+  - `SystemVideoPlayer.Coordinator`가 `VideoSurfaceState`로 배경·포그라운드·PiP를 관리합니다:
+    `didEnterBackground`에서 PiP가 떠 있지 않으면 `playerLayer.player = nil`로 떼어 내 오디오만 계속 재생,
+    `willEnterForeground`/`didBecomeActive`에서 `playerLayer.player`를 다시 붙이고 레이아웃을 갱신,
+    `didBecomeActive`에서 상태와 다르게 비어 있는 레이어도 다시 붙입니다. PiP가 활성(`willStart`·`didStart`)이면
+    레이어를 떼지 않고, 배경 알림이 먼저 와 떼어 둔 뒤 자동 PiP가 시작되면 `willStart`에서 레이어를 다시 붙입니다.
+    배경 중 PiP가 끝나면 다시 떼고, 복구 요청은 상태와 무관하게 레이어와 PiP 연결을 새로 맞춥니다.
+- **시험**:
+  - `VaultCoreTests/PlaybackSessionCoreTests`: 세대 토큰 거절, 바인딩·타임라인 자가 점검(무효 시간·범위 이탈·
+    복귀 점프·긴 배경 진행·배속), PiP 5회 반복·연속 토글·이전 세대 콜백 무시·항목 전환 뒤 이전 세션 격리(3회 반복),
+    5회 PiP 사이클 외부 틱 시뮬레이션, 영상 표면 배경↔복귀·PiP 중 배경/복귀·자동 PiP 순서·복구 재연결·
+    플레이어 교체, `PlaybackPreferences.pipSafeMode` 왕복·예전 저장값 호환까지 16개 시험.
+  - `VaultUITests/MediaViewModelPiPTests`: 이전 항목 토큰 콜백 거절, `recoverPlayback()` 세대 갱신·상태 유지,
+    자가 재동기화 보정·재바인딩 토큰 검증, PiP 안전 모드 저장·복원 (4개).
+- 검증: `VaultCore` 312개(신규 16 포함)·`VaultMedia` 69개 테스트 통과(Linux Swift 6.0.3), 변경 파일
+  `swiftc -parse` 통과, `swiftformat --lint .` 0/335, `swiftlint lint --strict --no-cache` 위반 0.
+  VaultUI(UIKit/SwiftUI·AVKit)·VaultUITests는 Linux에서 구문 검사만 가능하므로 macOS 빌드
+  (`release-ipa.yml`)와 실기기로 확인합니다. 실기기에서 확인할 것: PiP 3회 이상 반복·연속 토글·항목 전환 뒤
+  PiP, 백그라운드 오디오 지속, 복귀 뒤 검은 화면 해소, "재생 문제 복구"·"PiP 안전 모드" 동작.
+- 버전 1.0.14(빌드 105).

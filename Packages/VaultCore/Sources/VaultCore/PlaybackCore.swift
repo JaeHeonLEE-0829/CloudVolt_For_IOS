@@ -126,6 +126,9 @@ public struct PlaybackPreferences: Codable, Equatable, Sendable {
     public var endBehavior: PlaybackEndBehavior
     public var scaleMode: VideoScaleMode
     public var subtitleSize: SubtitleSize
+    /// 화면 속 화면(PiP) 안전 모드입니다. 자동 PiP와 주기적 외부 재생 추적을 끄고,
+    /// PiP가 끝나면 플레이어를 깨끗하게 다시 묶어 어지러운 AVKit 상태를 남기지 않습니다.
+    public var pipSafeMode: Bool
 
     public init(
         rate: Double = 1,
@@ -133,7 +136,8 @@ public struct PlaybackPreferences: Codable, Equatable, Sendable {
         audioTrackID: String? = nil,
         endBehavior: PlaybackEndBehavior = .stop,
         scaleMode: VideoScaleMode = .fit,
-        subtitleSize: SubtitleSize = .normal
+        subtitleSize: SubtitleSize = .normal,
+        pipSafeMode: Bool = false
     ) {
         self.rate = Self.snappedRate(rate)
         self.subtitleTrackID = subtitleTrackID
@@ -141,6 +145,7 @@ public struct PlaybackPreferences: Codable, Equatable, Sendable {
         self.endBehavior = endBehavior
         self.scaleMode = scaleMode
         self.subtitleSize = subtitleSize
+        self.pipSafeMode = pipSafeMode
     }
 
     /// 지원 목록 중 가장 가까운 속도로 맞춥니다. 동률이면 느린 쪽을 고릅니다.
@@ -165,6 +170,7 @@ public struct PlaybackPreferences: Codable, Equatable, Sendable {
         case endBehavior
         case scaleMode
         case subtitleSize
+        case pipSafeMode
     }
 
     public init(from decoder: Decoder) throws {
@@ -177,6 +183,7 @@ public struct PlaybackPreferences: Codable, Equatable, Sendable {
         endBehavior = try container.decodeIfPresent(PlaybackEndBehavior.self, forKey: .endBehavior) ?? .stop
         scaleMode = try container.decodeIfPresent(VideoScaleMode.self, forKey: .scaleMode) ?? .fit
         subtitleSize = try container.decodeIfPresent(SubtitleSize.self, forKey: .subtitleSize) ?? .normal
+        pipSafeMode = try container.decodeIfPresent(Bool.self, forKey: .pipSafeMode) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -187,6 +194,7 @@ public struct PlaybackPreferences: Codable, Equatable, Sendable {
         try container.encode(endBehavior, forKey: .endBehavior)
         try container.encode(scaleMode, forKey: .scaleMode)
         try container.encode(subtitleSize, forKey: .subtitleSize)
+        try container.encode(pipSafeMode, forKey: .pipSafeMode)
     }
 }
 

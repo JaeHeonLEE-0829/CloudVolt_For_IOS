@@ -56,14 +56,28 @@ struct VideoPlayerControls: View {
     private var playbackButtons: some View {
         if pictureInPicture.isActive {
             // PiP 창이 영상을 가져가는 동안 인라인 화면은 비므로, 어디서 재생 중인지 알려 줍니다.
-            Label("화면 속 화면에서 재생 중", systemImage: "pip.enter")
-                .font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 18)
-                .padding(.vertical, 12)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
-                .shadow(color: .black.opacity(0.28), radius: 14, y: 5)
-                .allowsHitTesting(false)
+            VStack(spacing: 12) {
+                Label("화면 속 화면에서 재생 중", systemImage: "pip.enter")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 12)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
+                    .shadow(color: .black.opacity(0.28), radius: 14, y: 5)
+                    .allowsHitTesting(false)
+                // PiP 중 영상이 바뀌거나 시간이 어긋날 때 바로 누를 수 있는 플랜 B 복구 단추입니다.
+                Button {
+                    _ = viewModel.recoverPlayback(reason: .userRequested)
+                } label: {
+                    Label("재생 문제 복구", systemImage: "arrow.clockwise")
+                        .font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
+                }
+                .accessibilityLabel("재생 문제 복구 (재동기화)")
+            }
         } else {
             HStack(spacing: 34) {
                 skipButton("10초 뒤로", systemImage: "gobackward.10", seconds: -10)
