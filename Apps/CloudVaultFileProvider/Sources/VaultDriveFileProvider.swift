@@ -298,12 +298,12 @@ extension VaultDriveFileProvider {
                 continue
             }
             let changesFolder = oldParentID != targetParentID
-            let encryptedCompanionName: String? = if pair.toName == pair.fromName {
-                nil
-            } else {
-                try crypt.encryptName(pair.toName.precomposedStringWithCanonicalMapping)
-            }
             do {
+                let encryptedCompanionName: String? = if pair.toName == pair.fromName {
+                    nil
+                } else {
+                    try crypt.encryptName(pair.toName.precomposedStringWithCanonicalMapping)
+                }
                 _ = try await drive.updateMetadata(
                     fileID: companion.id,
                     name: encryptedCompanionName,
