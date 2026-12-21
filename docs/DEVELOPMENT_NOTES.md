@@ -1473,3 +1473,39 @@
   `swiftformat --lint .` 0/330, `swiftlint lint --strict --no-cache` 위반 0.
   VaultUI(UIKit/SwiftUI) 부분은 Linux에서 구문 검사만 가능해 macOS CI·Release 아카이브
   빌드로 확인합니다.
+
+### 상단 막대 꺼내기 쓸어내리기 영역을 화면 위쪽 절반으로 확대 (1.0.9, 2026-12-21)
+
+- 실기기(1.0.8) 보고: 상단 바를 숨긴 뒤 다시 꺼내려고 화면 맨 위 끝에서 아래로 쓸면
+  iOS 시스템 알림 센터가 함께 내려왔습니다(`IMG_0709.jpg`). 원인은 숨긴 막대를 꺼내는
+  시작 영역이 화면 맨 위 가장자리 132pt 안팎에 묶여 있어, 사용자가 상태 표시줄을 건드려야
+  했던 것입니다.
+- `VaultCore/ViewerChromeSwipe`의 숨긴 막대 꺼내기 영역을 **화면 위쪽 절반**(화면 높이의 0.5)으로
+  넓히고, 맨 위쪽은 시스템 상태 표시줄·알림 센터 가장자리와 겹치지 않도록 비워 둡니다.
+  - 위쪽 경계 `showZoneTopEdge(safeAreaTop:) = max(안전 영역 위쪽, 24pt)`: 세로 화면에서는
+    상태 표시줄·다이나믹 아일랜드 아래(안전 영역 위쪽, 예: 59~62pt)에서 시작해야 하고,
+    가로처럼 안전 영역 위쪽이 0이면 맨 위 24pt를 비웁니다.
+  - 아래쪽 경계 `showZoneBottomEdge(safeAreaTop:screenHeight:) = max(화면 높이 × 0.5, 위쪽 경계)`:
+    화면 중앙 위쪽 아무 데서나 아래로 쓸면 꺼냅니다. 화면 높이를 모르면(0 이하) 예전
+    가장자리 기준(max(안전 영역 + 64, 132))으로 되돌아갑니다.
+  - 보이는 막대를 위로 쓸어 숨기는 영역(`topZoneHeight`)은 기존 그대로(세로 123pt·가로 96pt)입니다.
+  - 사진 확대 중(`isZoomed`)에는 기존처럼 사진 이동에 양보합니다.
+- `ChromeSwipeGesture`(`ViewerChromeSwipeView.swift`)는 창 높이를 함께 넘기고, 손을 댄 순간의
+  막대 상태(`startedChromeHidden`)와 확대 상태를 기억해 쓸기 도중 상태가 바뀌어도 시작할 때의
+  의도대로 판정합니다.
+- `PlayerGestures.closes`는 `isChromeHidden`·화면 높이를 함께 받아, **바가 숨겨져 있을 때
+  화면 위쪽 절반에서 시작한 아래 쓸기는 동영상 닫기 대신 상단 바 꺼내기(.show)에 양보**합니다.
+  바가 보일 때는 기존처럼 위쪽 막대 영역 밖의 아래 쓸기로 닫습니다. 숨겨진 상태에서도
+  화면 아래쪽 절반의 아래 쓸기와 왼쪽 가장자리 옆 쓸어 닫기는 그대로 동작합니다.
+  `PlayerGestures`도 쓸기 시작 순간의 막대 상태를 기억해, 같은 손길에서 `.show`가 먼저
+  반영되어도 동영상이 닫히지 않게 합니다. `SystemVideoPlayer`·`VLCTouchSurface`가
+  `viewModel.hidesChrome`을 전달합니다.
+- 테스트: `ViewerChromeSwipeTests` 9개(보이는 막대·방향·최소 거리·확대·시작 방향),
+  `ViewerChromeSwipeShowZoneTests` 5개(세로/가로 위쪽 절반 경계, 상태 표시줄 제외, 낮은 절반 제외,
+  화면 높이 미상 폴백, 100pt 넘는 아래 쓸기도 `.show`), `ViewerChromeSwipeGestureTests`
+  (코디네이터의 위쪽 절반 시작점·상태별 영역), `MediaViewModelPlaybackTests`에 숨긴 상태
+  동영상 닫기 분기 검사 추가.
+- 검증: `VaultCore` 292개 테스트 통과(Linux Swift 6.0.3), 변경 파일 `swiftc -parse` 통과,
+  `swiftformat --lint .` 0/330, `swiftlint lint --strict --no-cache` 위반 0.
+  VaultUI(UIKit/SwiftUI)와 VaultUITests는 Linux에서 구문 검사만 가능해 macOS CI·Release
+  아카이브 빌드로 확인합니다.

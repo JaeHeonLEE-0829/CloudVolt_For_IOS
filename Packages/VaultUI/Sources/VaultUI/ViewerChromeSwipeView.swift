@@ -51,11 +51,16 @@ struct ChromeSwipeGesture: UIGestureRecognizerRepresentable {
         var isZoomed = false
 
         private var startPoint = CGPoint.zero
+        /// 손을 댄 순간의 막대 상태입니다. 쓸기가 끝나기 전에 다른 동작으로 상태가 바뀌어도
+        /// 시작할 때의 의도대로 판정합니다.
+        private var startedChromeHidden = false
+        private var startedZoomed = false
 
         /// 창 좌표로 잰 시작점이 지금 상태에서 받을 수 있는 위쪽 영역 안인지 봅니다.
         static func accepts(
             point: CGPoint,
             safeAreaTop: CGFloat,
+            screenHeight: CGFloat,
             isChromeHidden: Bool,
             isEnabled: Bool = true,
             isZoomed: Bool = false
@@ -66,6 +71,7 @@ struct ChromeSwipeGesture: UIGestureRecognizerRepresentable {
             return ViewerChromeSwipe.acceptsStart(
                 start: ViewerChromeSwipePoint(x: Double(point.x), y: Double(point.y)),
                 safeAreaTop: Double(safeAreaTop),
+                screenHeight: Double(screenHeight),
                 isChromeHidden: isChromeHidden
             )
         }
@@ -95,16 +101,21 @@ struct ChromeSwipeGesture: UIGestureRecognizerRepresentable {
                 let translation = recognizer.translation(in: nil)
                 let location = recognizer.location(in: nil)
                 startPoint = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
+                startedChromeHidden = isChromeHidden
+                startedZoomed = isZoomed
                 return nil
             case .ended, .cancelled:
                 let translation = recognizer.translation(in: nil)
-                let safeAreaTop = recognizer.view?.window?.safeAreaInsets.top ?? 0
+                let window = recognizer.view?.window
+                let safeAreaTop = window?.safeAreaInsets.top ?? 0
+                let screenHeight = window?.bounds.height ?? 0
                 let action = ViewerChromeSwipe.action(
                     start: ViewerChromeSwipePoint(x: Double(startPoint.x), y: Double(startPoint.y)),
                     translation: ViewerChromeSwipePoint(x: Double(translation.x), y: Double(translation.y)),
                     safeAreaTop: Double(safeAreaTop),
-                    isChromeHidden: isChromeHidden,
-                    isZoomed: isZoomed
+                    screenHeight: Double(screenHeight),
+                    isChromeHidden: startedChromeHidden,
+                    isZoomed: startedZoomed
                 )
                 return action == .none ? nil : action
             default:
@@ -112,7 +123,8 @@ struct ChromeSwipeGesture: UIGestureRecognizerRepresentable {
             }
         }
 
-        /// 화면 맨 위 영역에서 시작한 손길만 받습니다. 확대 중이거나 꺼져 있으면 받지 않습니다.
+        /// 화면 위쪽 영역에서 시작한 손길만 받습니다. 확대 중이거나 꺼져 있으면 받지 않습니다.
+        /// 숨긴 막대는 상태 표시줄 아래 ~ 화면 위쪽 절반 어디에서든 아래로 쓸어 꺼냅니다.
         func gestureRecognizer(_: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             guard let window = touch.view?.window ?? touch.window else {
                 return false
@@ -120,6 +132,7 @@ struct ChromeSwipeGesture: UIGestureRecognizerRepresentable {
             return Self.accepts(
                 point: touch.location(in: window),
                 safeAreaTop: window.safeAreaInsets.top,
+                screenHeight: window.bounds.height,
                 isChromeHidden: isChromeHidden,
                 isEnabled: isEnabled,
                 isZoomed: isZoomed

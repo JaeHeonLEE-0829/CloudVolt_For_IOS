@@ -14,8 +14,14 @@ public final class PlayerGestures: NSObject, UIGestureRecognizerDelegate {
     public var onHoldChanged: (Bool) -> Void = { _ in }
     /// 두 손가락으로 벌린 배율과, 손을 뗐는지 여부입니다.
     public var onPinch: (_ scale: Double, _ ended: Bool) -> Void = { _, _ in }
+    /// 지금 위쪽 막대가 숨겨져 있는지 여부입니다. 숨겨져 있으면 화면 위쪽 절반에서 시작한
+    /// 아래 쓸기는 동영상을 닫지 않고 위쪽 막대를 다시 꺼내는 데 씁니다.
+    public var isChromeHidden = false
 
     private var panStart = CGPoint.zero
+    /// 쓸기 시작 순간의 막대 상태입니다. 위쪽 막대를 꺼내는 동작이 같은 쓸기 안에서
+    /// 먼저 반영되어도 시작할 때의 의도대로 판정합니다.
+    private var panStartedWithChromeHidden = false
 
     override public init() {
         super.init()
@@ -45,19 +51,28 @@ public final class PlayerGestures: NSObject, UIGestureRecognizerDelegate {
     /// 쓸어 낸 거리로 닫을지 판단합니다. 시험할 수 있게 따로 둡니다.
     ///
     /// 화면 맨 위 영역에서 시작한 아래로 쓸기는 위쪽 막대를 다시 꺼내는 데 쓰므로 닫지 않습니다.
+    /// 바가 숨겨져 있을 때는 그 영역이 화면 위쪽 절반(상태 표시줄 아래)으로 넓어져,
+    /// 그 안에서 시작한 아래 쓸기는 `.show`에 양보하고 닫지 않습니다. 바가 보일 때는
+    /// 기존처럼 위쪽 막대 영역 밖에서 시작한 아래 쓸기로 닫습니다.
     public nonisolated static func closes(
         start: CGPoint,
         translation: CGPoint,
-        safeAreaTop: CGFloat = 0
+        safeAreaTop: CGFloat = 0,
+        screenHeight: CGFloat = 0,
+        isChromeHidden: Bool = false
     ) -> Bool {
         // 100pt 넘게 쓸어야 닫고, 왼쪽 40pt 안에서 시작한 것만 가장자리로 칩니다.
         let closeDistance: CGFloat = 100
         let edgeWidth: CGFloat = 40
-        let inTopZone = ViewerChromeSwipe.isInTopZone(
-            start: ViewerChromeSwipePoint(x: Double(start.x), y: Double(start.y)),
-            safeAreaTop: Double(safeAreaTop)
-        )
-        let isDownward = !inTopZone
+        let startPoint = ViewerChromeSwipePoint(x: Double(start.x), y: Double(start.y))
+        let inTopZone = ViewerChromeSwipe.isInTopZone(start: startPoint, safeAreaTop: Double(safeAreaTop))
+        let showsChrome = isChromeHidden
+            && ViewerChromeSwipe.isInShowZone(
+                start: startPoint,
+                safeAreaTop: Double(safeAreaTop),
+                screenHeight: Double(screenHeight)
+            )
+        let isDownward = !inTopZone && !showsChrome
             && translation.y > closeDistance
             && translation.y > abs(translation.x) * 1.5
         let isFromLeftEdge = start.x < edgeWidth
@@ -76,11 +91,20 @@ public final class PlayerGestures: NSObject, UIGestureRecognizerDelegate {
             let translation = recognizer.translation(in: nil)
             let location = recognizer.location(in: nil)
             panStart = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
+            panStartedWithChromeHidden = isChromeHidden
         case .ended, .cancelled:
             // 화면이 손가락을 따라 움직여도 거리가 줄지 않게 창 기준으로 잽니다.
-            let safeAreaTop = recognizer.view?.window?.safeAreaInsets.top ?? 0
+            let window = recognizer.view?.window
+            let safeAreaTop = window?.safeAreaInsets.top ?? 0
+            let screenHeight = window?.bounds.height ?? 0
             let translation = recognizer.translation(in: nil)
-            if Self.closes(start: panStart, translation: translation, safeAreaTop: safeAreaTop) {
+            if Self.closes(
+                start: panStart,
+                translation: translation,
+                safeAreaTop: safeAreaTop,
+                screenHeight: screenHeight,
+                isChromeHidden: panStartedWithChromeHidden
+            ) {
                 onClose()
             }
         default:

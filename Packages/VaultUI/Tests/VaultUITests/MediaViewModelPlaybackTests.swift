@@ -160,6 +160,45 @@ final class MediaViewModelPlaybackTests: XCTestCase {
         )
     }
 
+    func testSwipeDownWhileChromeHiddenShowsChromeInsteadOfClosing() {
+        // 바가 숨겨져 있을 때는 화면 위쪽 절반(세로 874의 437pt까지)에서 시작한 아래 쓸기가
+        // 위쪽 막대 꺼내기(.show)에 양보하고 동영상을 닫지 않습니다.
+        XCTAssertFalse(closes(y: 300, top: 59, height: 874, dy: 160, hidden: true))
+        XCTAssertFalse(closes(y: 60, top: 59, height: 874, dy: 160, hidden: true))
+        // 같은 위치라도 바가 보일 때는 기존처럼 닫습니다.
+        XCTAssertTrue(closes(y: 300, top: 59, height: 874, dy: 160, hidden: false))
+        // 바가 숨겨져 있어도 화면 아래쪽 절반(438pt)에서 시작하면 닫습니다.
+        XCTAssertTrue(closes(y: 600, top: 59, height: 874, dy: 160, hidden: true))
+        XCTAssertTrue(closes(y: 438, top: 59, height: 874, dy: 160, hidden: true))
+        // 상태 표시줄 영역은 위쪽 막대 영역이라 어느 상태에서도 닫지 않습니다.
+        XCTAssertFalse(closes(y: 30, top: 59, height: 874, dy: 160, hidden: true))
+        // 가로(안전 영역 0, 높이 393): 숨겨져 있으면 위쪽 절반(24~196.5pt)의 아래 쓸기는 닫지 않습니다.
+        XCTAssertFalse(closes(y: 150, top: 0, height: 393, dy: 120, hidden: true))
+        XCTAssertTrue(closes(y: 250, top: 0, height: 393, dy: 120, hidden: true))
+        // 가로에서 맨 위 24pt는 위쪽 막대 영역과 함께 비워 둡니다.
+        XCTAssertFalse(closes(y: 20, top: 0, height: 393, dy: 120, hidden: true))
+        // 바가 숨겨져 있어도 왼쪽 가장자리에서 옆으로 쓸어 닫기는 그대로 동작합니다.
+        XCTAssertTrue(
+            PlayerGestures.closes(
+                start: CGPoint(x: 10, y: 150),
+                translation: CGPoint(x: 180, y: 10),
+                safeAreaTop: 0,
+                screenHeight: 393,
+                isChromeHidden: true
+            )
+        )
+    }
+
+    private func closes(y: CGFloat, top: CGFloat, height: CGFloat, dy: CGFloat, hidden: Bool) -> Bool {
+        PlayerGestures.closes(
+            start: CGPoint(x: 200, y: y),
+            translation: CGPoint(x: 0, y: dy),
+            safeAreaTop: top,
+            screenHeight: height,
+            isChromeHidden: hidden
+        )
+    }
+
     func testPhotoZoomStateResetsWhenItemChanges() {
         let items = [item(id: "photo1", name: "가.jpg"), item(id: "photo2", name: "나.jpg")]
         let viewModel = MediaViewModel()

@@ -44,6 +44,7 @@ struct VLCVideoPlayerView: View {
                         }
                     },
                     onClose: { viewModel.minimize() },
+                    isChromeHidden: viewModel.hidesChrome,
                     onHoldChanged: { viewModel.setRateBoosted($0 && !viewModel.isMiniPlayer) },
                     onPinch: { scale, ended in
                         pinchChange = ended ? 1 : scale
@@ -196,6 +197,9 @@ struct VLCVideoPlayerView: View {
 private struct VLCTouchSurface: UIViewRepresentable {
     let onTap: () -> Void
     let onClose: () -> Void
+    /// 위쪽 막대가 숨겨져 있는지 여부입니다. 숨겨져 있으면 화면 위쪽 절반의 아래 쓸기를
+    /// 동영상 닫기가 아니라 위쪽 막대 꺼내기로 넘깁니다.
+    let isChromeHidden: Bool
     let onHoldChanged: (Bool) -> Void
     let onPinch: (Double, Bool) -> Void
 
@@ -212,6 +216,7 @@ private struct VLCTouchSurface: UIViewRepresentable {
     func updateUIView(_: UIView, context: Context) {
         context.coordinator.onTap = onTap
         context.coordinator.onClose = onClose
+        context.coordinator.isChromeHidden = isChromeHidden
         context.coordinator.onHoldChanged = onHoldChanged
         context.coordinator.onPinch = onPinch
     }

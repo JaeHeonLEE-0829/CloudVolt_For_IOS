@@ -15,7 +15,8 @@ public struct ViewerChromeSwipePoint: Equatable, Sendable {
 /// 미디어 뷰어 위쪽 막대(닫기·파일명·툴바)를 손가락으로 쓸어 숨기거나 보이는 동작입니다.
 ///
 /// - 보이는 막대는 위쪽 영역에서 **위로** 쓸면 숨깁니다.
-/// - 숨긴 막대는 화면 맨 위 가장자리에서 **아래로** 쓸면 다시 보여 줍니다.
+/// - 숨긴 막대는 화면 위쪽 절반의 상태 표시줄 아래 어디에서든 **아래로** 쓸면 다시 보여 줍니다.
+///   화면 맨 위 끝(상태 표시줄·알림 센터 가장자리)은 건드리지 않습니다.
 /// - 가로(안전 영역 위쪽이 0인 화면)에서도 넉넉한 높이를 씁니다. 세로는 안전 영역 위쪽
 ///   높이에 막대 높이를 더합니다.
 /// - 사진이 확대되어 있으면 사진 이동에 맡기고 이 동작을 받지 않습니다.
@@ -34,8 +35,13 @@ public enum ViewerChromeSwipe: Equatable, Sendable {
     /// 가로 화면의 위쪽 막대는 화면 맨 위 0~56pt 안팎에 있고 손가락은 막대 가장자리나
     /// 바로 아래에서 쓸기 시작할 수 있어, 막대보다 충분히 큰 96pt를 잡습니다.
     public static let minimumTopZone: Double = 96
-    /// 숨긴 막대를 꺼내기 위해 화면 맨 위 가장자리에서 아래로 쓸기 시작할 수 있는 최소 높이(pt)입니다.
+    /// 화면 높이를 모를 때 숨긴 막대를 꺼내는 영역으로 쓰는 최소 높이(pt)입니다.
     public static let minimumShowZone: Double = 132
+    /// 안전 영역 위쪽이 0인 화면(가로 등)에서도 시스템 상태 표시줄·알림 센터 가장자리
+    /// 손길을 피하려고 맨 위에 비워 두는 여백(pt)입니다.
+    public static let showEdgeMargin: Double = 24
+    /// 숨긴 막대를 꺼내는 아래 쓸기 시작 영역은 화면 높이의 이 비율(위쪽 절반)까지입니다.
+    public static let showZoneHeightRatio: Double = 0.5
     /// 쓸었다고 인정할 최소 세로 이동 거리(pt)입니다.
     public static let minimumDistance: Double = 20
     /// 세로 쓸기로 보려면 가로 이동보다 이만큼 커야 합니다.
@@ -46,10 +52,23 @@ public enum ViewerChromeSwipe: Equatable, Sendable {
         max(max(0, safeAreaTop) + barAllowance, minimumTopZone)
     }
 
-    /// 숨긴 막대를 아래로 쓸어 꺼낼 때 받는 위쪽 가장자리 영역의 높이입니다.
-    /// 숨긴 뒤에는 막대가 없어 손가락이 가장자리 아래쪽에서 시작할 수 있으므로 더 넉넉합니다.
-    public static func showZoneHeight(safeAreaTop: Double) -> Double {
-        max(max(0, safeAreaTop) + barAllowance, minimumShowZone)
+    /// 숨긴 막대를 꺼내는 아래 쓸기 시작 영역의 **위쪽 경계**입니다.
+    /// 이 경계보다 아래에서 시작해야 시스템 알림 센터를 건드리지 않습니다.
+    /// 상태 표시줄이 있는 화면에서는 안전 영역 위쪽 높이 아래에서, 가로처럼 안전 영역 위쪽이
+    /// 0이면 맨 위 가장자리에서 `showEdgeMargin`만큼 내려온 곳에서 시작합니다.
+    public static func showZoneTopEdge(safeAreaTop: Double) -> Double {
+        max(max(0, safeAreaTop), showEdgeMargin)
+    }
+
+    /// 숨긴 막대를 꺼내는 아래 쓸기 시작 영역의 **아래쪽 경계**입니다.
+    /// 화면 높이의 절반(화면 중앙)까지 받습니다. 화면 높이를 모르면(0 이하) 예전처럼
+    /// 위쪽 가장자리 기준(`max(안전 영역 위쪽 + 64, 132)`)으로 좁혀 잡습니다.
+    public static func showZoneBottomEdge(safeAreaTop: Double, screenHeight: Double) -> Double {
+        let halfHeight = max(0, screenHeight) * showZoneHeightRatio
+        guard halfHeight > 0 else {
+            return max(max(0, safeAreaTop) + barAllowance, minimumShowZone)
+        }
+        return max(halfHeight, showZoneTopEdge(safeAreaTop: safeAreaTop))
     }
 
     /// 화면 맨 위에서 시작한 손길인지 여부입니다(좌표는 화면 기준, y가 아래로 증가).
@@ -57,26 +76,30 @@ public enum ViewerChromeSwipe: Equatable, Sendable {
         isWithin(start: start, height: topZoneHeight(safeAreaTop: safeAreaTop))
     }
 
-    /// 숨긴 막대를 꺼내는 위쪽 가장자리 영역에서 시작한 손길인지 여부입니다.
-    public static func isInShowZone(start: ViewerChromeSwipePoint, safeAreaTop: Double) -> Bool {
-        isWithin(start: start, height: showZoneHeight(safeAreaTop: safeAreaTop))
+    /// 숨긴 막대를 꺼내는 영역(상태 표시줄 아래 ~ 화면 위쪽 절반)에서 시작한 손길인지 여부입니다.
+    public static func isInShowZone(
+        start: ViewerChromeSwipePoint,
+        safeAreaTop: Double,
+        screenHeight: Double
+    ) -> Bool {
+        start.y > showZoneTopEdge(safeAreaTop: safeAreaTop)
+            && start.y <= showZoneBottomEdge(safeAreaTop: safeAreaTop, screenHeight: screenHeight)
     }
 
-    /// 지금 막대 상태에서 쓸기를 시작해도 되는 위쪽 영역인지 여부입니다.
+    /// 지금 막대 상태에서 쓸기를 시작해도 되는 영역인지 여부입니다.
     ///
     /// 보이는 막대를 숨길 때는 막대 주변(top zone)만, 숨긴 막대를 꺼낼 때는
-    /// 더 넉넉한 위쪽 가장자리(show zone)에서 받습니다.
+    /// 화면 위쪽 절반의 상태 표시줄 아래(show zone) 어디에서든 받습니다.
     public static func acceptsStart(
         start: ViewerChromeSwipePoint,
         safeAreaTop: Double,
+        screenHeight: Double,
         isChromeHidden: Bool
     ) -> Bool {
-        isWithin(
-            start: start,
-            height: isChromeHidden
-                ? showZoneHeight(safeAreaTop: safeAreaTop)
-                : topZoneHeight(safeAreaTop: safeAreaTop)
-        )
+        if isChromeHidden {
+            return isInShowZone(start: start, safeAreaTop: safeAreaTop, screenHeight: screenHeight)
+        }
+        return isInTopZone(start: start, safeAreaTop: safeAreaTop)
     }
 
     /// 손을 대고 움직이기 시작할 때 이 쓸기로 볼지 정합니다.
@@ -108,6 +131,7 @@ public enum ViewerChromeSwipe: Equatable, Sendable {
     ///   - start: 손가락을 댄 지점(화면 기준).
     ///   - translation: 손가락이 움직인 거리(오른쪽·아래쪽이 +).
     ///   - safeAreaTop: 화면 위쪽 안전 영역 높이입니다.
+    ///   - screenHeight: 화면 높이입니다. 숨긴 막대를 꺼내는 영역(위쪽 절반)을 정합니다.
     ///   - isChromeHidden: 지금 위쪽 막대가 숨겨져 있는지 여부입니다.
     ///   - isZoomed: 사진을 확대해 보고 있는지 여부입니다.
     /// - Returns: `.hide`, `.show` 또는 바꾸지 않을 때 `.none`입니다.
@@ -115,11 +139,17 @@ public enum ViewerChromeSwipe: Equatable, Sendable {
         start: ViewerChromeSwipePoint,
         translation: ViewerChromeSwipePoint,
         safeAreaTop: Double,
+        screenHeight: Double,
         isChromeHidden: Bool,
         isZoomed: Bool = false
     ) -> ViewerChromeSwipe {
         guard !isZoomed,
-              acceptsStart(start: start, safeAreaTop: safeAreaTop, isChromeHidden: isChromeHidden),
+              acceptsStart(
+                  start: start,
+                  safeAreaTop: safeAreaTop,
+                  screenHeight: screenHeight,
+                  isChromeHidden: isChromeHidden
+              ),
               abs(translation.y) >= minimumDistance,
               abs(translation.y) > abs(translation.x) * verticalDominance
         else {
