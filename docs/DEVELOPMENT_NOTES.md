@@ -1554,3 +1554,49 @@
   `swiftformat --lint .` 0/330, `swiftlint lint --strict --no-cache` 위반 0.
   VaultUI(UIKit/SwiftUI)와 VaultUITests는 Linux에서 구문 검사만 가능해 macOS Release 아카이브
   빌드로 확인합니다.
+
+### 상단 바 위로 쓸기 대각선 허용·페이지 넘김 차단, 숨긴 막대 복귀 손잡이 (1.0.11, 2026-12-21)
+
+- 실기기(1.0.10) 보고: “폰 바깥을 긁으면서 화면안으로 손가락을 들어오게 하면 아이폰 기본창이
+  뜨고, 살짝 아래에서 긁어서 내려오면 잘 내려오고 반대(위로 쓸기)도 올라갑니다. 그런데
+  반대는 손가락 조금만 잘못해도 다음 사진이나 동영상으로 넘어가버립니다.”
+- **원인 ① — 대각선 위로 쓸기가 판정에서 빠져 페이지 넘기기에 뺏김**: `ViewerChromeSwipe.begins`가
+  `|dy| > |dx|`를, `action`·`barSwipe`가 `|dy| > |dx| × 1.2`를 요구해 손가락이 조금만 옆으로
+  기울어도 바 쓸기가 실패했습니다. 실패하면 `TabView(.page)` 스크롤 뷰의 팬이 그대로 페이지를
+  넘겼습니다. 또한 보이는 막대 영역(`topZoneHeight`)이 세로 123pt·가로 96pt로 막대 바로 아래
+  여백이 좁았습니다.
+  - `ViewerChromeSwipe`: 엄격한 `verticalDominance`(1.2배) 대신 대각선 허용 비율 `diagonalRatio`
+    0.65를 씁니다. 세로 이동이 가로 이동의 0.65배 이상이면 대각선이어도 `begins`가 시작하고
+    `action`이 바 숨김/보임으로 판정합니다. 숨김은 `hideMinimumDistance` 12pt(`dy < -12`),
+    꺼냄은 `minimumDistance` 20pt부터 받습니다. 막대·손잡이의 `DragGesture`용
+    `barSwipe`는 `barMinimumDistance` 12pt·`barDiagonalRatio` 0.6을 씁니다(`translation.height < -12`).
+    보이는 막대 영역은 `barAllowance` 100·`minimumTopZone` 100으로 넓혀 세로 159pt(상태 표시줄
+    아래 ~ 상단 160pt 안팎)·가로 100pt까지 받습니다. 화면 높이를 모를 때 숨긴 막대 꺼내기 폴백은
+    `max(안전 영역 위쪽 + 100, 132)`입니다.
+  - `ViewerChromeSwipeProbe.Coordinator`: 컨테이너 안의 `UIScrollView.panGestureRecognizer`들
+    (특히 `TabView(.page)` 페이지 넘김 스크롤 뷰)에 `require(toFail: 바 인식기)`를 걸어, 바 쓸기가
+    잡히면 같은 손길이 페이지 넘김으로 이어지지 않게 했습니다. 확대한 사진을 옮기는
+    `ZoomingImageScrollView`는 타입으로 구분해 제외합니다. 손길을 받기 전(`shouldReceive`)과
+    레이아웃·표시 갱신 때마다 다시 훑어 뒤늦게 생성된 스크롤 뷰도 묶고, 스크롤 뷰 팬과는
+    동시 인식(`shouldRecognizeSimultaneouslyWith`)을 허용하지 않습니다.
+  - `ViewerTopBar`·`topBarSwipeStrip`의 `DragGesture`도 같은 `barSwipe` 판정을 쓰므로 손가락이
+    살짝 비틀어진 위로 쓸기도 바만 깔끔히 숨깁니다.
+- **원인 ② — 베젤 바깥 터치는 iOS가 가로채 알림 센터가 내려옴**: 앱이 OS 제스처를 막을 수
+  없으므로, 사용자가 베젤까지 손가락을 올리지 않아도 되게 보강했습니다. 막대가 숨겨진 동안
+  상태 표시줄 바로 아래 가운데(`safeAreaTop + 6pt`)에 아주 작고 은은한 반투명 알약
+  (보이는 모양 36x4pt, 탭 영역 96x44pt)을 둡니다(`viewerChromeGrabHandleOverlay`). 탭하거나
+  아래로 쓸면(`barSwipe(isChromeHidden: true) == .show`) 즉시 막대가 돌아오고, 바가 보이면
+  사라집니다. 기존처럼 상태 표시줄 아래 ~ 화면 위쪽 절반 아무 곳에서 아래로 쓸어도 꺼내지며,
+  그 아래 쓸기도 대각선 허용폭을 넓혔습니다. 사진의 한 번 누르기(`ZoomableImageView.onTap`),
+  동영상의 플레이어 탭(`SystemVideoPlayer.onTap`·`VLCTouchSurface.onTap`)은 `hidesChrome`을
+  토글하므로 손잡이 탭(막대 보이기)과 충돌하지 않습니다.
+- 테스트: `VaultCoreTests/ViewerChromeSwipeTests` — 위쪽 영역 159/100pt, 대각선 위로/아래로 쓸기
+  (`testDiagonalUpSwipeInTopZoneHidesBarInsteadOfPaging`), 시작 방향 대각선 허용, `barSwipe` 최소
+  12pt·0.6배, 화면 높이 미상 폴백 159/132. `VaultUITests/ViewerChromeSwipeGestureTests` —
+  코디네이터의 위쪽 영역·대각선 `allowsBegin`, `deferredScrollViews`가 `ZoomingImageScrollView`를
+  빼는지 검사.
+- 검증: `VaultCore` 295개 테스트 통과(Linux Swift 6.0.3), 변경 파일 `swiftc -parse` 통과,
+  `swiftformat --lint .` 0/330, `swiftlint lint --strict --no-cache` 위반 0.
+  VaultUI(UIKit/SwiftUI)와 VaultUITests는 Linux에서 구문 검사만 가능해 macOS Release 아카이브
+  빌드로 확인합니다.
+- 버전 1.0.11(빌드 102).

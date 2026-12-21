@@ -29,12 +29,15 @@ public enum ViewerChromeSwipe: Equatable, Sendable {
     case none
 
     /// 위쪽 막대 영역에 더 여유를 주는 높이(pt)입니다(내비게이션 막대 높이 포함).
-    public static let barAllowance: Double = 64
+    ///
+    /// 세로 화면에서는 상태 표시줄(예: 59pt) 아래부터 약 160pt까지 잡아, 막대 바로
+    /// 아래나 주변 빈 곳에서 시작한 위로 쓸기도 다음 페이지로 넘어가지 않게 합니다.
+    public static let barAllowance: Double = 100
     /// 안전 영역이 0인 가로 화면에서도 보이는 막대 주변을 넉넉히 잡는 최소 높이(pt)입니다.
     ///
     /// 가로 화면의 위쪽 막대는 화면 맨 위 0~56pt 안팎에 있고 손가락은 막대 가장자리나
-    /// 바로 아래에서 쓸기 시작할 수 있어, 막대보다 충분히 큰 96pt를 잡습니다.
-    public static let minimumTopZone: Double = 96
+    /// 바로 아래에서 쓸기 시작할 수 있어, 막대보다 충분히 큰 100pt를 잡습니다.
+    public static let minimumTopZone: Double = 100
     /// 화면 높이를 모를 때 숨긴 막대를 꺼내는 영역으로 쓰는 최소 높이(pt)입니다.
     public static let minimumShowZone: Double = 132
     /// 안전 영역 위쪽이 0인 화면(가로 등)에서도 시스템 상태 표시줄·알림 센터 가장자리
@@ -42,10 +45,23 @@ public enum ViewerChromeSwipe: Equatable, Sendable {
     public static let showEdgeMargin: Double = 24
     /// 숨긴 막대를 꺼내는 아래 쓸기 시작 영역은 화면 높이의 이 비율(위쪽 절반)까지입니다.
     public static let showZoneHeightRatio: Double = 0.5
-    /// 쓸었다고 인정할 최소 세로 이동 거리(pt)입니다.
+    /// 숨긴 막대를 아래로 쓸어 꺼내는 쓸기로 인정할 최소 세로 이동 거리(pt)입니다.
     public static let minimumDistance: Double = 20
-    /// 세로 쓸기로 보려면 가로 이동보다 이만큼 커야 합니다.
-    public static let verticalDominance: Double = 1.2
+    /// 보이는 막대를 위로 쓸어 숨기는 쓸기로 인정할 최소 세로 이동 거리(pt)입니다.
+    ///
+    /// 위쪽 영역에서 손가락이 조금만 위로 움직여도(`dy < -12`) 막대를 숨겨, 그 흔들림이
+    /// `TabView` 페이지 넘기기로 이어지지 않게 합니다.
+    public static let hideMinimumDistance: Double = 12
+    /// 막대와 복귀 손잡이의 `DragGesture`가 쓸기로 인정할 최소 세로 이동 거리(pt)입니다.
+    public static let barMinimumDistance: Double = 12
+    /// 보이는 막대를 위로 쓸거나 숨긴 막대를 아래로 쓸 때 허용하는 대각선 비율입니다.
+    ///
+    /// 세로 이동이 가로 이동의 이 비율 이상이면 손가락이 조금 옆으로 기울어도 받습니다.
+    /// 예전처럼 세로가 가로보다 커야(|dy| > |dx|) 한다고 요구하면, 살짝 대각선인 위로
+    /// 쓸기가 판정에서 빠져 `TabView`의 페이지 넘기기에 뺏깁니다.
+    public static let diagonalRatio: Double = 0.65
+    /// 막대 위 `DragGesture`가 허용하는 대각선 비율입니다.
+    public static let barDiagonalRatio: Double = 0.6
 
     /// 안전 영역 위쪽 높이에 막대 높이를 더한, 보이는 막대 주변 영역의 높이입니다.
     public static func topZoneHeight(safeAreaTop: Double) -> Double {
@@ -62,7 +78,7 @@ public enum ViewerChromeSwipe: Equatable, Sendable {
 
     /// 숨긴 막대를 꺼내는 아래 쓸기 시작 영역의 **아래쪽 경계**입니다.
     /// 화면 높이의 절반(화면 중앙)까지 받습니다. 화면 높이를 모르면(0 이하) 예전처럼
-    /// 위쪽 가장자리 기준(`max(안전 영역 위쪽 + 64, 132)`)으로 좁혀 잡습니다.
+    /// 위쪽 가장자리 기준(`max(안전 영역 위쪽 + 100, 132)`)으로 좁혀 잡습니다.
     public static func showZoneBottomEdge(safeAreaTop: Double, screenHeight: Double) -> Double {
         let halfHeight = max(0, screenHeight) * showZoneHeightRatio
         guard halfHeight > 0 else {
@@ -104,8 +120,10 @@ public enum ViewerChromeSwipe: Equatable, Sendable {
 
     /// 손을 대고 움직이기 시작할 때 이 쓸기로 볼지 정합니다.
     ///
-    /// 세로로 더 움직인 것만 받고, 지금 상태에서 의미 있는 방향(보이면 위로, 숨겼으면
-    /// 아래로)만 시작합니다. 처음 움직임(translation)이 아직 0이면 속도로 대신합니다.
+    /// 지금 상태에서 의미 있는 방향(보이면 위로, 숨겼으면 아래로)으로 움직이고, 세로
+    /// 이동이 가로 이동의 `diagonalRatio`(0.65) 이상이면 대각선이어도 시작합니다.
+    /// 대각선 위로 쓸기를 여기서 잡아 두어야 `TabView` 페이지 넘기기에 뺏기지 않습니다.
+    /// 처음 움직임(translation)이 아직 0이면 속도로 대신합니다.
     public static func begins(
         translation: ViewerChromeSwipePoint,
         velocity: ViewerChromeSwipePoint,
@@ -119,7 +137,7 @@ public enum ViewerChromeSwipe: Equatable, Sendable {
         let moved = abs(translation.x) + abs(translation.y) > 0
         let dx = moved ? translation.x : velocity.x
         let dy = moved ? translation.y : velocity.y
-        guard abs(dy) > abs(dx) else {
+        guard abs(dy) >= abs(dx) * diagonalRatio else {
             return false
         }
         return isChromeHidden ? dy > 0 : dy < 0
@@ -135,6 +153,10 @@ public enum ViewerChromeSwipe: Equatable, Sendable {
     ///   - isChromeHidden: 지금 위쪽 막대가 숨겨져 있는지 여부입니다.
     ///   - isZoomed: 사진을 확대해 보고 있는지 여부입니다.
     /// - Returns: `.hide`, `.show` 또는 바꾸지 않을 때 `.none`입니다.
+    ///
+    /// 보이는 막대를 숨길 때는 최소 세로 이동(`hideMinimumDistance`, 12pt) 이상,
+    /// 숨긴 막대를 꺼낼 때는 `minimumDistance`(20pt) 이상이고, 세로 이동이 가로 이동의
+    /// `diagonalRatio`(0.65) 이상이면 손가락이 살짝 대각선이어도 바를 숨기거나 꺼냅니다.
     public static func action(
         start: ViewerChromeSwipePoint,
         translation: ViewerChromeSwipePoint,
@@ -143,6 +165,7 @@ public enum ViewerChromeSwipe: Equatable, Sendable {
         isChromeHidden: Bool,
         isZoomed: Bool = false
     ) -> ViewerChromeSwipe {
+        let minimumVertical = isChromeHidden ? minimumDistance : hideMinimumDistance
         guard !isZoomed,
               acceptsStart(
                   start: start,
@@ -150,8 +173,8 @@ public enum ViewerChromeSwipe: Equatable, Sendable {
                   screenHeight: screenHeight,
                   isChromeHidden: isChromeHidden
               ),
-              abs(translation.y) >= minimumDistance,
-              abs(translation.y) > abs(translation.x) * verticalDominance
+              abs(translation.y) >= minimumVertical,
+              abs(translation.y) >= abs(translation.x) * diagonalRatio
         else {
             return .none
         }
@@ -167,14 +190,15 @@ public enum ViewerChromeSwipe: Equatable, Sendable {
     /// 위쪽 막대나 그 주변 스트립 위에서 시작한 쓸기를 판정합니다.
     ///
     /// 시작점이 이미 위쪽 막대 영역 안이므로 위치는 다시 보지 않고, 지금 상태에서
-    /// 의미 있는 방향(보이면 위로, 숨겼으면 아래로)과 최소 거리·세로 우세만 봅니다.
-    /// 이 판정은 막대 위에 직접 붙인 SwiftUI `DragGesture`가 그대로 씁니다.
+    /// 의미 있는 방향(보이면 위로, 숨겼으면 아래로)과 최소 거리(`barMinimumDistance`,
+    /// 12pt)·대각선 허용폭(`barDiagonalRatio`, 0.6)만 봅니다. 이 판정은 막대 위에
+    /// 직접 붙인 SwiftUI `DragGesture`와 숨긴 막대의 복귀 손잡이가 그대로 씁니다.
     public static func barSwipe(
         translation: ViewerChromeSwipePoint,
         isChromeHidden: Bool
     ) -> ViewerChromeSwipe {
-        guard abs(translation.y) >= minimumDistance,
-              abs(translation.y) > abs(translation.x) * verticalDominance
+        guard abs(translation.y) >= barMinimumDistance,
+              abs(translation.y) >= abs(translation.x) * barDiagonalRatio
         else {
             return .none
         }

@@ -171,6 +171,62 @@ extension MediaViewerView {
         }
     }
 
+    /// 막대가 숨겨진 동안 상태 표시줄 바로 아래 가운데에 두는 작은 복귀 손잡이입니다.
+    ///
+    /// 맨 위 베젤 바깥에서 쓸면 iOS 알림 센터가 내려오므로, 그보다 살짝 아래
+    /// (`safeAreaTop + 6pt`)의 얇은 알약을 누르거나 아래로 쓸어 막대를 다시 꺼냅니다.
+    /// 바가 보이면 사라집니다.
+    @ViewBuilder
+    var viewerChromeGrabHandleOverlay: some View {
+        if showsChromeGrabHandle {
+            GeometryReader { proxy in
+                chromeGrabHandle(safeAreaTop: proxy.safeAreaInsets.top)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
+            .transition(.opacity)
+            .zIndex(3)
+        }
+    }
+
+    /// 숨긴 막대의 복귀 손잡이를 보여 줄지 여부입니다.
+    private var showsChromeGrabHandle: Bool {
+        usesCustomTopBar && viewModel.hidesChrome && !viewModel.isMiniPlayer
+            && !viewModel.isInfoSheetPresented
+    }
+
+    /// 숨긴 막대를 꺼내는 작은 손잡이입니다. 보이는 모습은 36x4pt 반투명 알약이고,
+    /// 손가락이 닿기 쉽도록 누를 수 있는 영역만 96x44pt로 넓혔습니다.
+    private func chromeGrabHandle(safeAreaTop: CGFloat) -> some View {
+        Color.clear
+            .frame(width: 96, height: 44)
+            .overlay(alignment: .top) {
+                Capsule()
+                    .fill(.white.opacity(0.5))
+                    .frame(width: 36, height: 4)
+                    .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+                    .padding(.top, 6)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { showChrome() }
+            .gesture(
+                DragGesture(minimumDistance: 8)
+                    .onEnded { value in
+                        let translation = ViewerChromeSwipePoint(
+                            x: Double(value.translation.width),
+                            y: Double(value.translation.height)
+                        )
+                        if ViewerChromeSwipe.barSwipe(translation: translation, isChromeHidden: true) == .show {
+                            showChrome()
+                        }
+                    }
+            )
+            .padding(.top, safeAreaTop)
+            .accessibilityElement()
+            .accessibilityLabel("위쪽 막대 보기")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { showChrome() }
+    }
+
     /// 위쪽 막대 주변 영역(안전 영역 위쪽 + 막대 여유)에 깔아, 보이는 막대를 위로 쓸어
     /// 숨기는 손길과 막대 밖 빈 곳을 누르는 손길을 본문 위에서 직접 받습니다.
     /// 사진을 확대한 동안에는 사진 이동에 맡기도록 손길을 받지 않습니다.
@@ -215,13 +271,21 @@ extension MediaViewerView {
         withAnimation { viewModel.hidesChrome = true }
     }
 
+    /// 위쪽 막대를 애니메이션과 함께 다시 보여 줍니다.
+    func showChrome() {
+        guard viewModel.hidesChrome else {
+            return
+        }
+        withAnimation { viewModel.hidesChrome = false }
+    }
+
     /// 위쪽 막대 쓸기를 애니메이션과 함께 반영합니다.
     func handleChromeSwipe(_ action: ViewerChromeSwipe) {
         switch action {
         case .hide:
             hideChrome()
         case .show:
-            withAnimation { viewModel.hidesChrome = false }
+            showChrome()
         case .none:
             break
         }

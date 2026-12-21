@@ -127,6 +127,11 @@ public struct MediaViewerView: View {
             .overlay(alignment: .top) {
                 viewerTopBarOverlay
             }
+            // 막대를 숨긴 동안에는 상태 표시줄 바로 아래 작은 손잡이를 보여 주어,
+            // 맨 위 베젤(알림 센터)을 건드리지 않고 탭하거나 쓸어 내려 막대를 꺼내게 합니다.
+            .overlay(alignment: .top) {
+                viewerChromeGrabHandleOverlay
+            }
             .sheet(isPresented: $showsInfo) {
                 if let item = viewModel.currentItem {
                     PhotoInfoSheet(item: item)

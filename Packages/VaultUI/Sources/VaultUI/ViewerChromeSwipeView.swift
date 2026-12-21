@@ -52,6 +52,9 @@ struct ViewerChromeSwipeProbe: UIViewRepresentable {
         var isEnabled = true {
             didSet {
                 recognizer.isEnabled = isEnabled
+                if isEnabled, let container = recognizer.view {
+                    requireDeferredPansToWait(in: container)
+                }
             }
         }
 
@@ -60,6 +63,8 @@ struct ViewerChromeSwipeProbe: UIViewRepresentable {
         var onAction: (ViewerChromeSwipe) -> Void = { _ in }
 
         private let recognizer = UIPanGestureRecognizer()
+        /// 이미 `require(toFail:)`로 묶어 둔 스크롤 뷰 팬들입니다. 같은 팬을 다시 묶지 않게 합니다.
+        private var requiredPanIDs = Set<ObjectIdentifier>()
         private var startPoint = CGPoint.zero
         /// 손을 댄 순간의 막대 상태입니다. 쓸기가 끝나기 전에 다른 동작으로 상태가 바뀌어도
         /// 시작할 때의 의도대로 판정합니다.
@@ -76,12 +81,47 @@ struct ViewerChromeSwipeProbe: UIViewRepresentable {
         }
 
         /// 손길을 받을 뷰어 컨테이너에 인식기를 답니다. `nil`이면 뗍니다.
+        ///
+        /// 컨테이너 안의 스크롤 뷰(특히 `TabView(.page)`의 페이지 넘김 스크롤 뷰) 팬은
+        /// 이 바 쓸기가 실패해야만 인식하도록 묶어, 바 쓸기가 잡히면 같은 손길로 다음
+        /// 사진·동영상으로 넘어가지 않게 합니다.
         func attach(to container: UIView?) {
-            guard recognizer.view !== container else {
-                return
+            if recognizer.view !== container {
+                recognizer.view?.removeGestureRecognizer(recognizer)
+                container?.addGestureRecognizer(recognizer)
+                requiredPanIDs.removeAll()
             }
-            recognizer.view?.removeGestureRecognizer(recognizer)
-            container?.addGestureRecognizer(recognizer)
+            if isEnabled, let container {
+                requireDeferredPansToWait(in: container)
+            }
+        }
+
+        /// 컨테이너 안의 스크롤 뷰 팬에 이 인식기가 실패할 때까지 기다리라고 묶습니다.
+        /// 사진 확대용 스크롤 뷰(`ZoomingImageScrollView`)는 확대한 사진을 옮기는 데
+        /// 쓰므로 제외하고, 페이지를 넘기는 `TabView` 스크롤 뷰를 포함합니다.
+        private func requireDeferredPansToWait(in container: UIView) {
+            for scrollView in Self.deferredScrollViews(in: container) {
+                let pan = scrollView.panGestureRecognizer
+                let id = ObjectIdentifier(pan)
+                guard !requiredPanIDs.contains(id) else {
+                    continue
+                }
+                pan.require(toFail: recognizer)
+                requiredPanIDs.insert(id)
+            }
+        }
+
+        /// 컨테이너 안에서 이 바 쓸기가 실패할 때까지 기다리게 묶을 스크롤 뷰들입니다.
+        /// 확대한 사진을 옮기는 `ZoomingImageScrollView`는 사진 이동에 맡기려고 뺍니다.
+        static func deferredScrollViews(in root: UIView) -> [UIScrollView] {
+            var result: [UIScrollView] = []
+            if let scrollView = root as? UIScrollView, !(scrollView is ZoomingImageScrollView) {
+                result.append(scrollView)
+            }
+            for subview in root.subviews {
+                result.append(contentsOf: deferredScrollViews(in: subview))
+            }
+            return result
         }
 
         @objc private func didPan(_ recognizer: UIPanGestureRecognizer) {
@@ -162,7 +202,7 @@ struct ViewerChromeSwipeProbe: UIViewRepresentable {
             guard let view = recognizer.view, let window = view.window ?? touch.window else {
                 return false
             }
-            return Self.accepts(
+            let accepted = Self.accepts(
                 point: touch.location(in: window),
                 safeAreaTop: window.safeAreaInsets.top,
                 screenHeight: window.bounds.height,
@@ -170,6 +210,11 @@ struct ViewerChromeSwipeProbe: UIViewRepresentable {
                 isEnabled: isEnabled,
                 isZoomed: isZoomed
             )
+            // 페이지 넘김 스크롤 뷰가 뒤늦게 붙더라도 이 손길을 받기 전에 묶어 둡니다.
+            if accepted {
+                requireDeferredPansToWait(in: view)
+            }
+            return accepted
         }
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -195,9 +240,14 @@ struct ViewerChromeSwipeProbe: UIViewRepresentable {
 
         func gestureRecognizer(
             _: UIGestureRecognizer,
-            shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer
+            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
         ) -> Bool {
-            true
+            // 페이지 넘김·확대 스크롤 뷰의 팬과는 동시에 인식하지 않습니다. 바 쓸기가
+            // 잡히면 같은 손길로 다음 사진·동영상으로 넘어가지 않게 합니다.
+            if other is UIPanGestureRecognizer, other.view is UIScrollView {
+                return false
+            }
+            return true
         }
     }
 
@@ -211,6 +261,11 @@ struct ViewerChromeSwipeProbe: UIViewRepresentable {
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            attachIfPossible()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
             attachIfPossible()
         }
 

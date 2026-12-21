@@ -57,27 +57,29 @@ final class ViewerChromeSwipeTests: XCTestCase {
     private let landscape = SwipeScreen.landscape
 
     func testTopZoneCoversBarInPortraitAndLandscapeGenerously() {
-        // 세로: 안전 영역(59) + 막대 여유(64) = 123pt
-        XCTAssertEqual(ViewerChromeSwipe.topZoneHeight(safeAreaTop: portrait.top), 123)
-        // 가로: 안전 영역이 0이어도 막대 주변을 넉넉히 96pt 잡습니다.
-        XCTAssertEqual(ViewerChromeSwipe.topZoneHeight(safeAreaTop: landscape.top), 96)
-        XCTAssertEqual(ViewerChromeSwipe.topZoneHeight(safeAreaTop: -10), 96)
+        // 세로: 안전 영역(59) + 막대 여유(100) = 159pt (상태 표시줄 아래 ~ 상단 160pt 안팎)
+        XCTAssertEqual(ViewerChromeSwipe.topZoneHeight(safeAreaTop: portrait.top), 159)
+        // 가로: 안전 영역이 0이어도 막대 주변을 넉넉히 100pt 잡습니다.
+        XCTAssertEqual(ViewerChromeSwipe.topZoneHeight(safeAreaTop: landscape.top), 100)
+        XCTAssertEqual(ViewerChromeSwipe.topZoneHeight(safeAreaTop: -10), 100)
 
         XCTAssertTrue(portrait.inTopZone(0))
         XCTAssertTrue(portrait.inTopZone(60))
+        XCTAssertTrue(portrait.inTopZone(159))
         XCTAssertTrue(landscape.inTopZone(60))
         // 가로에서 막대(0~56pt 안팎) 바로 아래에서 시작해도 받습니다.
         XCTAssertTrue(landscape.inTopZone(90))
-        XCTAssertFalse(portrait.inTopZone(130))
-        XCTAssertFalse(landscape.inTopZone(100))
+        XCTAssertTrue(landscape.inTopZone(100))
+        XCTAssertFalse(portrait.inTopZone(160))
+        XCTAssertFalse(landscape.inTopZone(101))
         XCTAssertFalse(landscape.inTopZone(-5))
     }
 
     func testAcceptStartUsesShowZoneOnlyWhenHidden() {
-        // 세로에서 300pt는 보이는 막대 영역(123) 밖이지만 숨긴 막대를 꺼내는 위쪽 절반(437) 안입니다.
+        // 세로에서 300pt는 보이는 막대 영역(159) 밖이지만 숨긴 막대를 꺼내는 위쪽 절반(437) 안입니다.
         XCTAssertFalse(portrait.accepts(300, hidden: false))
         XCTAssertTrue(portrait.accepts(300, hidden: true))
-        // 가로에서 110pt는 보이는 막대 영역(96) 밖이지만 숨긴 막대의 위쪽 절반(196.5) 안입니다.
+        // 가로에서 110pt는 보이는 막대 영역(100) 밖이지만 숨긴 막대의 위쪽 절반(196.5) 안입니다.
         XCTAssertFalse(landscape.accepts(110, hidden: false))
         XCTAssertTrue(landscape.accepts(110, hidden: true))
         // 숨겨져 있어도 상태 표시줄과 화면 아래쪽 절반은 받지 않습니다.
@@ -100,12 +102,14 @@ final class ViewerChromeSwipeTests: XCTestCase {
     }
 
     func testShortSidewaysOrLowerSwipesDoNothing() {
-        // 최소 거리(20pt)보다 짧게 쓸기
-        XCTAssertEqual(landscape(30, dy: -19, hidden: false), .none)
+        // 보이는 막대 숨기기는 최소 12pt, 숨긴 막대 꺼내기는 최소 20pt부터 받습니다.
+        XCTAssertEqual(landscape(30, dy: -11, hidden: false), .none)
+        XCTAssertEqual(landscape(30, dy: -12, hidden: false), .hide)
         XCTAssertEqual(portrait(300, dy: 19, hidden: true), .none)
-        // 옆으로 넘기기(페이지 넘기기)와 섞인 대각선 (세로가 가로의 1.2배 이하)
-        XCTAssertEqual(landscape(30, dx: 50, dy: -50, hidden: false), .none)
-        XCTAssertEqual(portrait(300, dx: 120, dy: 120, hidden: true), .none)
+        XCTAssertEqual(portrait(300, dy: 20, hidden: true), .show)
+        // 옆으로 넘기기(페이지 넘기기)에 가까운 손길 (세로가 가로의 0.65배 미만)은 받지 않습니다.
+        XCTAssertEqual(landscape(30, dx: 60, dy: -30, hidden: false), .none)
+        XCTAssertEqual(portrait(300, dx: 120, dy: 40, hidden: true), .none)
         // 보이는 막대 영역 아래에서 시작한 위로 쓸기(동영상 쓸어 닫기 등)는 상관하지 않습니다.
         XCTAssertEqual(landscape(200, dy: -80, hidden: false), .none)
         XCTAssertEqual(portrait(500, dy: 120, hidden: true), .none)
@@ -118,10 +122,26 @@ final class ViewerChromeSwipeTests: XCTestCase {
     }
 
     func testAtMinimumDistanceCountsAndPortraitTopZoneExtendsFarther() {
-        XCTAssertEqual(portrait(100, dy: -20, hidden: false), .hide)
+        XCTAssertEqual(portrait(100, dy: -12, hidden: false), .hide)
+        XCTAssertEqual(portrait(100, dy: -11, hidden: false), .none)
         XCTAssertEqual(portrait(300, dy: 20, hidden: true), .show)
-        // 가로에서 100pt는 보이는 막대 영역(96) 밖입니다.
-        XCTAssertEqual(landscape(100, dy: -40, hidden: false), .none)
+        // 가로에서 101pt는 보이는 막대 영역(100) 밖이고, 세로에서 160pt도 밖입니다.
+        XCTAssertEqual(landscape(101, dy: -40, hidden: false), .none)
+        XCTAssertEqual(portrait(160, dy: -40, hidden: false), .none)
+    }
+
+    func testDiagonalUpSwipeInTopZoneHidesBarInsteadOfPaging() {
+        // 위쪽 영역(상태 표시줄 아래 ~ 159pt)에서 살짝 대각선으로 위로 쓸어도 바를 숨깁니다.
+        XCTAssertEqual(portrait(100, dx: 40, dy: -30, hidden: false), .hide)
+        XCTAssertEqual(portrait(140, dx: -40, dy: -30, hidden: false), .hide)
+        XCTAssertEqual(landscape(40, dx: 40, dy: -30, hidden: false), .hide)
+        // 손가락이 조금만 위로 움직여도(dy < -12) 숨깁니다.
+        XCTAssertEqual(portrait(100, dx: 10, dy: -13, hidden: false), .hide)
+        // 세로가 가로의 0.65배가 안 되면 페이지 넘기기에 양보합니다.
+        XCTAssertEqual(portrait(100, dx: 50, dy: -30, hidden: false), .none)
+        // 숨긴 막대도 위쪽 절반에서 살짝 대각선으로 아래로 쓸면 다시 꺼냅니다.
+        XCTAssertEqual(portrait(300, dx: 60, dy: 45, hidden: true), .show)
+        XCTAssertEqual(portrait(300, dx: 80, dy: 45, hidden: true), .none)
     }
 
     func testBeginAcceptsOnlyMeaningfulVerticalDirection() {
@@ -131,8 +151,17 @@ final class ViewerChromeSwipeTests: XCTestCase {
         // 숨긴 막대: 아래로만 시작합니다.
         XCTAssertTrue(begins(x: 2, y: 12, hidden: true))
         XCTAssertFalse(begins(x: 2, y: -12, hidden: true))
-        // 옆 쓸기(페이지 넘기기)와 짧은 옆 섞임은 시작하지 않습니다.
+        // 세로가 가로의 0.65배 이상이면 대각선이어도 시작해 페이지 넘기기에 뺏기지 않습니다.
+        XCTAssertTrue(begins(x: 30, y: -30, hidden: false))
+        XCTAssertTrue(begins(x: -30, y: -30, hidden: false))
+        XCTAssertTrue(begins(x: 15, y: -12, hidden: false))
+        XCTAssertTrue(begins(x: 30, y: 30, hidden: true))
+        XCTAssertTrue(begins(x: -15, y: 12, hidden: true))
+        // 옆 쓸기(페이지 넘기기)에 가까운 손길은 시작하지 않습니다.
         XCTAssertFalse(begins(x: 12, y: -4, hidden: false))
+        XCTAssertFalse(begins(x: 30, y: -15, hidden: false))
+        XCTAssertFalse(begins(x: 20, y: -12, hidden: false))
+        XCTAssertFalse(begins(x: 30, y: 15, hidden: true))
     }
 
     func testBeginFallsBackToVelocityAndRespectsDisabledStates() {
@@ -196,27 +225,37 @@ final class ViewerChromeSwipeBarTests: XCTestCase {
         )
     }
 
-    func testBarSwipeNeedsMinimumDistanceAndVerticalDominance() {
-        // 최소 거리(20pt)보다 짧은 쓸기는 받지 않습니다.
+    func testBarSwipeNeedsMinimumDistanceAndAllowsDiagonal() {
+        // 최소 거리(12pt)보다 짧은 쓸기는 받지 않습니다.
         XCTAssertEqual(
-            ViewerChromeSwipe.barSwipe(translation: ViewerChromeSwipePoint(x: 0, y: -19), isChromeHidden: false),
+            ViewerChromeSwipe.barSwipe(translation: ViewerChromeSwipePoint(x: 0, y: -11), isChromeHidden: false),
             .none
         )
         XCTAssertEqual(
-            ViewerChromeSwipe.barSwipe(translation: ViewerChromeSwipePoint(x: 0, y: -20), isChromeHidden: false),
+            ViewerChromeSwipe.barSwipe(translation: ViewerChromeSwipePoint(x: 0, y: -12), isChromeHidden: false),
             .hide
         )
-        // 옆으로 넘기기와 섞인 대각선은 받지 않습니다(세로가 가로의 1.2배를 넘어야 함).
+        // 옆으로 넘기기와 섞인 대각선도 세로가 가로의 0.6배 이상이면 받습니다.
         XCTAssertEqual(
             ViewerChromeSwipe.barSwipe(translation: ViewerChromeSwipePoint(x: 30, y: -30), isChromeHidden: false),
-            .none
+            .hide
         )
         XCTAssertEqual(
             ViewerChromeSwipe.barSwipe(translation: ViewerChromeSwipePoint(x: 20, y: -25), isChromeHidden: false),
             .hide
         )
+        // 세로가 가로의 0.6배가 안 되면 페이지 넘기기에 양보합니다.
         XCTAssertEqual(
-            ViewerChromeSwipe.barSwipe(translation: ViewerChromeSwipePoint(x: 40, y: 30), isChromeHidden: true),
+            ViewerChromeSwipe.barSwipe(translation: ViewerChromeSwipePoint(x: 55, y: -30), isChromeHidden: false),
+            .none
+        )
+        // 숨긴 막대의 복귀 손잡이에서 대각선 아래로 쓸어도 꺼냅니다.
+        XCTAssertEqual(
+            ViewerChromeSwipe.barSwipe(translation: ViewerChromeSwipePoint(x: 30, y: 20), isChromeHidden: true),
+            .show
+        )
+        XCTAssertEqual(
+            ViewerChromeSwipe.barSwipe(translation: ViewerChromeSwipePoint(x: 55, y: 30), isChromeHidden: true),
             .none
         )
     }
@@ -258,11 +297,13 @@ final class ViewerChromeSwipeShowZoneTests: XCTestCase {
     }
 
     func testShowZoneFallsBackToEdgeZoneWhenScreenHeightUnknown() {
-        // 화면 높이를 모르면(0) 예전처럼 위쪽 가장자리 기준 max(안전 영역 + 64, 132)으로 좁혀 잡습니다.
-        XCTAssertEqual(ViewerChromeSwipe.showZoneBottomEdge(safeAreaTop: portrait.top, screenHeight: 0), 132)
+        // 화면 높이를 모르면(0) 위쪽 가장자리 기준 max(안전 영역 + 100, 132)으로 좁혀 잡습니다.
+        XCTAssertEqual(ViewerChromeSwipe.showZoneBottomEdge(safeAreaTop: portrait.top, screenHeight: 0), 159)
         XCTAssertEqual(ViewerChromeSwipe.showZoneBottomEdge(safeAreaTop: landscape.top, screenHeight: -1), 132)
         XCTAssertTrue(inShowZone(120, top: landscape.top, height: 0))
         XCTAssertFalse(inShowZone(140, top: landscape.top, height: 0))
+        XCTAssertTrue(inShowZone(150, top: portrait.top, height: 0))
+        XCTAssertFalse(inShowZone(160, top: portrait.top, height: 0))
         // 아주 짧은 화면에서는 위쪽 경계보다 아래쪽 경계가 내려가지 않게 막습니다.
         XCTAssertEqual(ViewerChromeSwipe.showZoneBottomEdge(safeAreaTop: portrait.top, screenHeight: 80), 59)
         XCTAssertFalse(inShowZone(70, top: portrait.top, height: 80))
