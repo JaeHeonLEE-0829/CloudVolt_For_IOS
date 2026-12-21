@@ -26,15 +26,9 @@ public extension MediaViewModel {
             guard let self else {
                 return
             }
-            let saved = await saveToPhotos()
+            let outcome = await performSaveToPhotos()
             saveTask = nil
-            if saved {
-                saveOutcome = .saved
-            } else if Task.isCancelled {
-                saveOutcome = .cancelled
-            } else {
-                saveOutcome = .failed
-            }
+            saveOutcome = outcome
         }
     }
 
@@ -51,8 +45,15 @@ public extension MediaViewModel {
     /// 띄워야 합니다. 저장이 도는 동안 다시 누른 요청은 무시합니다.
     @discardableResult
     func saveToPhotos() async -> Bool {
+        await performSaveToPhotos() == .saved
+    }
+
+    /// 사진 앱에 저장하는 실제 작업입니다.
+    ///
+    /// 작업이 취소됐거나 어댑터가 취소를 알리면 `.cancelled`를 돌려줘, 화면이 오류와 구분해 안내합니다.
+    private func performSaveToPhotos() async -> PhotoSaveOutcome {
         guard let item = currentItem, !isExportingOriginal else {
-            return false
+            return .failed
         }
         isSavingToPhotos = true
         saveProgress = 0
@@ -64,18 +65,18 @@ public extension MediaViewModel {
             try await actions.saveToPhotos(item) { [weak self] fraction in
                 await self?.updateSaveProgress(fraction)
             }
-            return true
+            return .saved
         } catch is CancellationError {
-            return false
+            return .cancelled
         } catch {
             guard !Task.isCancelled else {
-                return false
+                return .cancelled
             }
             errorMessage = Self.userMessage(
                 for: error,
                 fallback: "사진 앱에 저장하지 못했어요. 사진 접근 권한을 확인해 주세요."
             )
-            return false
+            return .failed
         }
     }
 
