@@ -217,9 +217,11 @@ private final class PictureInPictureObserver: NSObject, AVPictureInPictureContro
     ) {
         // AVKit은 이 델리게이트를 메인 스레드에서 부릅니다.
         // 화면을 되돌린 뒤 그 자리에서 완료를 알려야 PiP 창이 원래 영상 자리로 돌아옵니다.
-        MainActor.assumeIsolated {
-            completionHandler(onRestore())
+        // 완료 알림은 보내지 않고(메인 액터 밖) 이 스레드에서 그대로 부릅니다.
+        let restored = MainActor.assumeIsolated {
+            onRestore()
         }
+        completionHandler(restored)
     }
 
     private nonisolated func notify(_ event: PictureInPictureEvent) {
