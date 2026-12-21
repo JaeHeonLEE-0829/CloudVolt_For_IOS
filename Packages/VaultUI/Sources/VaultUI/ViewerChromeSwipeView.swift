@@ -6,7 +6,7 @@ import VaultCore
 /// 뷰어를 담은 컨테이너 뷰에 다는 표지 뷰입니다.
 ///
 /// SwiftUI의 `.gesture(UIGestureRecognizerRepresentable)`는 SwiftUI가 관리하는 제스처
-/// 호스트 뷰에 인식기를 다는데, `TabView(.page)`·`UIScrollView`·`AVPlayerViewController`·
+/// 호스트 뷰에 인식기를 다는데, `TabView(.page)`·`UIScrollView`·AVPlayerLayer 화면·
 /// VLC 화면처럼 UIKit으로 그려지는 본문 위의 손길은 그 호스트 뷰를 거치지 않아 인식기가
 /// 받지 못합니다(1.0.8·1.0.9에서 막대 숨기기는 막대 위에서, 꺼내기는 본문 위에서
 /// 동작하지 않던 원인). 그래서 이 표지 뷰가 창이 아니라 **이 뷰어를 담은 컨테이너 뷰**

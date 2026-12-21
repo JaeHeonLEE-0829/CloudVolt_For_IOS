@@ -15,6 +15,8 @@ import SwiftUI
     final class MediaStreamPlayer {
         /// 현재 플레이어입니다. 스트리밍 URL이 없으면 `nil`입니다.
         private(set) var player: AVPlayer?
+        /// 소리를 끈 상태인지 여부입니다. 뷰어의 음소거 단추가 바꿉니다.
+        private(set) var isMuted = false
 
         @ObservationIgnored
         private var timeObserver: Any?
@@ -48,6 +50,7 @@ import SwiftUI
                 return
             }
             let newPlayer = AVPlayer(url: url)
+            newPlayer.isMuted = isMuted
             player = newPlayer
             timeObserver = newPlayer.addPeriodicTimeObserver(
                 forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
@@ -134,6 +137,15 @@ import SwiftUI
             if isPlaying {
                 player?.rate = Float(rate)
             }
+        }
+
+        /// 소리를 끄거나 켭니다. 화질을 바꾸며 플레이어를 새로 열 때도 이 값을 이어 갑니다.
+        func setMuted(_ muted: Bool) {
+            guard isMuted != muted else {
+                return
+            }
+            isMuted = muted
+            player?.isMuted = muted
         }
 
         /// 뷰 모델이 옮긴 위치로 플레이어를 옮깁니다. `rate`를 주면 멈춰 있을 때 그 속도로 다시 재생합니다.

@@ -163,6 +163,10 @@ extension MediaViewerView {
                         onInfo: { showsInfo = true }
                     )
                     .padding(.top, safeAreaTop + 4)
+                    // 가로 화면에서는 다이나믹 아일랜드·베젤이 좌우 가장자리를 차지하므로
+                    // 막대를 가로 안전 영역 안으로 들입니다(세로 화면에서는 0).
+                    .padding(.leading, proxy.safeAreaInsets.leading)
+                    .padding(.trailing, proxy.safeAreaInsets.trailing)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }

@@ -1600,3 +1600,48 @@
   VaultUI(UIKit/SwiftUI)와 VaultUITests는 Linux에서 구문 검사만 가능해 macOS Release 아카이브
   빌드로 확인합니다.
 - 버전 1.0.11(빌드 102).
+
+### 시스템 플레이어 기본 컨트롤과 위쪽 막대 겹침 수정 (1.0.12, 2026-12-21)
+
+- 실기기(1.0.11) 보고: 동영상 화면에서 `AVPlayerViewController`의 기본 상단 컨트롤
+  (X·PiP·AirPlay·음소거)과 뷰어의 위쪽 막대(`ViewerTopBar`)가 같은 자리에 겹쳐
+  글자와 단추가 가려졌습니다(`IMG_0712.jpg`, 화면 녹화). 가로로 돌리면 기본 컨트롤이
+  저절로 떠 위쪽 막대와 포개졌고, 세로에서도 한 번 누르면 위쪽 막대와 기본 컨트롤이
+  제각각 뜨고 지면서 서로 겹치거나 토글 상태가 어긋났습니다. VLC 화면은 앱이 그린
+  조절 막대 하나만 써서 문제가 없었습니다.
+- **원인**: `SystemVideoPlayer`의 `AVPlayerViewController`는 `showsPlaybackControls = true`로
+  기본 재생 컨트롤을 켜 두었는데, 이 컨트롤은 뷰어 상태(`hidesChrome`)와 따로 움직이며
+  회전·탭 때 자기 상단 단추(X·PiP·AirPlay·음소거)를 위쪽 막대와 같은 자리에 그립니다.
+  위쪽 막대도 탭으로 따로 숨고 나와 두 겹의 상단 막대가 겹쳤습니다. `showsPlaybackControls`는
+  화면에 떠 있는 동안 껐다 켜는 용도가 아니어서(Apple 문서: 켜고 끄면 UI 요소를 만들고
+  부숩니다) 상태에 맞춰 토글하는 방식은 쓸 수 없습니다.
+- **수정 — 기본 컨트롤을 끄고 앱의 조절 막대 하나로 통일**:
+  - `MediaViews+Players.swift`의 `SystemVideoPlayer`는 `AVPlayerViewController` 대신
+    영상만 그리는 `VideoPlayerLayerView`(`AVPlayerLayer`) UIView를 씁니다
+    (`videoGravity`는 기존처럼 화면 크기 설정을 따름). 시스템 기본 재생 컨트롤이 아예
+    없으므로 회전·탭과 무관하게 위쪽 막대와 겹칠 일이 없습니다.
+  - **`VideoPlayerControls`**(`VideoPlayerControls.swift`, VaultUI)를 추가했습니다. VLC 화면의
+    `VLCPlayerControls`와 같은 모양·동작으로, `hidesChrome`을 그대로 따라 위쪽 막대와 함께
+    숨고 나오며(탭 토글·10초 자동 숨김·쓸어 숨기기/꺼내기 연동) 다음을 담당합니다.
+    - 가운데 재생/일시정지, 10초 뒤로·앞으로
+    - 아래 재생 위치 막대(지난 시간·남은 시간, 막대 어디를 눌러도 그 위치로 이동)
+    - 배속 메뉴(0.5~2배, 기존 `PlaybackPreferences.supportedRates`·`viewModel.setRate`)
+    - 음소거 단추(`MediaStreamPlayer.setMuted`, 화질을 바꿔 플레이어를 새로 열어도 유지)
+    - AirPlay 기기 선택(`AVRoutePickerView`, 동영상용이라 `prioritizesVideoDevices = true`)
+    - 화면 속 화면 단추(`AVPictureInPictureController(playerLayer:)`). `VideoPictureInPicture`
+      (`VideoPictureInPicture.swift`)가 `AVPlayerLayer`에 연결하고, PiP 시작·종료 상태를
+      `AVPictureInPictureControllerDelegate`(`nonisolated` 메서드로 받아 메인 액터에서 반영)로
+      추적합니다. 앱을 내릴 때 저절로 PiP로 넘어가는
+      `canStartPictureInPictureAutomaticallyFromInline = true`도 그대로 유지합니다.
+      PiP가 떠 있는 동안 인라인 영상이 비므로 가운데에 "화면 속 화면에서 재생 중" 안내를 보여 줍니다.
+  - 작은 화면(미니 플레이어)에서는 기존처럼 조절 막대를 띄우지 않습니다(`isMiniPlayer`).
+  - **가로 화면 안전 영역**: `viewerTopBarOverlay`의 `ViewerTopBar`에 `proxy.safeAreaInsets`의
+    좌우 값을 더해, 가로에서 다이나믹 아일랜드·베젤 쪽에 닫기·동작 단추가 걸치지 않게 했습니다.
+    조절 막대는 기존 VLC 막대처럼 가로(`verticalSizeClass == .compact`)에서 좌우 64pt·아래 44pt,
+    세로에서 좌우 20pt·아래 96pt를 비웁니다.
+  - `MediaStreamPlayer`에 `isMuted`/`setMuted(_:)`를 추가하고 새로 만든 `AVPlayer`에도 적용합니다.
+  - `VLCVideoPlayer`·`VLCPlayerControls`는 바꾸지 않았습니다.
+- 검증: `VaultCore` 295개·`VaultMedia` 69개 테스트 통과(Linux Swift 6.0.3), 변경 파일
+  `swiftc -parse` 통과, `swiftformat --lint .` 0/332, `swiftlint lint --strict --no-cache` 위반 0.
+  VaultUI(UIKit/SwiftUI·AVKit) 부분은 Linux에서 구문 검사만 가능해 macOS Release 아카이브 빌드로 확인합니다.
+- 버전 1.0.12(빌드 103).
