@@ -52,6 +52,38 @@ struct VideoPlayerView: View {
             streamPlayer: streamPlayer,
             allowsFallback: allowsFallback
         )
+        .onAppear {
+            connectPictureInPicture()
+        }
+    }
+
+    /// 화면 속 화면(PiP)이 시작·종료·복귀할 때 플레이어와 뷰어 상태를 맞춥니다.
+    ///
+    /// PiP 창의 재생·일시정지·건너뛰기 단추는 AVPlayer를 직접 움직이므로, 그 결과를
+    /// 뷰어에 그대로 옮겨야 원래 화면으로 돌아왔을 때 시간과 재생 상태가 어긋나지 않습니다.
+    private func connectPictureInPicture() {
+        pictureInPicture.onStart = { [streamPlayer] in
+            streamPlayer.observesExternalPlayback = true
+        }
+        pictureInPicture.onWillStop = { [viewModel, streamPlayer] in
+            streamPlayer.syncFromPlayer(viewModel: viewModel)
+        }
+        pictureInPicture.onStop = { [viewModel, streamPlayer] in
+            streamPlayer.syncFromPlayer(viewModel: viewModel)
+            streamPlayer.observesExternalPlayback = false
+        }
+        pictureInPicture.onRestore = { [viewModel, streamPlayer] in
+            guard viewModel.isPlayable else {
+                return false
+            }
+            // 작은 화면으로 내려 두었으면 뷰어를 다시 열어 원래 영상 자리로 돌려보냅니다.
+            if viewModel.isMiniPlayer {
+                viewModel.expand()
+            }
+            streamPlayer.syncFromPlayer(viewModel: viewModel)
+            withAnimation { viewModel.hidesChrome = false }
+            return true
+        }
     }
 }
 
@@ -78,6 +110,7 @@ private struct SystemVideoPlayer: UIViewRepresentable {
     final class Coordinator {
         let gestures = PlayerGestures()
         var fills: Bool?
+        var pictureInPicture: VideoPictureInPicture?
     }
 
     func makeCoordinator() -> Coordinator {
@@ -91,13 +124,21 @@ private struct SystemVideoPlayer: UIViewRepresentable {
         view.playerLayer.videoGravity = fills ? .resizeAspectFill : .resizeAspect
         context.coordinator.fills = fills
         context.coordinator.gestures.attach(to: view, holdAndPinch: false)
-        pictureInPicture.attach(to: view.playerLayer)
+        context.coordinator.pictureInPicture = pictureInPicture
+        pictureInPicture.attach(to: view.playerLayer, player: player)
         return view
+    }
+
+    static func dismantleUIView(_: VideoPlayerLayerView, coordinator: Coordinator) {
+        // 뷰어가 닫히면 떠 있던 화면 속 화면 창도 정리합니다.
+        coordinator.pictureInPicture?.stopIfActive()
     }
 
     func updateUIView(_ view: VideoPlayerLayerView, context: Context) {
         if view.playerLayer.player !== player {
             view.playerLayer.player = player
+            // 화질을 바꾸면 플레이어가 새로 만들어지므로 PiP 컨트롤러도 새 플레이어에 맞춥니다.
+            pictureInPicture.attach(to: view.playerLayer, player: player)
         }
         context.coordinator.gestures.onTap = onTap
         context.coordinator.gestures.onClose = onClose

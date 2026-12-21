@@ -1645,3 +1645,73 @@
   `swiftc -parse` 통과, `swiftformat --lint .` 0/332, `swiftlint lint --strict --no-cache` 위반 0.
   VaultUI(UIKit/SwiftUI·AVKit) 부분은 Linux에서 구문 검사만 가능해 macOS Release 아카이브 빌드로 확인합니다.
 - 버전 1.0.12(빌드 103).
+
+### PiP 싱크·복귀 버그 수정, 플레이어 조절 막대 유리 디자인, 사진 앱 저장 확인·취소 (1.0.13, 2026-12-21)
+
+- 실기기(1.0.12) 보고: 위쪽 막대 겹침은 해결됐지만 ① 플레이어 조절 막대가
+  밋밋한 반투명 검은 박스로 바뀌어 디자인이 떨어졌고, ② PiP(화면 속 화면)를 쓰는
+  동안과 원래 영상으로 복귀할 때 **싱크가 밀리거나 넘어가는** 심각한 버그가 새로
+  생겼습니다(1.0.11의 `AVPlayerViewController`에서는 없던 문제). ③ 동영상을 사진 앱에
+  저장할 때 묻지 않고 바로 복호화·복사하며, 진행 중에 멈출 방법이 없었습니다.
+- **PiP 원인 분석** (`VideoPictureInPicture`·`MediaViews+Players`·`MediaStreamPlayer`·`MediaViewModel`):
+  - 1.0.12는 `AVPictureInPictureController(playerLayer:)`를 쓰면서 델리게이트의
+    `pictureInPictureController(_:restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:)`와
+    종료 전(`willStop`) 알림을 구현하지 않았습니다. Apple 문서: 이 복귀 알림을 구현하지 않으면
+    PiP 창의 "앱으로 복귀"를 눌렀을 때 AVKit 기본 동작으로 재생이 끊기고, PiP 창에서 바뀐
+    재생 상태·위치가 앱에 전달되지 않습니다. AVPlayerLayer는 PiP가 떠 있는 동안 프레임 공급이
+    멈추므로(Apple 문서), 복귀 처리가 없으면 인라인 화면이 멈춘 채 소리만 앞서 나가고 뒤늦게
+    영상이 따라 뛰는(싱크 밀림·점프) 증상이 납니다.
+  - PiP 창의 재생/일시정지 단추는 `AVPlayer`를 직접 움직여 뷰 모델의 `isPlaying`·`position`과
+    어긋났습니다. 뒤처진 `position`을 기준으로 `setPlaying(true)`가 다시 시크하던 경로
+    (`abs(playerSeconds - viewModel.position) > 1`)가 원래 화면 복귀 시 위치를 되돌리는
+    점프의 원인이 될 수 있어, 플레이어가 끝에 머물러 있을 때만 처음으로 옮기도록 바꿨습니다.
+  - `AVAudioSession` 모드를 `.default`로 두어 동영상 재생 세션(`.moviePlayback`)과 달랐고,
+    PiP에서 다시 재생할 때 쓰는 `AVPlayer.defaultRate`를 맞추지 않아 고른 배속이 풀렸습니다.
+- **PiP 수정**:
+  - `VideoPictureInPicture`를 다시 썼습니다. `AVPictureInPictureControllerDelegate`의
+    시작(willStart·didStart)·실패·종료(willStop·didStop)·**복귀(restore)** 를 모두 받아,
+    복귀 요청이 오면 그 자리에서 원래 영상 화면을 되돌리고(작은 화면이면 뷰어를 다시 열고,
+    위쪽 막대를 보이고, 플레이어의 실제 재생 위치·상태를 뷰 모델에 맞춤)
+    `completionHandler(true)`를 즉시 알립니다(`MainActor.assumeIsolated` — AVKit은 메인 스레드에서 부름).
+    PiP가 아직 준비되지 않았으면 2초까지 짧게 기다렸다가 한 번 시작하고, 레이어·플레이어가
+    바뀌면(화질 변경) 컨트롤러를 새로 연결하며, 뷰어가 닫히면(`dismantleUIView`) 떠 있던 PiP를 정리합니다.
+  - `MediaStreamPlayer`: PiP가 떠 있는 동안(`observesExternalPlayback`) 시간 관찰 주기마다
+    플레이어의 실제 `timeControlStatus`를 뷰 모델에 반영하고(`syncPlaybackState(isPlaying:)`),
+    PiP 종료·복귀 시 `syncFromPlayer(viewModel:)`로 위치와 재생 여부를 한 번에 맞춥니다.
+    새 플레이어에 `defaultRate = effectiveRate`, `automaticallyWaitsToMinimizeStalling = true`,
+    오디오 세션 `.playback` + `.moviePlayback` 모드를 적용합니다.
+  - `MediaViewModel.syncPlaybackState(isPlaying:)`를 추가했습니다(`seekCount`를 올리지 않아
+    플레이어를 다시 옮기지 않고, 멈추면 이어보기 위치를 남김).
+  - `SystemVideoPlayer.updateUIView`는 플레이어가 바뀌면 PiP 컨트롤러도 새 플레이어에 연결합니다.
+- **디자인: 방향 비교 후 직접 조절 막대를 유리 재질로 개선(방향 2 선택)**
+  - 방향 1(`AVPlayerViewController`의 기본 컨트롤을 다시 켜기)은 재검토 결과 쓸 수 없었습니다:
+    기본 컨트롤의 X 닫기 단추와 상단 단추(X·PiP·AirPlay·음소거)를 개별로 숨기는 공개 API가 없어
+    `ViewerTopBar`와 겹침이 다시 생기고, 위쪽 막대를 동영상에서 통째로 없애면 화질·재생 설정·
+    사진 앱 저장·공유·내려받기·항목 정보 같은 앱 동작을 쓸 길이 사라집니다. 플레이어 프레임을
+    위쪽 막대로 줄이면 전체 화면 영상이 편지함처럼 작아져 부자연스럽습니다.
+  - 그래서 방향 2로 가되, `VideoPlayerControls`를 iOS 시스템 플레이어에 가깝게 다시 디자인했습니다:
+    화면 전체를 덮던 검은 반투명 판 대신 위아래 가장자리만 부드럽게 어둡히는 그라데이션,
+    가운데 재생/일시정지는 76pt 재질 원형 단추와 54pt 10초 건너뛰기 원형 단추(얇은 테두리·부드러운 그림자),
+    아래쪽은 `.ultraThinMaterial` 둥근 패널 하나에 재생 위치 막대(진행 채움·원형 손잡이, 막대 어디를
+    눌러도 이동, VoiceOver 조절 동작)와 지난/남은 시간·배속·음소거·AirPlay·PiP 단추를 모았습니다.
+    PiP가 떠 있을 때의 "화면 속 화면에서 재생 중" 안내도 같은 재질 캡슐입니다.
+- **사진 앱에 저장 확인·진행 중 취소**:
+  - 상단 바와 내비게이션 막대의 "사진 앱에 저장"은 이제 바로 실행하지 않고
+    "사진 앱에 저장할까요?" 확인 창을 띄웁니다. 파일 이름과 크기, 복호화·복사 안내를 보여 주고
+    "사진 앱에 저장"/"취소"를 묻습니다. 취소하면 아무 작업도 시작하지 않습니다.
+  - 저장 중에는 화면 위쪽에 진행률(`saveProgress`)과 **취소** 단추가 있는 배너를 보여 줍니다.
+    취소하면 `MediaViewModel.cancelSaveToPhotos()`가 작업을 취소하고, 사진 보관함에 넘기기 전에
+    `Task.checkCancellation()`으로 중단하며(앱 계층 `saveItemToPhotos`·`writePlainFile`·`readChunk`),
+    복호화한 임시 파일을 즉시 지우고 `CancellationError`로 알립니다. 화면은 실패 알림 대신
+    "저장을 취소했어요" 안내를 띄워 오류처럼 보이지 않습니다.
+  - `MediaActions.saveToPhotos`가 진행률 콜백(`onProgress: 0...1`)을 받도록 바꿨고,
+    `MediaViewModel`에 `saveProgress`·`saveOutcome`(`PhotoSaveOutcome`: saved/cancelled/failed)·
+    `startSaveToPhotos()`·`cancelSaveToPhotos()`를 추가했습니다. 뷰는 `saveOutcome` 변화로
+    "저장했어요"/"저장을 취소했어요"를 구분해 띄우고, 실패는 기존 오류 알림으로 보여 줍니다.
+  - `VaultUITests/MediaViewModelSaveTests`: 진행률·저장 성공 결과, 진행 중 취소가 `.cancelled`로
+    끝나고 오류 문구가 남지 않는지, 어댑터가 취소를 던진 경우를 추가했습니다(새 시그니처에 맞춰 기존 시험 갱신).
+- 검증: `VaultCore` 295개·`VaultMedia` 69개 테스트 통과(Linux Swift 6.0.3), 변경 파일
+  `swiftc -parse` 통과, `swiftformat --lint .` 0/332, `swiftlint lint --strict --no-cache` 위반 0.
+  VaultUI(UIKit/SwiftUI·AVKit)와 VaultUITests는 Linux에서 구문 검사만 가능해 macOS Release 아카이브
+  빌드와 실기기 테스트로 확인합니다.
+- 버전 1.0.13(빌드 104).

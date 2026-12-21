@@ -22,27 +22,43 @@ enum PhotoSaveLimits {
 extension AppServiceIntegration {
     /// 사진·동영상 원본을 사진 앱에 저장합니다. 실패하면 사용자에게 보여 줄
     /// 문구를 담은 `MediaActionUserError`를 던집니다.
-    func saveItemToPhotos(_ item: VaultBrowserItem) async throws {
+    ///
+    /// `onProgress`에는 0...1 진행률을 알립니다. 화면이 저장을 취소하면 작업이 취소되고
+    /// 사진 앱에 넘기기 전에 중단해 임시 파일을 지운 뒤 `CancellationError`를 던집니다.
+    func saveItemToPhotos(
+        _ item: VaultBrowserItem,
+        onProgress: @escaping @Sendable (Double) async -> Void = { _ in }
+    ) async throws {
         let started = Date()
         do {
             guard !item.isDirectory, item.kind == .image || item.kind == .video else {
                 throw MediaActionUserError(message: "사진과 동영상만 사진 앱에 저장할 수 있어요.")
             }
+            try Task.checkCancellation()
             guard await Self.requestPhotoAddAuthorization() else {
                 throw MediaActionUserError(
                     message: "사진 앱에 저장하려면 설정 앱에서 CloudVault의 사진 추가 권한을 허용해 주세요."
                 )
             }
+            try Task.checkCancellation()
             let provider = try await mediaProvider()
             let fileURL = try await Self.writePhotoExportFile(
                 provider: provider,
                 itemID: item.id,
-                fileName: item.name
+                fileName: item.name,
+                onProgress: onProgress
             )
             defer { Self.removePhotoExportFiles() }
+            // 복호화를 마쳤더라도 사진 앱에 넘기기 전에 취소했으면 추가하지 않습니다.
+            try Task.checkCancellation()
             try await Self.addToPhotoLibrary(fileURL: fileURL, isVideo: item.kind == .video)
             Self.logPhotoSaved(item, started: started)
         } catch {
+            // 사용자가 취소한 것은 실패가 아닙니다. 실패 로그를 남기지 않고 그대로 알립니다.
+            if Task.isCancelled || error is CancellationError {
+                Self.removePhotoExportFiles()
+                throw CancellationError()
+            }
             Self.logPhotoSaveFailed(item, error: error)
             throw Self.photoSaveUserError(for: error)
         }

@@ -1,8 +1,50 @@
 import Foundation
 import VaultCore
 
+/// 사진 앱 저장이 끝난 결과입니다.
+public enum PhotoSaveOutcome: Equatable, Sendable {
+    /// 사진 앱에 저장했습니다.
+    case saved
+    /// 사용자가 진행 중에 취소했습니다. 사진 앱에는 아무것도 추가되지 않았습니다.
+    case cancelled
+    /// 저장하지 못했습니다. 화면에 보여 줄 오류 문구는 `errorMessage`에 있습니다.
+    case failed
+}
+
 /// 사진·동영상 원본을 사진 앱이나 공유 시트로 내보냅니다.
 public extension MediaViewModel {
+    /// 확인 창에서 저장을 고른 뒤 부릅니다. 진행률·취소를 다루도록 작업을 직접 보관합니다.
+    ///
+    /// 무거운 원본을 복호화해 옮기는 일이므로, 화면은 이 메서드 대신 `startSaveToPhotos()`로
+    /// 시작하고 진행 중에는 `cancelSaveToPhotos()`로 멈출 수 있습니다.
+    func startSaveToPhotos() {
+        guard currentItem != nil, !isExportingOriginal else {
+            return
+        }
+        saveOutcome = nil
+        saveTask = Task { [weak self] in
+            guard let self else {
+                return
+            }
+            let saved = await saveToPhotos()
+            saveTask = nil
+            if saved {
+                saveOutcome = .saved
+            } else if Task.isCancelled {
+                saveOutcome = .cancelled
+            } else {
+                saveOutcome = .failed
+            }
+        }
+    }
+
+    /// 진행 중인 사진 앱 저장을 취소합니다.
+    ///
+    /// 다운로드·복호화 작업을 멈추고, 사진 앱에 넘기기 전에 중단해 임시 파일을 지웁니다.
+    func cancelSaveToPhotos() {
+        saveTask?.cancel()
+    }
+
     /// 현재 사진·동영상을 사진 앱에 저장합니다.
     ///
     /// 실제로 저장됐을 때만 `true`를 돌려줍니다. 화면은 이 값으로만 "저장했어요"를
@@ -13,13 +55,22 @@ public extension MediaViewModel {
             return false
         }
         isSavingToPhotos = true
-        defer { isSavingToPhotos = false }
+        saveProgress = 0
+        defer {
+            isSavingToPhotos = false
+            saveProgress = 0
+        }
         do {
-            try await actions.saveToPhotos(item)
+            try await actions.saveToPhotos(item) { [weak self] fraction in
+                await self?.updateSaveProgress(fraction)
+            }
             return true
         } catch is CancellationError {
             return false
         } catch {
+            guard !Task.isCancelled else {
+                return false
+            }
             errorMessage = Self.userMessage(
                 for: error,
                 fallback: "사진 앱에 저장하지 못했어요. 사진 접근 권한을 확인해 주세요."
@@ -62,6 +113,13 @@ public extension MediaViewModel {
             )
             return nil
         }
+    }
+
+    private func updateSaveProgress(_ fraction: Double) {
+        guard isSavingToPhotos else {
+            return
+        }
+        saveProgress = min(max(fraction, 0), 1)
     }
 
     private func updateShareProgress(_ fraction: Double) {

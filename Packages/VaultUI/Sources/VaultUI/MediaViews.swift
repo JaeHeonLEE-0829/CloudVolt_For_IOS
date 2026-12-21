@@ -20,6 +20,10 @@ public struct MediaViewerView: View {
     @State var downloadLocation = ""
     /// 항목 정보 시트를 띄웠는지 여부입니다. 정보 단추는 위쪽 막대(`ViewerTopBar`)에 있습니다.
     @State var showsInfo = false
+    /// 사진 앱 저장 확인 창을 띄웠는지 여부입니다.
+    @State var showsSaveConfirmation = false
+    /// 사진 앱 저장을 진행 중에 취소했을 때 안내를 띄울지 여부입니다.
+    @State var showsSaveCancelledNotice = false
 
     public init(viewModel: MediaViewModel, onClose: (() -> Void)? = nil) {
         self.viewModel = viewModel
@@ -73,11 +77,7 @@ public struct MediaViewerView: View {
                     }
                     if let item = viewModel.currentItem, item.kind == .image || item.kind == .video {
                         Button {
-                            Task {
-                                if await viewModel.saveToPhotos() {
-                                    showsSavedNotice = true
-                                }
-                            }
+                            saveCurrentToPhotos()
                         } label: {
                             Label("사진 앱에 저장", systemImage: "square.and.arrow.down")
                         }
@@ -115,13 +115,7 @@ public struct MediaViewerView: View {
                 }
             }
             .overlay(alignment: .top) {
-                if let progressMessage {
-                    ProgressView(progressMessage)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .background(.regularMaterial, in: Capsule())
-                        .padding(.top, usesCustomTopBar ? 64 : 12)
-                }
+                viewerProgressOverlay
             }
             // 사진·동영상 위쪽 막대를 화면 안에 직접 그려 쓸어 숨기기·다시 보이기를 바로 반영합니다.
             .overlay(alignment: .top) {
@@ -155,6 +149,30 @@ public struct MediaViewerView: View {
             } message: {
                 Text("사진 앱에서 확인할 수 있어요.")
             }
+            // 무거운 동영상은 복호화해서 사진 앱에 복사하므로, 실행 전에 파일과 크기를 보여 주고 묻습니다.
+            .alert("사진 앱에 저장할까요?", isPresented: $showsSaveConfirmation) {
+                Button("사진 앱에 저장") {
+                    viewModel.startSaveToPhotos()
+                }
+                Button("취소", role: .cancel) {}
+            } message: {
+                Text(photoSaveConfirmationMessage)
+            }
+            .alert("저장을 취소했어요", isPresented: $showsSaveCancelledNotice) {
+                Button("확인", role: .cancel) {}
+            } message: {
+                Text("사진 앱에 저장하던 작업을 멈췄어요. 사진 앱에는 아무것도 추가되지 않았어요.")
+            }
+            .onChange(of: viewModel.saveOutcome) { _, outcome in
+                switch outcome {
+                case .saved:
+                    showsSavedNotice = true
+                case .cancelled:
+                    showsSaveCancelledNotice = true
+                case .failed, .none:
+                    break
+                }
+            }
             .alert("내려받기를 시작했어요", isPresented: $showsDownloadNotice) {
                 Button("확인", role: .cancel) {}
             } message: {
@@ -186,18 +204,6 @@ public struct MediaViewerView: View {
             // 이 뷰어를 담은 컨테이너 뷰에 UIKit 팬 인식기를 직접 답니다(`ViewerChromeSwipeProbe`).
             // 막대와 그 주변 스트립은 `ViewerTopBar`·`topBarSwipeStrip`의 SwiftUI `DragGesture`가 따로 받습니다.
             .background { chromeSwipeProbe.allowsHitTesting(false) }
-    }
-
-    private var progressMessage: String? {
-        if viewModel.isLoading {
-            "불러오는 중…"
-        } else if viewModel.isSavingToPhotos {
-            "사진 앱에 저장하는 중…"
-        } else if viewModel.isPreparingShare {
-            "공유할 파일을 준비하는 중… \(Int(viewModel.shareProgress * 100))%"
-        } else {
-            nil
-        }
     }
 
     @ViewBuilder

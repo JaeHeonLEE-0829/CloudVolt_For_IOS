@@ -295,13 +295,87 @@ extension MediaViewerView {
         }
     }
 
-    /// 현재 사진·동영상을 사진 앱에 저장합니다.
+    /// 현재 사진·동영상을 사진 앱에 저장하기 전에 확인 창을 띄웁니다.
+    ///
+    /// 무거운 동영상은 복호화해서 옮기므로 바로 저장하지 않고, 파일 이름과 크기를 보여 주고 물은 뒤에 시작합니다.
     func saveCurrentToPhotos() {
-        Task {
-            if await viewModel.saveToPhotos() {
-                showsSavedNotice = true
-            }
+        guard viewModel.currentItem != nil, !viewModel.isExportingOriginal else {
+            return
         }
+        showsSaveConfirmation = true
+    }
+
+    /// 화면 위쪽의 진행 안내 문구입니다. 사진 앱 저장은 진행률·취소 단추가 따로 있어 빼 둡니다.
+    var progressMessage: String? {
+        if viewModel.isLoading {
+            "불러오는 중…"
+        } else if viewModel.isPreparingShare {
+            "공유할 파일을 준비하는 중… \(Int(viewModel.shareProgress * 100))%"
+        } else {
+            nil
+        }
+    }
+
+    /// 화면 위쪽의 진행 안내입니다. 사진 앱 저장 중에는 진행률과 즉시 취소 단추를 함께 보여 줍니다.
+    @ViewBuilder
+    var viewerProgressOverlay: some View {
+        if viewModel.isSavingToPhotos {
+            saveProgressBanner
+                .padding(.top, usesCustomTopBar ? 64 : 12)
+        } else if let progressMessage {
+            ProgressView(progressMessage)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(.regularMaterial, in: Capsule())
+                .padding(.top, usesCustomTopBar ? 64 : 12)
+        }
+    }
+
+    /// 사진 앱에 저장하는 동안 보여 주는 진행률과 취소 단추입니다.
+    var saveProgressBanner: some View {
+        let fraction = min(max(viewModel.saveProgress, 0), 1)
+        return HStack(spacing: 12) {
+            ProgressView()
+                .progressViewStyle(.circular)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("사진 앱에 저장하는 중… \(Int((fraction * 100).rounded()))%")
+                    .font(.footnote.weight(.semibold).monospacedDigit())
+                ProgressView(value: fraction)
+                    .progressViewStyle(.linear)
+                    .frame(width: 112)
+            }
+            Button {
+                viewModel.cancelSaveToPhotos()
+            } label: {
+                Text("취소")
+                    .font(.footnote.weight(.bold))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.white.opacity(0.18), in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("사진 앱에 저장 취소")
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
+    }
+
+    /// 사진 앱 저장 확인 창에 보여 줄 파일 이름과 크기입니다.
+    var photoSaveConfirmationMessage: String {
+        guard let item = viewModel.currentItem else {
+            return ""
+        }
+        var lines = [item.name]
+        if item.size > 0 {
+            lines.append(ByteCountFormatter.string(fromByteCount: item.size, countStyle: .file))
+        }
+        lines.append("보관함의 원본을 복호화해서 사진 앱에 복사합니다. 시간이 걸리고 저장 공간을 많이 쓸 수 있어요.")
+        return lines.joined(separator: "\n")
     }
 
     /// 현재 사진·동영상 원본을 공유 시트로 넘길 파일로 준비합니다.

@@ -17,6 +17,12 @@ import SwiftUI
         private(set) var player: AVPlayer?
         /// 소리를 끈 상태인지 여부입니다. 뷰어의 음소거 단추가 바꿉니다.
         private(set) var isMuted = false
+        /// 화면 속 화면(PiP) 창이 떠 있는 동안 `true`입니다.
+        ///
+        /// PiP 창의 재생·일시정지 단추는 플레이어를 직접 움직여 뷰 모델을 거치지 않습니다.
+        /// 그동안은 플레이어의 실제 재생 상태를 시간 관찰 주기마다 뷰 모델에 비춥니다.
+        @ObservationIgnored
+        var observesExternalPlayback = false
 
         @ObservationIgnored
         private var timeObserver: Any?
@@ -51,6 +57,10 @@ import SwiftUI
             }
             let newPlayer = AVPlayer(url: url)
             newPlayer.isMuted = isMuted
+            // PiP 창에서 다시 재생할 때도 고른 배속을 따르도록 기본 속도를 맞춥니다.
+            newPlayer.defaultRate = Float(viewModel.effectiveRate)
+            // 느린 회선에서 잠깐 멈췄다 이어 봐도 화면과 소리가 같은 시계를 따르게 합니다.
+            newPlayer.automaticallyWaitsToMinimizeStalling = true
             player = newPlayer
             timeObserver = newPlayer.addPeriodicTimeObserver(
                 forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
@@ -113,7 +123,8 @@ import SwiftUI
         /// 뷰 모델의 재생 여부를 플레이어에 전합니다.
         ///
         /// 끝까지 재생한 뒤 다시 재생하면 뷰 모델 위치가 0으로 돌아가므로,
-        /// 플레이어 시간과 1초 넘게 다르면 먼저 그 위치로 옮깁니다.
+        /// 플레이어가 끝에 머물러 있으면 먼저 처음으로 옮깁니다. PiP 창에서 이어 재생할 때는
+        /// 뷰 모델 위치가 잠깐 뒤처져 있을 수 있으므로 플레이어를 되돌리지 않습니다.
         func setPlaying(_ isPlaying: Bool, viewModel: MediaViewModel) {
             guard let player else {
                 return
@@ -122,18 +133,25 @@ import SwiftUI
                 player.pause()
                 return
             }
+            let rate = Float(viewModel.effectiveRate)
             let playerSeconds = player.currentTime().seconds
-            if !playerSeconds.isFinite || abs(playerSeconds - viewModel.position) > 1 {
+            let restartsFromEnd = viewModel.duration > 0
+                && viewModel.position <= 0.5
+                && playerSeconds.isFinite
+                && playerSeconds >= viewModel.duration - 0.5
+            if !playerSeconds.isFinite || restartsFromEnd {
                 player.seek(
-                    to: CMTime(seconds: viewModel.position, preferredTimescale: 600)
+                    to: CMTime(seconds: max(0, viewModel.position), preferredTimescale: 600)
                 )
             }
+            player.defaultRate = rate
             player.play()
-            player.rate = Float(viewModel.effectiveRate)
+            player.rate = rate
         }
 
-        /// 재생 중일 때만 속도를 바로 반영합니다.
+        /// 재생 중일 때만 속도를 바로 반영합니다. PiP 창에서 다시 재생할 때도 이 속도를 씁니다.
         func setRate(_ rate: Double, isPlaying: Bool) {
+            player?.defaultRate = Float(rate)
             if isPlaying {
                 player?.rate = Float(rate)
             }
@@ -171,13 +189,45 @@ import SwiftUI
             player?.pause()
             player = nil
             boundViewModel = nil
+            observesExternalPlayback = false
+        }
+
+        /// 플레이어의 실제 재생 위치와 재생 여부를 뷰 모델에 맞춥니다.
+        ///
+        /// PiP 창에서 원래 화면으로 복귀하거나 PiP가 끝날 때 불러, 시각과 재생 상태가
+        /// 어긋난 채 남지 않게 합니다.
+        func syncFromPlayer(viewModel: MediaViewModel) {
+            guard let player else {
+                return
+            }
+            syncPlaybackState(from: player, viewModel: viewModel)
+            let seconds = player.currentTime().seconds
+            if seconds.isFinite, seconds >= 0 {
+                viewModel.syncPlaybackPosition(seconds)
+            }
         }
 
         private func playerDidAdvance(to seconds: TimeInterval, generation: Int) {
             guard generation == self.generation else {
                 return
             }
+            if observesExternalPlayback, let player, let viewModel = boundViewModel {
+                syncPlaybackState(from: player, viewModel: viewModel)
+            }
             boundViewModel?.syncPlaybackPosition(seconds)
+        }
+
+        /// 플레이어의 재생 여부를 뷰 모델에 반영합니다. 재생 중이 아니라 잠시 버퍼를 채우는
+        /// 동안(`waitingToPlayAtSpecifiedRate`)은 재생 중으로 봅니다.
+        private func syncPlaybackState(from player: AVPlayer, viewModel: MediaViewModel) {
+            switch player.timeControlStatus {
+            case .paused:
+                viewModel.syncPlaybackState(isPlaying: false)
+            case .playing, .waitingToPlayAtSpecifiedRate:
+                viewModel.syncPlaybackState(isPlaying: true)
+            @unknown default:
+                break
+            }
         }
 
         /// AVFoundation이 이 주소의 영상 트랙을 그릴 수 없다고 답하면 대체 재생기로
@@ -206,10 +256,12 @@ import SwiftUI
         }
 
         /// 무음 스위치가 켜져 있어도 소리가 나도록 재생 세션으로 바꿉니다.
+        ///
+        /// 동영상 재생에 맞는 모드로 두어 PiP·AirPlay에서도 소리와 화면이 같은 시계를 따릅니다.
         private static func activatePlaybackAudioSession() {
             #if os(iOS)
                 let session = AVAudioSession.sharedInstance()
-                try? session.setCategory(.playback, mode: .default)
+                try? session.setCategory(.playback, mode: .moviePlayback)
                 try? session.setActive(true)
             #endif
         }

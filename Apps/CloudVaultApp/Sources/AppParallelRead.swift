@@ -45,8 +45,10 @@ extension AppServiceIntegration {
         offset: Int64,
         byteCount: Int64
     ) async throws -> (Int64, Data) {
+        try Task.checkCancellation()
         let range = offset ..< min(offset + MediaViewerLimits.readChunkByteCount, byteCount)
         let chunk = try await provider.readPlainRange(itemID: itemID, range: range)
+        try Task.checkCancellation()
         guard chunk.count == range.count else {
             throw CocoaError(.fileReadCorruptFile)
         }

@@ -15,7 +15,7 @@ public extension MediaActions {
             loadPDFData: { _ in Data() },
             streamURL: { _ in nil },
             thumbnailData: { _, _ in nil },
-            saveToPhotos: { _ in },
+            saveToPhotos: { _, _ in },
             localFileURL: { _ in nil }
         )
     }

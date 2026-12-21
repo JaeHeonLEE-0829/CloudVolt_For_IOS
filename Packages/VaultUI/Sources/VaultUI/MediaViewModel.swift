@@ -58,6 +58,10 @@ public final class MediaViewModel {
     public private(set) var isLoading = false
     /// 사진 앱에 저장하는 중인지 여부입니다. 큰 동영상은 몇 분이 걸릴 수 있습니다.
     public internal(set) var isSavingToPhotos = false
+    /// 사진 앱에 저장하는 동안의 진행률(0...1)입니다.
+    public internal(set) var saveProgress: Double = 0
+    /// 사진 앱 저장이 끝난 결과입니다. 새 저장을 시작하면 비워지고, 끝나면 바뀝니다.
+    public internal(set) var saveOutcome: PhotoSaveOutcome?
     /// 공유할 원본 파일을 만드는 중인지 여부입니다.
     public internal(set) var isPreparingShare = false
     /// 공유할 파일을 만든 정도(0...1)입니다.
@@ -97,6 +101,9 @@ public final class MediaViewModel {
     var qualitiesLoadedItemID: String?
     /// 음악은 뷰어를 닫아도 계속 재생하도록 따로 둡니다.
     public let music: MusicPlayer
+    /// 진행 중인 사진 앱 저장 작업입니다. 취소할 때 씁니다.
+    @ObservationIgnored
+    var saveTask: Task<Void, Never>?
     /// 끝났을 때 할 일과 화면 크기를 기억해 둘 곳입니다. 없으면 기억하지 않습니다.
     @ObservationIgnored
     let defaults: UserDefaults?
@@ -503,6 +510,20 @@ public final class MediaViewModel {
         if duration > 0, position >= duration {
             position = duration
             isPlaying = false
+            saveResume()
+        }
+    }
+
+    /// 플레이어가 직접 바꾼 재생 여부를 반영합니다(화면 속 화면 창의 재생·일시정지 단추 등).
+    ///
+    /// `seekCount`를 올리지 않아 뷰가 플레이어를 다시 옮기지 않습니다.
+    /// 멈추면 그 위치를 이어보기 기록으로 남깁니다.
+    public func syncPlaybackState(isPlaying: Bool) {
+        guard isPlayable, self.isPlaying != isPlaying else {
+            return
+        }
+        self.isPlaying = isPlaying
+        if !isPlaying {
             saveResume()
         }
     }
