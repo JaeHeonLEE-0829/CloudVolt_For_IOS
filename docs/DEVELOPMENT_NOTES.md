@@ -1332,3 +1332,39 @@
   `BlockCacheAndThumbnailTests`(디스크 2차 계층·실패 무시·비우기),
   `ReadAheadMediaDataProviderTests`(첫 탐침의 첫/끝 블록 동시 선조회와
   추가 왕복 없음)를 추가·갱신했습니다.
+
+### 영상 경량 사본과 재생 화질 버튼 (1.0.6, 2026-12-21)
+
+- 데스크톱 `CloudVault` v13.19의 영상 경량 사본 규약(480p / 720p)을
+  `VaultCore`의 `LiteCopyName`에 그대로 옮겼습니다. 사본은 원본과 같은 폴더에
+  `<원본 이름>.__cv<480p|720p>.s<원본 크기 base36>.mp4` 이름으로 있고,
+  이름 안의 화질·원본 크기만으로 원본과 연결됩니다(별도 매니페스트 없음).
+  이름 생성·파싱(대소문자·앞의 0 없는 base36), 예약 표시(`.__cv`) 판정,
+  원본 크기 불일치·수정 시각 2분 초과 낡음/고아 판정(미래 날짜 원본 예외),
+  143 UTF-8 바이트 이름 상한을 데스크톱과 같게 검사합니다.
+- 경량 사본은 보관함 항목이 아닙니다. 폴더 목록(`DriveVaultListing.directItems`),
+  폴더 내려받기·백업 목록, File Provider 열거에서 숨기고, 이름 색인(SQLite)의
+  구축·증분 갱신·원격 변경·검색·폴더 미리보기·파일 수 합계에도 넣지 않습니다
+  (예전 색인에 남은 사본은 조회에서 거릅니다). 재생 화질 메뉴만
+  `DriveVaultBrowserService.companionItems(for:)`로 같은 폴더의 사본 항목을
+  이름·폴더·크기·수정 시각까지 확인해 찾습니다.
+- `MediaViewModel`에 `PlaybackQuality`(`original` / `p720` / `p480`),
+  `quality`, `availableQualities`, `setQuality(_:)`를 넣었습니다. 유효한 사본이
+  있으면 720p → 480p 순서로 기본 화질을 골라 원본을 기다리지 않고 바로 재생하고,
+  사본이 없으면 원본·화질 메뉴 숨김입니다. 상단 툴바(`QualityMenu`)와 재생 설정
+  시트의 화질 선택은 재생 위치·속도·자막을 유지한 채 스트림 주소만 바꿉니다.
+  AVPlayer(`MediaStreamPlayer`)와 VLCKit(`VLCVideoPlayerView`) 모두 기존처럼
+  `currentStreamURL` 변화를 보고 다시 열며 `position`으로 시크합니다.
+- 생애주기: 원본 파일을 휴지통으로 보낼 때 같은 폴더의 사본도 휴지통으로
+  보내고(폴더는 안의 사본과 함께 이동), 이름을 바꾸거나 다른 폴더로 옮길 때
+  사본 이름을 새 원본 이름으로 다시 지어 따라 옮깁니다. 옮길 자리에 같은 이름의
+  사본이 있으면 오래된 사본을 먼저 휴지통으로 보냅니다. File Provider의
+  삭제·이름 변경·이동도 같은 규칙을 따릅니다. 폴더를 나열할 때
+  `staleCompanionNames`로 낡거나 고아가 된 사본을 찾아 백그라운드에서 Drive
+  휴지통으로 정리하고, 정리 실패는 로그만 남기고 목록 표시·본 작업을 막지 않습니다.
+- 테스트: `LiteCopyNameTests`(이름·파싱·143바이트·낡음/고아·폴더 정리·유효 사본
+  선택·`PlaybackQuality` 6개), `NameIndexTests`에 사본 숨김 검증 1개,
+  `MediaViewModelQualityTests`(기본 720p 선택·화질 전환 시 위치/속도/자막 유지·
+  480p만 있을 때·사본 없음·전환 실패 복구 4개). `VaultCore` 267개,
+  `VaultMedia` 63개 테스트 통과, `swiftformat --lint .` 0/318,
+  `swiftlint lint --strict` 위반 0.

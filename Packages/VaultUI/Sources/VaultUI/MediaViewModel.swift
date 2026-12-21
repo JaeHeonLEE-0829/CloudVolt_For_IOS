@@ -1,4 +1,4 @@
-// swiftlint:disable type_body_length cyclomatic_complexity
+// swiftlint:disable type_body_length cyclomatic_complexity file_length
 import Foundation
 import Observation
 import VaultCore
@@ -64,6 +64,10 @@ public final class MediaViewModel {
     public private(set) var pdfData: Data?
     /// 현재 항목의 스트리밍 URL입니다. 목에서는 `nil`입니다.
     public private(set) var currentStreamURL: URL?
+    /// 지금 재생 중인 화질입니다. 유효한 경량 사본이 있으면 기본으로 그 사본을 고릅니다.
+    public internal(set) var quality: PlaybackQuality = .original
+    /// 지금 항목에서 고를 수 있는 화질입니다. 원본은 항상 들어가고 유효한 사본 화질만 더합니다.
+    public internal(set) var availableQualities: [PlaybackQuality] = [.original]
     /// 시스템 플레이어가 영상 트랙을 그리지 못해 대체 재생기로 여는 동영상 항목 ID입니다.
     ///
     /// 한 번 판별한 항목은 기억해 두어, 다시 열 때 판별을 건너뛰고 바로 대체 재생기로 엽니다.
@@ -77,6 +81,12 @@ public final class MediaViewModel {
 
     @ObservationIgnored
     let actions: MediaActions
+    /// 화질별로 찾아 둔 경량 사본 항목입니다.
+    @ObservationIgnored
+    var companionItems: [PlaybackQuality: VaultBrowserItem] = [:]
+    /// 이 항목의 사본 목록을 이미 찾았는지 기억하는 항목 ID입니다.
+    @ObservationIgnored
+    var qualitiesLoadedItemID: String?
     /// 음악은 뷰어를 닫아도 계속 재생하도록 따로 둡니다.
     public let music: MusicPlayer
     /// 끝났을 때 할 일과 화면 크기를 기억해 둘 곳입니다. 없으면 기억하지 않습니다.
@@ -237,6 +247,11 @@ public final class MediaViewModel {
         errorMessage = nil
     }
 
+    /// 화질을 바꿀 때 새 스트림 주소로 교체합니다(`MediaViewModel+Quality`가 씁니다).
+    func replaceStreamURL(_ url: URL?) {
+        currentStreamURL = url
+    }
+
     private func resetPlaybackState() {
         isRateBoosted = false
         isChromePinned = false
@@ -251,6 +266,10 @@ public final class MediaViewModel {
         pdfData = nil
         currentStreamURL = nil
         currentThumbnailData = nil
+        quality = .original
+        availableQualities = [.original]
+        companionItems = [:]
+        qualitiesLoadedItemID = nil
     }
 
     /// 길이를 알게 된 시점에 이어보기 위치를 적용합니다.
@@ -291,8 +310,14 @@ public final class MediaViewModel {
                 guard currentItem?.id == item.id else { return }
                 pdfData = data
             case .video, .audio:
-                let url = try await actions.streamURL(item)
-                guard currentItem?.id == item.id else { return }
+                if item.kind == .video {
+                    await loadAvailableQualities(for: item)
+                    guard currentItem?.id == item.id else { return }
+                }
+                let target = playbackItem(for: quality, source: item)
+                let requestedQuality = quality
+                let url = try await actions.streamURL(target)
+                guard currentItem?.id == item.id, quality == requestedQuality else { return }
                 currentStreamURL = url
             case .image:
                 // 갤러리 큰 미리보기 렌디션(1024px)입니다.

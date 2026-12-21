@@ -24,7 +24,9 @@ public extension VaultNameIndex {
         // 바이그램 거짓 양성을 제거하고 실제 부분 문자열만 남깁니다.
         var results: [VaultSearchResult] = []
         for item in candidates {
-            guard scope.contains(itemPath: item.path), let offset = SearchTextTokenizer.matchOffset(name: item.name, query: query) else {
+            guard !LiteCopyName.isCompanionName(item.name),
+                  scope.contains(itemPath: item.path), let offset = SearchTextTokenizer.matchOffset(name: item.name, query: query)
+            else {
                 continue
             }
             results.append(VaultSearchResult(item: item, matchOffset: offset))
@@ -51,7 +53,7 @@ public extension VaultNameIndex {
         var sql = """
         SELECT \(Self.itemColumnsPrefixed) FROM name_fts
         JOIN items ON items.rowid = name_fts.rowid
-        WHERE name_fts MATCH ?
+        WHERE name_fts MATCH ? AND items.name NOT GLOB '*.__cv*.mp4'
         """
         var bindings: [SQLiteValue] = [.text(expression)]
         if case let .folder(path) = scope, VaultPath.normalized(path) != VaultPath.root {
@@ -82,6 +84,7 @@ public extension VaultNameIndex {
         }
         let sql = "SELECT \(Self.itemColumns) FROM items WHERE "
             + conditions.joined(separator: " AND ")
+            + " AND name NOT GLOB '*.__cv*.mp4'"
         let rows = try database.query(sql, bindings: bindings)
         return rows.compactMap(Self.item(from:))
     }

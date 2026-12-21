@@ -45,7 +45,12 @@ actor VaultDriveFileProvider: VaultFileProviding {
             options: DriveListOptions(parentID: parentDriveID, trashed: false)
         )
         return files.compactMap { file in
-            try? model(for: file, parentID: parentID)
+            guard let model = try? model(for: file, parentID: parentID),
+                  !LiteCopyName.isCompanionName(model.name)
+            else {
+                return nil
+            }
+            return model
         }
     }
 
@@ -128,6 +133,13 @@ actor VaultDriveFileProvider: VaultFileProviding {
         let targetParentDriveID = try await driveFolderID(forParentID: toParentID)
         let current = try await drive.fileMetadata(id: id)
         let currentParents = current.parents ?? []
+        let oldParentID = currentParents.first
+        let oldName = try? decryptName(of: current)
+        // 경량 사본은 원본이 바뀔 이름·폴더를 따라갑니다. 목록은 옮기기 전에 읽어 둡니다.
+        var siblings: [(file: DriveFile, name: String)] = []
+        if !current.isFolder, let oldParentID {
+            siblings = await namedChildren(ofFolderID: oldParentID)
+        }
         // 이름만 바꾸는 경우 같은 부모를 더하고 빼지 않도록 맞춥니다.
         let addParents = currentParents.contains(targetParentDriveID)
             ? []
@@ -147,6 +159,15 @@ actor VaultDriveFileProvider: VaultFileProviding {
         } else {
             try decryptName(of: updated)
         }
+        if !current.isFolder, let oldName {
+            await moveCompanions(
+                oldSourceName: oldName,
+                newSourceName: displayName,
+                siblings: siblings,
+                oldParentID: oldParentID,
+                targetParentID: targetParentDriveID
+            )
+        }
         return VaultFileProviderItemModel(
             id: updated.id,
             parentID: toParentID,
@@ -158,7 +179,24 @@ actor VaultDriveFileProvider: VaultFileProviding {
     }
 
     func delete(id: String) async throws {
+        let info = try? await drive.fileMetadata(id: id)
+        var companions: [DriveFile] = []
+        // swiftlint:disable opening_brace
+        if let info, !info.isFolder, let parentID = info.parents?.first,
+           let name = try? decryptName(of: info)
+        {
+            // swiftlint:enable opening_brace
+            let siblings = await namedChildren(ofFolderID: parentID)
+            let companionNames = Set(LiteCopyName.companionNamesOfSource(
+                sourceName: name,
+                entries: siblings.map { LiteCopyName.FolderEntry(name: $0.name) }
+            ))
+            companions = siblings.filter { companionNames.contains($0.name) }.map(\.file)
+        }
         _ = try await drive.trash(fileID: id)
+        for companion in companions {
+            _ = try? await drive.trash(fileID: companion.id)
+        }
     }
 
     // MARK: - 내부 도우미
@@ -224,5 +262,57 @@ actor VaultDriveFileProvider: VaultFileProviding {
         let tag = cipherChunk - plainChunk
         let chunks = (body + cipherChunk - 1) / cipherChunk
         return max(body - tag * chunks, 0)
+    }
+}
+
+// MARK: - 경량 사본 동반 정리
+
+extension VaultDriveFileProvider {
+    /// 폴더의 직속 항목과 해독한 이름을 함께 가져옵니다.
+    private func namedChildren(ofFolderID folderID: String) async -> [(file: DriveFile, name: String)] {
+        let files = await (try? drive.listAllFiles(
+            options: DriveListOptions(parentID: folderID, trashed: false)
+        )) ?? []
+        return files.compactMap { file in
+            guard let name = try? crypt.decryptName(file.name) else {
+                return nil
+            }
+            return (file, name)
+        }
+    }
+
+    private func moveCompanions(
+        oldSourceName: String,
+        newSourceName: String,
+        siblings: [(file: DriveFile, name: String)],
+        oldParentID: String?,
+        targetParentID: String
+    ) async {
+        let pairs = LiteCopyName.renameCompanionPairs(
+            oldSourceName: oldSourceName,
+            newSourceName: newSourceName,
+            entries: siblings.map { LiteCopyName.FolderEntry(name: $0.name) }
+        )
+        for pair in pairs where pair.fromName != pair.toName || oldParentID != targetParentID {
+            guard let companion = siblings.first(where: { $0.name == pair.fromName })?.file else {
+                continue
+            }
+            let changesFolder = oldParentID != targetParentID
+            let encryptedCompanionName: String? = if pair.toName == pair.fromName {
+                nil
+            } else {
+                try crypt.encryptName(pair.toName.precomposedStringWithCanonicalMapping)
+            }
+            do {
+                _ = try await drive.updateMetadata(
+                    fileID: companion.id,
+                    name: encryptedCompanionName,
+                    addParents: changesFolder ? [targetParentID] : [],
+                    removeParents: changesFolder ? (oldParentID.map { [$0] } ?? []) : []
+                )
+            } catch {
+                // 사본 정리 실패는 본 이동을 막지 않습니다.
+            }
+        }
     }
 }

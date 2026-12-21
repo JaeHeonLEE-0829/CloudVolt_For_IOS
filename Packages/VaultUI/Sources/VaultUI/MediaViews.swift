@@ -62,6 +62,7 @@ public struct MediaViewerView: View {
                         previousNextButtons
                     }
                     if viewModel.currentItem?.kind == .video {
+                        QualityMenu(viewModel: viewModel)
                         PlaybackOptionsMenu(viewModel: viewModel)
                     }
                     if let item = viewModel.currentItem, item.kind == .image || item.kind == .video {

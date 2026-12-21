@@ -1,4 +1,4 @@
-// swiftlint:disable type_body_length function_body_length
+// swiftlint:disable type_body_length function_body_length file_length
 import DriveClient
 import Foundation
 import VaultCore
@@ -17,6 +17,12 @@ actor DriveVaultBrowserService {
 
     private var cachedRootFolderID: String?
     private var cachedItems: [VaultBrowserItem] = []
+    /// 폴더 경로별로 최근에 나열한 경량 사본 항목(숨김 이름)입니다.
+    private var companionItemsByFolder: [String: [VaultBrowserItem]] = [:]
+    /// 지금 낡은 사본을 정리 중인 폴더 경로입니다(한 폴더에 한 번만).
+    private var companionSweeps: Set<String> = []
+    /// 한 번의 이동 작업 동안 같은 폴더를 여러 번 나열하지 않도록 기억하는 목록입니다.
+    private var moveListingCache: [String: [VaultBrowserItem]] = [:]
 
     init(
         makeClient: @escaping @Sendable () async throws -> DriveClient,
@@ -30,6 +36,9 @@ actor DriveVaultBrowserService {
     func reset() {
         cachedRootFolderID = nil
         cachedItems = []
+        companionItemsByFolder = [:]
+        companionSweeps = []
+        moveListingCache = [:]
     }
 
     // MARK: - 목록
@@ -64,11 +73,43 @@ actor DriveVaultBrowserService {
 
     private func loadDirectItems(folderID: String, path: String) async throws -> [VaultBrowserItem] {
         let listing = try await DriveVaultListing(client: makeClient(), crypt: makeCrypt())
-        let items = try await listing.directItems(folderID: folderID, path: path)
+        let raw = try await listing.allDirectItems(folderID: folderID, path: path)
+        // 경량 사본은 보관함 항목이 아니라 목록에 보여 주지 않습니다. 재생 화질·정리용으로만 기억합니다.
+        let items = LiteCopyName.shownInVault(raw)
+        companionItemsByFolder[path] = raw.filter { !$0.isDirectory && LiteCopyName.isCompanionName($0.name) }
+        scheduleStaleSweep(path: path, raw: raw)
         let itemIDs = Set(items.map(\.id))
         cachedItems.removeAll { $0.parentID == folderID || itemIDs.contains($0.id) }
         cachedItems.append(contentsOf: items)
         return items
+    }
+
+    /// 원본 동영상과 같은 폴더에 있는 경량 사본 항목들입니다. 재생 화질 메뉴가 씁니다.
+    ///
+    /// 목록에 이미 나열해 둔 폴더면 그것을 쓰고, 아니면 그 폴더만 다시 나열합니다.
+    /// 실패하면 빈 목록이며 재생은 원본으로 이어집니다.
+    func companionItems(for source: VaultBrowserItem) async -> [VaultBrowserItem] {
+        guard !source.isDirectory, !LiteCopyName.isCompanionName(source.name) else {
+            return []
+        }
+        let folderPath = VaultPath.parent(of: source.path)
+        if let cached = companionItemsByFolder[folderPath] {
+            return cached
+        }
+        do {
+            let folderID: String = if let parentID = source.parentID {
+                parentID
+            } else {
+                try await folderID(forPath: folderPath)
+            }
+            let listing = try await DriveVaultListing(client: makeClient(), crypt: makeCrypt())
+            let raw = try await listing.allDirectItems(folderID: folderID, path: folderPath)
+            companionItemsByFolder[folderPath] = raw.filter { !$0.isDirectory && LiteCopyName.isCompanionName($0.name) }
+            scheduleStaleSweep(path: folderPath, raw: raw)
+            return companionItemsByFolder[folderPath] ?? []
+        } catch {
+            return []
+        }
     }
 
     /// 휴지통 엔진입니다. 보관함 루트 ID가 필요해 목록을 먼저 확보합니다.
@@ -152,13 +193,32 @@ actor DriveVaultBrowserService {
     func rename(item: VaultBrowserItem, newName: String) async throws -> VaultBrowserItem {
         let client = try await makeClient()
         let crypt = try await makeCrypt()
+        let parentPath = VaultPath.parent(of: item.path)
+        var siblings: [VaultBrowserItem] = []
+        // swiftlint:disable opening_brace
+        if !item.isDirectory, !LiteCopyName.isCompanionName(item.name),
+           let parentID = try? await resolvedFolderID(for: item, folderPath: parentPath)
+        {
+            // swiftlint:enable opening_brace
+            siblings = await rawFolderItems(folderID: parentID, path: parentPath) ?? []
+        }
         let updated = try await client.rename(
             fileID: item.id,
             name: crypt.encryptName(newName.precomposedStringWithCanonicalMapping)
         )
+        if !item.isDirectory {
+            await renameCompanions(
+                oldSourceName: item.name,
+                newSourceName: newName,
+                siblings: siblings,
+                client: client,
+                crypt: crypt
+            )
+        }
+        companionItemsByFolder = [:]
         var renamed = item
         renamed.name = newName
-        renamed.path = VaultPath.appending(newName, to: VaultPath.parent(of: item.path))
+        renamed.path = VaultPath.appending(newName, to: parentPath)
         renamed.modifiedAt = updated.modifiedTime ?? item.modifiedAt
         replaceCachedSubtreePaths(oldPath: item.path, newPath: renamed.path)
         if let index = cachedItems.firstIndex(where: { $0.id == item.id }) {
@@ -169,14 +229,71 @@ actor DriveVaultBrowserService {
 
     func trash(items: [VaultBrowserItem]) async throws {
         let client = try await makeClient()
+        var rawListingCache: [String: [VaultBrowserItem]] = [:]
         for item in items {
+            // 원본을 지우기 전에 같은 폴더의 사본을 찾아 둡니다.
+            // 폴더는 안의 사본과 함께 휴지통으로 가므로 파일만 찾습니다.
+            var companions: [VaultBrowserItem] = []
+            if !item.isDirectory, !LiteCopyName.isCompanionName(item.name) {
+                let folderPath = VaultPath.parent(of: item.path)
+                if let parentID = try? await resolvedFolderID(for: item, folderPath: folderPath) {
+                    let raw: [VaultBrowserItem]
+                    if let cached = rawListingCache[parentID] {
+                        raw = cached
+                    } else {
+                        let loaded = await rawFolderItems(folderID: parentID, path: folderPath) ?? []
+                        rawListingCache[parentID] = loaded
+                        raw = loaded
+                    }
+                    let names = Set(LiteCopyName.companionNamesOfSource(sourceName: item.name, in: raw))
+                    companions = raw.filter { !$0.isDirectory && names.contains($0.name) }
+                }
+            }
             _ = try await client.trash(fileID: item.id)
+            // 사본 정리 실패는 본 삭제를 막지 않습니다.
+            for companion in companions {
+                do {
+                    _ = try await client.trash(fileID: companion.id)
+                } catch {
+                    AppActivityLog.logFailure(category: .browser, action: "경량 사본 정리(원본 삭제)", error: error)
+                }
+            }
         }
+        companionItemsByFolder = [:]
         let ids = Set(items.map(\.id))
         let paths = items.map(\.path)
         cachedItems.removeAll { cached in
             ids.contains(cached.id)
                 || paths.contains { cached.path.hasPrefix($0 + "/") }
+        }
+    }
+
+    /// 원본이 바뀐 이름에 맞춰 같은 폴더의 경량 사본 이름도 바꿉니다.
+    private func renameCompanions(
+        oldSourceName: String,
+        newSourceName: String,
+        siblings: [VaultBrowserItem],
+        client: DriveClient,
+        crypt: VaultCrypt
+    ) async {
+        let pairs = LiteCopyName.renameCompanionPairs(
+            oldSourceName: oldSourceName,
+            newSourceName: newSourceName,
+            in: siblings
+        )
+        let byName = Dictionary(siblings.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        for pair in pairs where pair.fromName != pair.toName {
+            guard let companion = byName[pair.fromName] else {
+                continue
+            }
+            do {
+                _ = try await client.rename(
+                    fileID: companion.id,
+                    name: crypt.encryptName(pair.toName.precomposedStringWithCanonicalMapping)
+                )
+            } catch {
+                AppActivityLog.logFailure(category: .browser, action: "경량 사본 이름 바꾸기", error: error)
+            }
         }
     }
 
@@ -189,6 +306,7 @@ actor DriveVaultBrowserService {
     ) async throws {
         let client = try await makeClient()
         let crypt = try await makeCrypt()
+        moveListingCache = [:]
         for item in items {
             try await moveOne(
                 item: item,
@@ -200,6 +318,8 @@ actor DriveVaultBrowserService {
         }
         // 이동 결과(최종 이름·경로)는 다음 목록 새로고침으로 확정합니다.
         cachedItems = []
+        companionItemsByFolder = [:]
+        moveListingCache = [:]
     }
 
     func copy(
@@ -219,6 +339,7 @@ actor DriveVaultBrowserService {
             )
         }
         cachedItems = []
+        companionItemsByFolder = [:]
     }
 
     private func moveOne(
@@ -241,13 +362,14 @@ actor DriveVaultBrowserService {
         }
         if let conflict, item.isDirectory, conflict.isDirectory, policy == .merge {
             // 폴더 병합: 하위 항목을 대상 폴더로 옮긴 뒤 빈 원본
-            // 폴더를 휴지통으로 보냅니다.
+            // 폴더를 휴지통으로 보냅니다. 경량 사본은 원본을 옮길 때 함께 옮겨지므로
+            // 여기서는 일반 항목만 돕니다.
             let targetPath = VaultPath.appending(conflict.name, to: destinationPath)
             for child in try await childItems(
                 of: item,
                 client: client,
                 crypt: crypt
-            ) {
+            ) where !LiteCopyName.isCompanionName(child.name) {
                 try await moveOne(
                     item: child,
                     destinationPath: targetPath,
@@ -265,7 +387,24 @@ actor DriveVaultBrowserService {
                 for: item.name,
                 existingNames: siblings.map(\.name)
             )
-        let currentParentID = item.parentID
+        let sourceFolderPath = VaultPath.parent(of: item.path)
+        let isCompanion = LiteCopyName.isCompanionName(item.name)
+        let movesCompanions = !item.isDirectory && !isCompanion
+        var sourceFolderID = item.parentID
+        if movesCompanions, sourceFolderID == nil {
+            sourceFolderID = try? await folderID(forPath: sourceFolderPath)
+        }
+        // 원본을 옮기기 전에 떠나는 폴더의 목록(사본 포함)을 읽어 둡니다.
+        var beforeEntries: [VaultBrowserItem] = []
+        if movesCompanions, let sourceFolderID {
+            if let cached = moveListingCache[sourceFolderID] {
+                beforeEntries = cached
+            } else {
+                beforeEntries = await rawFolderItems(folderID: sourceFolderID, path: sourceFolderPath) ?? []
+                moveListingCache[sourceFolderID] = beforeEntries
+            }
+        }
+        let currentParentID = item.parentID ?? sourceFolderID
         let addParents = currentParentID == destinationID ? [] : [destinationID]
         var removeParents: [String] = []
         if let currentParentID, currentParentID != destinationID {
@@ -279,6 +418,81 @@ actor DriveVaultBrowserService {
             addParents: addParents,
             removeParents: removeParents
         )
+        if movesCompanions {
+            await moveCompanions(
+                CompanionMove(
+                    oldSourceName: item.name,
+                    newSourceName: finalName,
+                    beforeEntries: beforeEntries,
+                    destinationEntries: siblings,
+                    fromFolderID: currentParentID,
+                    toFolderID: destinationID
+                ),
+                client: client,
+                crypt: crypt
+            )
+        }
+    }
+
+    /// 원본이 바뀐 이름·폴더로 옮겨질 때 사본을 따라 옮기는 데 필요한 정보입니다.
+    private struct CompanionMove {
+        var oldSourceName: String
+        var newSourceName: String
+        var beforeEntries: [VaultBrowserItem]
+        var destinationEntries: [VaultBrowserItem]
+        var fromFolderID: String?
+        var toFolderID: String
+    }
+
+    /// 원본이 바뀐 이름·폴더로 옮겨질 때 같은 폴더의 사본도 따라 옮깁니다.
+    ///
+    /// 실패한 사본은 기록만 남기고 본 이동을 막지 않습니다.
+    private func moveCompanions(
+        _ move: CompanionMove,
+        client: DriveClient,
+        crypt: VaultCrypt
+    ) async {
+        let pairs = LiteCopyName.renameCompanionPairs(
+            oldSourceName: move.oldSourceName,
+            newSourceName: move.newSourceName,
+            in: move.beforeEntries
+        )
+        guard !pairs.isEmpty else {
+            return
+        }
+        let byName = Dictionary(move.beforeEntries.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        for pair in pairs {
+            guard let companion = byName[pair.fromName] else {
+                continue
+            }
+            let companionParentID = companion.parentID ?? move.fromFolderID
+            let changesFolder = companionParentID.map { $0 != move.toFolderID } ?? false
+            if !changesFolder, pair.fromName == pair.toName {
+                continue
+            }
+            do {
+                // 옮길 자리에 같은 이름의 사본이 이미 있으면 오래된 사본이므로 먼저 휴지통으로 보냅니다.
+                if let existing = move.destinationEntries.first(where: {
+                    !$0.isDirectory && $0.name == pair.toName && $0.id != companion.id
+                }) {
+                    do {
+                        _ = try await client.trash(fileID: existing.id)
+                    } catch {
+                        AppActivityLog.logFailure(category: .browser, action: "옛 경량 사본 정리", error: error)
+                    }
+                }
+                _ = try await client.updateMetadata(
+                    fileID: companion.id,
+                    name: pair.toName == pair.fromName
+                        ? nil
+                        : crypt.encryptName(pair.toName.precomposedStringWithCanonicalMapping),
+                    addParents: changesFolder ? [move.toFolderID] : [],
+                    removeParents: changesFolder ? (companionParentID.map { [$0] } ?? []) : []
+                )
+            } catch {
+                AppActivityLog.logFailure(category: .browser, action: "경량 사본 옮기기", error: error)
+            }
+        }
     }
 
     private func copyOne(
@@ -364,6 +578,70 @@ actor DriveVaultBrowserService {
     }
 
     // MARK: - 내부 도우미
+
+    /// 항목이 있는 폴더의 Drive ID입니다. `parentID`를 모르면 평문 경로로 찾습니다.
+    private func resolvedFolderID(for item: VaultBrowserItem, folderPath: String) async throws -> String {
+        if let parentID = item.parentID {
+            return parentID
+        }
+        return try await folderID(forPath: folderPath)
+    }
+
+    /// 폴더 하나의 직속 항목 전부(숨김 경량 사본 포함)입니다. 실패해도 본 작업을 막지 않습니다.
+    private func rawFolderItems(folderID: String, path: String) async -> [VaultBrowserItem]? {
+        do {
+            let listing = try await DriveVaultListing(client: makeClient(), crypt: makeCrypt())
+            return try await listing.allDirectItems(folderID: folderID, path: path)
+        } catch {
+            AppActivityLog.log(category: .browser, level: .warning, message: "경량 사본 확인용 폴더 나열 실패")
+            return nil
+        }
+    }
+
+    /// 나열한 폴더에 낡거나 고아가 된 경량 사본이 있으면 백그라운드에서 Drive 휴지통으로 보냅니다.
+    ///
+    /// 폴더 경로마다 한 번만 돌고, 실패는 로그만 남기며 목록 표시를 막지 않습니다.
+    private func scheduleStaleSweep(path: String, raw: [VaultBrowserItem]) {
+        let staleNames = Set(LiteCopyName.staleCompanionNames(in: raw))
+        guard !staleNames.isEmpty else {
+            return
+        }
+        companionItemsByFolder[path]?.removeAll { staleNames.contains($0.name) }
+        guard companionSweeps.insert(path).inserted else {
+            return
+        }
+        let stale = raw.filter { !$0.isDirectory && staleNames.contains($0.name) }
+        Task { [weak self] in
+            guard let self else {
+                return
+            }
+            await deleteStaleCompanions(stale, path: path)
+        }
+    }
+
+    private func deleteStaleCompanions(_ items: [VaultBrowserItem], path: String) async {
+        defer {
+            companionSweeps.remove(path)
+        }
+        do {
+            let client = try await makeClient()
+            var removedIDs: Set<String> = []
+            for item in items {
+                do {
+                    _ = try await client.trash(fileID: item.id)
+                    removedIDs.insert(item.id)
+                } catch {
+                    AppActivityLog.logFailure(category: .browser, action: "낡은 경량 사본 정리", error: error)
+                }
+            }
+            if !removedIDs.isEmpty {
+                companionItemsByFolder[path]?.removeAll { removedIDs.contains($0.id) }
+                AppActivityLog.log(category: .browser, message: "낡은 경량 사본 \(removedIDs.count)개를 정리했습니다")
+            }
+        } catch {
+            AppActivityLog.log(category: .browser, level: .warning, message: "낡은 경량 사본 정리 건너뜀")
+        }
+    }
 
     /// 평문 경로에 해당하는 폴더의 Drive ID입니다.
     ///

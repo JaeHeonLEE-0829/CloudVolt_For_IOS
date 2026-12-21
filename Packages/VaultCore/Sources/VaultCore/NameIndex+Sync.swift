@@ -65,7 +65,7 @@ public extension VaultNameIndex {
             for folder in folders {
                 _ = try database.query("DELETE FROM pending_folders WHERE id = ?", bindings: [.text(folder.id)])
             }
-            for item in items {
+            for item in items where !LiteCopyName.isCompanionName(item.name) {
                 try insert(item)
                 if item.isDirectory {
                     try addPending(NameIndexFolder(id: item.id, path: item.path))
@@ -114,7 +114,7 @@ public extension VaultNameIndex {
         try database.query(
             "SELECT \(Self.itemColumns) FROM items WHERE parent_path = ? ORDER BY name_key LIMIT ?",
             bindings: [.text(VaultPath.normalized(path)), .integer(Int64(limit))]
-        ).compactMap(Self.item(from:))
+        ).compactMap(Self.item(from:)).filter { !LiteCopyName.isCompanionName($0.name) }
     }
 
     /// 로그아웃할 때 저장된 이름을 모두 지웁니다.
@@ -176,6 +176,11 @@ private extension VaultNameIndex {
     }
 
     func applyUpdate(_ change: VaultBrowserItem, rootFolderID: String) throws {
+        // 경량 사본은 색인에 넣지 않습니다. 예전에 들어 있던 행은 지웁니다.
+        guard !LiteCopyName.isCompanionName(change.name) else {
+            try deleteSubtree(itemID: change.id)
+            return
+        }
         let parentPath: String? = if change.parentID == rootFolderID {
             VaultPath.root
         } else {

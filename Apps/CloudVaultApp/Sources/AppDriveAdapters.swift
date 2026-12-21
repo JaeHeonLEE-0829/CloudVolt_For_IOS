@@ -151,6 +151,10 @@ struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
     func allBackupEntries() async throws -> [DecryptedBackupEntry] {
         var entries: [DecryptedBackupEntry] = []
         let check = try await walk(folderID: rootFolderID(), pathPrefix: "") { file, path, _ in
+            // 경량 사본은 보관함 항목이 아니므로 백업 목록에도 넣지 않습니다.
+            guard !LiteCopyName.isCompanionName(VaultPath.lastComponent(of: path)) else {
+                return
+            }
             let cipherBytes = file.isFolder ? nil : file.size
             let plainBytes = cipherBytes.flatMap {
                 try? VaultCrypt.plainSize(cipherSize: Int($0))
@@ -174,6 +178,10 @@ struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
     func descendants(of folder: VaultBrowserItem) async throws -> [VaultBrowserItem] {
         var items: [VaultBrowserItem] = []
         try await walk(folderID: folder.id, pathPrefix: folder.path) { file, path, parentID in
+            // 경량 사본은 사용자에게 보이지 않으므로 폴더 내려받기에서도 뺍니다.
+            guard !LiteCopyName.isCompanionName(VaultPath.lastComponent(of: path)) else {
+                return
+            }
             items.append(Self.browserItem(file, path: path, parentID: parentID))
         }
         return items
@@ -209,10 +217,17 @@ struct DriveVaultListing: DecryptedBackupListingProviding, Sendable {
         throw AppServiceError.vaultPasswordMismatch
     }
 
-    /// 폴더 하나의 직속 항목만 조회합니다(재귀하지 않습니다).
+    /// 폴더 하나의 직속 항목만 조회합니다(재귀하지 않습니다). 경량 사본은 숨깁니다.
     ///
     /// - Parameter path: 폴더의 평문 경로입니다. 루트는 `/`입니다.
     func directItems(folderID: String, path: String) async throws -> [VaultBrowserItem] {
+        try await LiteCopyName.shownInVault(allDirectItems(folderID: folderID, path: path))
+    }
+
+    /// 폴더 하나의 직속 항목 전부입니다(숨김 경량 사본 포함).
+    ///
+    /// 화질 버튼이 원본의 사본을 찾거나 낡은 사본을 정리할 때만 씁니다.
+    func allDirectItems(folderID: String, path: String) async throws -> [VaultBrowserItem] {
         let files = try await client.listAllFiles(
             options: DriveListOptions(parentID: folderID, trashed: false)
         )
@@ -318,7 +333,7 @@ extension DriveVaultListing: VaultIndexSource {
 
     func contents(of folders: [NameIndexFolder]) async throws -> [VaultBrowserItem] {
         var rootCheck = VaultNameCheck()
-        let items: [VaultBrowserItem] = try await decryptedChildren(of: folders).compactMap { child in
+        let rawItems: [VaultBrowserItem] = try await decryptedChildren(of: folders).compactMap { child in
             if child.parent.path == VaultPath.root {
                 rootCheck.record(decrypted: child.name != nil)
             }
@@ -331,7 +346,8 @@ extension DriveVaultListing: VaultIndexSource {
             }
         }
         try Self.requireReadableNames(rootCheck)
-        return items
+        // 경량 사본은 이름 색인에 넣지 않습니다.
+        return LiteCopyName.shownInVault(rawItems)
     }
 
     func changes(after token: String) async throws -> VaultIndexChangePage {
@@ -346,6 +362,10 @@ extension DriveVaultListing: VaultIndexSource {
             guard !change.removed, let file = change.file, !file.trashed,
                   let name = try? crypt.decryptName(file.name)
             else {
+                return .removed(itemID: fileID)
+            }
+            // 경량 사본은 색인에 넣지 않습니다(예전에 들어 있던 행은 지우게 합니다).
+            if LiteCopyName.isCompanionName(name) {
                 return .removed(itemID: fileID)
             }
             return .updated(Self.browserItem(

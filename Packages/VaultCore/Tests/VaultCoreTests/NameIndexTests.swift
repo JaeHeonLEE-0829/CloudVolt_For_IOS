@@ -179,6 +179,31 @@ final class NameIndexTests: XCTestCase {
         XCTAssertEqual(results.map(\.item.id), ["nfd"])
         XCTAssertEqual(results.first?.item.name, "한글문서.txt")
     }
+
+    func testCompanionNamesAreHiddenFromRebuildChangesSearchAndPreviews() async throws {
+        let index = try VaultNameIndex(databaseURL: nil)
+        let companionName = LiteCopyName.companionName(sourceName: "기록 영상.mp4", quality: .p480, sourceSize: 1_000)
+        let visible = item("video", "기록 영상.mp4", size: 1_000, path: "/영상/기록 영상.mp4")
+        let companion = item("copy", companionName, size: 120, path: "/영상/\(companionName)")
+        try await index.rebuild(items: [visible, companion])
+        let rebuiltCount = try await index.itemCount()
+        XCTAssertEqual(rebuiltCount, 1)
+        try await index.applyChanges([
+            .upsert(item("copy2", companionName, size: 120, path: "/영상/\(companionName)")),
+        ])
+        let found = try await index.search(query: "기록")
+        XCTAssertEqual(found.map(\.item.id), ["video"])
+        let searchedCopy = try await index.search(query: "480")
+        XCTAssertTrue(searchedCopy.isEmpty)
+        let children = try await index.children(ofFolderPath: "/영상", limit: 10)
+        XCTAssertEqual(children.map(\.id), ["video"])
+        let fileCount = try await index.fileCount(underFolderPath: "/영상")
+        XCTAssertEqual(fileCount, 1)
+        let descendants = try await index.descendants(ofFolderPath: "/영상")
+        XCTAssertEqual(descendants.map(\.id), ["video"])
+        let copy = try await index.item(id: "copy")
+        XCTAssertNil(copy)
+    }
 }
 
 final class RecentSearchStoreTests: XCTestCase {

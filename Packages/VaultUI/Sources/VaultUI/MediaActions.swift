@@ -52,6 +52,11 @@ public struct MediaActions: Sendable {
         _ errorDomain: String,
         _ errorCode: Int
     ) -> Void
+    /// 원본 동영상이 있는 폴더의 경량 사본 항목들입니다(선택).
+    ///
+    /// 사본은 일반 목록에서 숨기므로 재생 화질을 고를 때만 이 경로로 찾습니다.
+    /// 비어 있으면 화질 메뉴를 숨기고 원본만 재생합니다.
+    public var liteCopyItems: (@Sendable (_ source: VaultBrowserItem) async -> [VaultBrowserItem])?
 
     public init(
         loadText: @escaping @Sendable (VaultBrowserItem) async throws -> String = { _ in "" },
@@ -60,7 +65,8 @@ public struct MediaActions: Sendable {
         thumbnailData: @escaping @Sendable (VaultBrowserItem, Int) async throws -> Data? = { _, _ in nil },
         saveToPhotos: @escaping @Sendable (VaultBrowserItem) async throws -> Void = { _ in },
         localFileURL: @escaping @Sendable (VaultBrowserItem) async throws -> URL? = { _ in nil },
-        playbackDidFail: @escaping @Sendable (VaultBrowserItem, String, Int) -> Void = { _, _, _ in }
+        playbackDidFail: @escaping @Sendable (VaultBrowserItem, String, Int) -> Void = { _, _, _ in },
+        liteCopyItems: (@Sendable (VaultBrowserItem) async -> [VaultBrowserItem])? = nil
     ) {
         self.loadText = loadText
         self.loadPDFData = loadPDFData
@@ -69,6 +75,7 @@ public struct MediaActions: Sendable {
         self.saveToPhotos = saveToPhotos
         self.localFileURL = localFileURL
         self.playbackDidFail = playbackDidFail
+        self.liteCopyItems = liteCopyItems
     }
 }
 

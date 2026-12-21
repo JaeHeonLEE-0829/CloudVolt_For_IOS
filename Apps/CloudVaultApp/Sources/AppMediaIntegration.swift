@@ -33,6 +33,7 @@ enum MediaViewerLimits {
 /// Drive 식별자는 로그와 오류 문구에 넣지 않습니다.
 @MainActor
 extension AppServiceIntegration {
+    // swiftlint:disable function_body_length
     /// 미디어 뷰어 액션입니다. 실제 Drive 보관함에 연결됩니다.
     func makeMediaActions() -> MediaActions {
         var actions = MediaActions(
@@ -85,8 +86,14 @@ extension AppServiceIntegration {
         actions.download = { [weak self] item in
             try await self?.startDownload([item])
         }
+        actions.liteCopyItems = { [weak self] source in
+            guard let self else { return [] }
+            return await viewerLiteCopyItems(for: source)
+        }
         return actions
     }
+
+    // swiftlint:enable function_body_length
 
     // MARK: - 종류별 불러오기
 
@@ -207,6 +214,11 @@ extension AppServiceIntegration {
 
     func sidecarURL(video: VaultBrowserItem, sidecar: VaultBrowserItem) -> URL? {
         cachedStreamServers[video.kind]?.url(itemID: sidecar.id, fileName: sidecar.name)
+    }
+
+    /// 원본 동영상과 같은 폴더의 경량 사본 항목들입니다. 재생 화질 메뉴가 씁니다.
+    func viewerLiteCopyItems(for source: VaultBrowserItem) async -> [VaultBrowserItem] {
+        await browserService().companionItems(for: source)
     }
 
     /// QuickLook·공유용 로컬 파일 URL입니다.

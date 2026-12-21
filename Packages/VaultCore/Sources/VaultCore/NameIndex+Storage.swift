@@ -11,6 +11,10 @@ extension VaultNameIndex {
     }
 
     func insert(_ item: VaultBrowserItem) throws {
+        // 경량 사본은 보관함 항목이 아니라 원본에 딸린 파일이라 색인에 넣지 않습니다.
+        guard !LiteCopyName.isCompanionName(item.name) else {
+            return
+        }
         let normalizedName = VaultNameNormalizer().normalizedName(item.name)
         let normalizedPath = VaultPath.normalized(item.path)
         try deleteSearchText(itemID: item.id)

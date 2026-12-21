@@ -59,7 +59,7 @@ public actor VaultNameIndex {
                 if backend == .fts5 {
                     try database.execute("DELETE FROM name_fts")
                 }
-                for item in items {
+                for item in items where !LiteCopyName.isCompanionName(item.name) {
                     try insert(item)
                 }
                 try setMeta(key: "status", value: NameIndexStatus.ready.rawValue)
@@ -92,6 +92,9 @@ public actor VaultNameIndex {
                 switch change {
                 case let .upsert(item):
                     try delete(itemID: item.id)
+                    guard !LiteCopyName.isCompanionName(item.name) else {
+                        continue
+                    }
                     try insert(item)
                 case let .removed(itemID):
                     try delete(itemID: itemID)
@@ -141,7 +144,10 @@ public actor VaultNameIndex {
             "SELECT \(Self.itemColumns) FROM items WHERE id = ?",
             bindings: [.text(id)]
         )
-        return rows.first.flatMap(Self.item(from:))
+        // 예전 색인에 남은 경량 사본은 보관함 항목으로 돌려주지 않습니다.
+        return rows.first.flatMap(Self.item(from:)).flatMap { item in
+            LiteCopyName.isCompanionName(item.name) ? nil : item
+        }
     }
 
     /// 식별자로 찾은 항목들입니다. 색인을 다 만들기 전이면 없는 항목으로 오판하지 않도록 `nil`입니다.
@@ -157,13 +163,13 @@ public actor VaultNameIndex {
         let normalized = VaultPath.normalized(path)
         if normalized == VaultPath.root {
             let rows = try database.query("SELECT \(Self.itemColumns) FROM items")
-            return rows.compactMap(Self.item(from:))
+            return rows.compactMap(Self.item(from:)).filter { !LiteCopyName.isCompanionName($0.name) }
         }
         let rows = try database.query(
             "SELECT \(Self.itemColumns) FROM items WHERE path LIKE ? ESCAPE '\\'",
             bindings: [.text(Self.likeEscaped(normalized) + "/%")]
         )
-        return rows.compactMap(Self.item(from:))
+        return rows.compactMap(Self.item(from:)).filter { !LiteCopyName.isCompanionName($0.name) }
     }
 
     /// 폴더 하위의 파일 수입니다. 색인을 다 만들기 전이면 `nil`입니다.
@@ -174,7 +180,8 @@ public actor VaultNameIndex {
         let normalized = VaultPath.normalized(path)
         let prefix = normalized == VaultPath.root ? "/" : normalized + "/"
         let rows = try database.query(
-            "SELECT COUNT(*) FROM items WHERE is_directory = 0 AND path LIKE ? ESCAPE '\\'",
+            "SELECT COUNT(*) FROM items WHERE is_directory = 0 AND path LIKE ? ESCAPE '\\'"
+                + " AND name NOT GLOB '*.__cv*.mp4'",
             bindings: [.text(Self.likeEscaped(prefix) + "%")]
         )
         return Int(rows.first?.first?.integerValue ?? 0)
