@@ -164,6 +164,29 @@ public enum ViewerChromeSwipe: Equatable, Sendable {
         return .none
     }
 
+    /// 위쪽 막대나 그 주변 스트립 위에서 시작한 쓸기를 판정합니다.
+    ///
+    /// 시작점이 이미 위쪽 막대 영역 안이므로 위치는 다시 보지 않고, 지금 상태에서
+    /// 의미 있는 방향(보이면 위로, 숨겼으면 아래로)과 최소 거리·세로 우세만 봅니다.
+    /// 이 판정은 막대 위에 직접 붙인 SwiftUI `DragGesture`가 그대로 씁니다.
+    public static func barSwipe(
+        translation: ViewerChromeSwipePoint,
+        isChromeHidden: Bool
+    ) -> ViewerChromeSwipe {
+        guard abs(translation.y) >= minimumDistance,
+              abs(translation.y) > abs(translation.x) * verticalDominance
+        else {
+            return .none
+        }
+        if translation.y < 0, !isChromeHidden {
+            return .hide
+        }
+        if translation.y > 0, isChromeHidden {
+            return .show
+        }
+        return .none
+    }
+
     private static func isWithin(start: ViewerChromeSwipePoint, height: Double) -> Bool {
         start.y >= 0 && start.y <= height
     }

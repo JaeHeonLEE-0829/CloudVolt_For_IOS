@@ -173,6 +173,55 @@ final class ViewerChromeSwipeTests: XCTestCase {
     }
 }
 
+/// 막대 위(또는 막대 주변 스트립)에 직접 붙인 DragGesture가 쓰는 판정입니다.
+/// 시작점이 이미 위쪽 영역 안이므로 위치를 다시 보지 않고 방향·거리만 봅니다.
+final class ViewerChromeSwipeBarTests: XCTestCase {
+    func testBarSwipeHidesUpWhenVisibleAndShowsDownWhenHidden() {
+        XCTAssertEqual(
+            ViewerChromeSwipe.barSwipe(translation: ViewerChromeSwipePoint(x: 2, y: -24), isChromeHidden: false),
+            .hide
+        )
+        XCTAssertEqual(
+            ViewerChromeSwipe.barSwipe(translation: ViewerChromeSwipePoint(x: -3, y: 30), isChromeHidden: true),
+            .show
+        )
+        // 이미 그 상태로 만드는 방향(보일 때 아래로, 숨겼을 때 위로)은 바꾸지 않습니다.
+        XCTAssertEqual(
+            ViewerChromeSwipe.barSwipe(translation: ViewerChromeSwipePoint(x: 0, y: 30), isChromeHidden: false),
+            .none
+        )
+        XCTAssertEqual(
+            ViewerChromeSwipe.barSwipe(translation: ViewerChromeSwipePoint(x: 0, y: -30), isChromeHidden: true),
+            .none
+        )
+    }
+
+    func testBarSwipeNeedsMinimumDistanceAndVerticalDominance() {
+        // 최소 거리(20pt)보다 짧은 쓸기는 받지 않습니다.
+        XCTAssertEqual(
+            ViewerChromeSwipe.barSwipe(translation: ViewerChromeSwipePoint(x: 0, y: -19), isChromeHidden: false),
+            .none
+        )
+        XCTAssertEqual(
+            ViewerChromeSwipe.barSwipe(translation: ViewerChromeSwipePoint(x: 0, y: -20), isChromeHidden: false),
+            .hide
+        )
+        // 옆으로 넘기기와 섞인 대각선은 받지 않습니다(세로가 가로의 1.2배를 넘어야 함).
+        XCTAssertEqual(
+            ViewerChromeSwipe.barSwipe(translation: ViewerChromeSwipePoint(x: 30, y: -30), isChromeHidden: false),
+            .none
+        )
+        XCTAssertEqual(
+            ViewerChromeSwipe.barSwipe(translation: ViewerChromeSwipePoint(x: 20, y: -25), isChromeHidden: false),
+            .hide
+        )
+        XCTAssertEqual(
+            ViewerChromeSwipe.barSwipe(translation: ViewerChromeSwipePoint(x: 40, y: 30), isChromeHidden: true),
+            .none
+        )
+    }
+}
+
 /// 바를 숨겼을 때 화면 위쪽 절반에서 아래로 쓸어 다시 꺼내는 판정을 확인합니다.
 final class ViewerChromeSwipeShowZoneTests: XCTestCase {
     private let portrait = SwipeScreen.portrait

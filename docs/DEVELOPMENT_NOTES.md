@@ -1509,3 +1509,48 @@
   `swiftformat --lint .` 0/330, `swiftlint lint --strict --no-cache` 위반 0.
   VaultUI(UIKit/SwiftUI)와 VaultUITests는 Linux에서 구문 검사만 가능해 macOS CI·Release
   아카이브 빌드로 확인합니다.
+
+### 상단 바 쓸기 제스처 계층 재설계 — 막대 직접 받기·본문은 뷰어 컨테이너 인식기 (1.0.10, 2026-12-21)
+
+- 실기기(1.0.9) 보고: 상단 바 쓸기가 여전히 동작하지 않고, 바를 내리려고 화면 위에서
+  아래로 쓸면 iOS 알림 센터가 내려옵니다(`IMG_0709.jpg`).
+- **원인**: 1.0.8·1.0.9가 붙인 `.gesture(ChromeSwipeGesture)`(`UIGestureRecognizerRepresentable`)는
+  SwiftUI가 관리하는 제스처 호스트 뷰에 인식기를 다는데, 사진·동영상 본문은
+  `TabView(.page)`의 스크롤 뷰·`ZoomingImageScrollView`(`UIScrollView`)·`AVPlayerViewController`·
+  VLC의 `UIView`처럼 UIKit 뷰로 그려집니다. 이 본문 위로 들어온 손길은 SwiftUI 제스처
+  호스트를 거치지 않아 인식기의 `shouldReceive`가 불리지 않았고, 그래서 막대 숨기기·꺼내기가
+  본문 위에서 동작하지 않았습니다. 1.0.7의 `UIWindow` 인식기는 손길은 받았지만 숨긴 막대를
+  꺼내는 시작 영역이 알림 센터가 가져가는 맨 위 가장자리(세로 123pt·가로 64pt)에 묶여 있었고
+  시작 판정이 순간 속도에 기댔습니다. 1.0.9는 꺼내기 영역만 위쪽 절반으로 넓혔을 뿐
+  손길이 인식기에 닿지 않는 원인은 그대로였습니다.
+- **수정 — 세 겹으로 보장**:
+  1. **`ViewerTopBar` 자체에 SwiftUI `DragGesture(minimumDistance: 12)`**: 막대 전체를
+     `.contentShape(Rectangle())`로 손길 영역으로 만들고 `.highPriorityGesture`로 붙여,
+     막대 위(단추 포함)를 위로 쓸면 다른 무엇에도 막히지 않고 `hidesChrome = true`가 됩니다.
+     최소 이동 12pt 뒤에만 인식하므로 막대 단추·메뉴 누르기는 그대로 동작합니다.
+  2. **막대 주변 투명 스트립(`topBarSwipeStrip`)**: 막대가 보이는 동안 위쪽 영역
+     (`ViewerChromeSwipe.topZoneHeight`, 세로 123pt·가로 96pt)만큼 `Color.clear` +
+     `contentShape(Rectangle())`의 SwiftUI `DragGesture` 스트립을 막대 뒤에 깔아, 막대 바로
+     아래 여백에서 시작한 위로 쓸기와 빈 곳 누르기(숨기기)도 UIKit 본문에 막히지 않게 했습니다.
+     사진을 확대한 동안에는 `allowsHitTesting(false)`로 사진 이동에 맡깁니다.
+  3. **뷰어 컨테이너 UIKit 팬 인식기(`ViewerChromeSwipeProbe: UIViewRepresentable`)**:
+     `ChromeSwipeGesture`(`UIGestureRecognizerRepresentable`)를 대신해, 표지 뷰가 화면에 붙으면
+     **창(window)이 아니라 이 뷰어를 담은 컨테이너 뷰**(표지 뷰에서 창 직전까지 올라간 가장
+     바깥 조상 뷰)를 찾아 `UIPanGestureRecognizer`를 직접 답니다. 컨테이너 뷰는 `TabView` 페이지·
+     확대 스크롤 뷰·`AVPlayerViewController`·VLC 화면을 모두 품는 실제 UIKit 조상이라
+     본문에서 시작한 손길도 `shouldReceive`·`shouldBegin`으로 그대로 받습니다. 화면에서
+     빠지거나 뷰어가 닫히면(`dismantleUIView`) 인식기를 뗍니다.
+     - 보일 때: 위쪽 영역(세로 123pt·가로 96pt)에서 시작한 위로 쓸기 → 숨김.
+     - 숨겼을 때: 상태 표시줄 아래 ~ 화면 위쪽 절반(세로 59~437pt, 가로 24~196.5pt)에서
+       시작한 아래로 쓸기 → 다시 보임. 맨 위 베젤을 건드리지 않아 알림 센터가 내려오지 않습니다.
+     - 다른 팬 제스처(페이지 넘기기·확대 스크롤·동영상 쓸어 닫기·AVPlayer 내부)보다 먼저 보고
+       (`shouldBeRequiredToFailBy`), `cancelsTouchesInView = false`로 단추·탭을 막지 않습니다.
+       방향이 가로이거나 현재 상태와 반대면 즉시 양보합니다(`ViewerChromeSwipe.begins`).
+- **판정 헬퍼**: `VaultCore/ViewerChromeSwipe.barSwipe(translation:isChromeHidden:)` 추가 —
+  막대·스트립 위 DragGesture용으로 시작점 재검사 없이 최소 이동 20pt·세로 우세 1.2배·방향만 봅니다.
+- 테스트: `ViewerChromeSwipeBarTests` 2개(막대 위로 숨김/아래로 보임·반대 방향 무시, 최소 거리·
+  세로 우세 경계), `ViewerChromeSwipeGestureTests`를 새 `ViewerChromeSwipeProbe.Coordinator`에 맞춤.
+- 검증: `VaultCore` 294개 테스트 통과(Linux Swift 6.0.3), 변경 파일 `swiftc -parse` 통과,
+  `swiftformat --lint .` 0/330, `swiftlint lint --strict --no-cache` 위반 0.
+  VaultUI(UIKit/SwiftUI)와 VaultUITests는 Linux에서 구문 검사만 가능해 macOS Release 아카이브
+  빌드로 확인합니다.

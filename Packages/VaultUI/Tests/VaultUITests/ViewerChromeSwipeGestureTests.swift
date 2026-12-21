@@ -5,7 +5,7 @@ import XCTest
 /// 위쪽 막대 쓸기 제스처가 받아들이는 시작점과 시작 방향을 확인합니다.
 @MainActor
 final class ViewerChromeSwipeGestureTests: XCTestCase {
-    private typealias Coordinator = ChromeSwipeGesture.Coordinator
+    private typealias Coordinator = ViewerChromeSwipeProbe.Coordinator
     private let portraitTop: CGFloat = 59
     private let portraitHeight: CGFloat = 874
     private let landscapeTop: CGFloat = 0

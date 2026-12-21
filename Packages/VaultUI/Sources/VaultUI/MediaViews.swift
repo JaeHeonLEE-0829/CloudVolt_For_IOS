@@ -176,8 +176,11 @@ public struct MediaViewerView: View {
                 shareTask?.cancel()
             }
             // 위쪽 막대를 위로 쓸면 숨기고, 아래로 쓸면 다시 보여 줍니다.
-            // 막대까지 한 뷰 계층으로 감싸 쓸기 제스처가 막대 위의 손길도 받습니다.
-            .gesture(chromeSwipeGesture)
+            // SwiftUI 제스처는 UIKit으로 그려지는 사진·동영상 본문(TabView 페이지·확대
+            // 스크롤 뷰·AVPlayerViewController·VLC 화면) 위의 손길을 받지 못하므로,
+            // 이 뷰어를 담은 컨테이너 뷰에 UIKit 팬 인식기를 직접 답니다(`ViewerChromeSwipeProbe`).
+            // 막대와 그 주변 스트립은 `ViewerTopBar`·`topBarSwipeStrip`의 SwiftUI `DragGesture`가 따로 받습니다.
+            .background { chromeSwipeProbe.allowsHitTesting(false) }
     }
 
     private var progressMessage: String? {

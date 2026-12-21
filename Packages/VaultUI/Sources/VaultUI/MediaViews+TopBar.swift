@@ -5,13 +5,16 @@ import VaultCore
 ///
 /// 시스템 내비게이션 막대 대신 뷰어 화면 안에 직접 그립니다. 막대가 화면 내용과
 /// 같은 뷰 계층에 있어 쓸어 숨기기·다시 보이기를 화면 상태(`hidesChrome`)에 따라
-/// 곧바로 반영할 수 있고, 막대 위에서 시작한 손길도 뷰어 제스처가 그대로 받습니다.
+/// 곧바로 반영할 수 있고, 막대 위에서 시작한 손길은 막대에 직접 붙인
+/// `DragGesture`가 그대로 받습니다.
 struct ViewerTopBar: View {
     let viewModel: MediaViewModel
     let item: VaultBrowserItem
     /// 넓은 화면(아이패드·가로의 맥스 아이폰)에서는 이전/다음 단추를 함께 보여 줍니다.
     let showsPreviousNext: Bool
     let directShareURL: URL?
+    /// 막대를 위로 쓸어올렸을 때 부릅니다. 다른 제스처·본문 상태와 관계없이 늘 막대를 숨깁니다.
+    let onSwipeUp: () -> Void
     let onClose: () -> Void
     let onSaveToPhotos: () -> Void
     let onShare: () -> Void
@@ -48,6 +51,24 @@ struct ViewerTopBar: View {
         .buttonStyle(.plain)
         .padding(.horizontal, 12)
         .padding(.vertical, 4)
+        // 단추 사이의 빈 곳(여백·제목 옆)에서도 쓸기를 받도록 막대 전체를 손길 영역으로 만듭니다.
+        // 최소 이동 12pt 뒤에만 인식하므로 단추·메뉴 누르기는 그대로 통과합니다.
+        .contentShape(Rectangle())
+        .highPriorityGesture(swipeUpGesture)
+    }
+
+    /// 막대 위를 위로 쓸어올리면 다른 무엇에도 막히지 않고 늘 막대를 숨깁니다.
+    private var swipeUpGesture: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onEnded { value in
+                let translation = ViewerChromeSwipePoint(
+                    x: Double(value.translation.width),
+                    y: Double(value.translation.height)
+                )
+                if ViewerChromeSwipe.barSwipe(translation: translation, isChromeHidden: false) == .hide {
+                    onSwipeUp()
+                }
+            }
     }
 
     /// 오른쪽에 모아 둔 동작 단추들입니다. 넓은 화면이 아니면 아이콘만 보입니다.
@@ -120,22 +141,29 @@ extension MediaViewerView {
     ///
     /// `GeometryReader`의 안전 영역 위쪽 값을 더해, 오버레이가 화면 끝까지 덮든
     /// 안전 영역 안에 놓이든 늘 막대가 노치·상태 표시줄 아래에 오게 합니다.
+    /// 막대 뒤에는 위쪽 영역만큼 투명한 쓸기 스트립을 깔아, 막대 바로 아래 여백에서
+    /// 시작한 쓸기·누르기도 UIKit으로 그려지는 사진·동영상 본문에 막히지 않고 받습니다.
     @ViewBuilder
     var viewerTopBarOverlay: some View {
         if usesCustomTopBar, !viewModel.hidesChrome, let item = viewModel.currentItem {
             GeometryReader { proxy in
-                ViewerTopBar(
-                    viewModel: viewModel,
-                    item: item,
-                    showsPreviousNext: horizontalSizeClass == .regular,
-                    directShareURL: shareURL,
-                    onClose: closeViewer,
-                    onSaveToPhotos: saveCurrentToPhotos,
-                    onShare: shareCurrentOriginal,
-                    onDownload: downloadCurrentItem,
-                    onInfo: { showsInfo = true }
-                )
-                .padding(.top, proxy.safeAreaInsets.top + 4)
+                let safeAreaTop = proxy.safeAreaInsets.top
+                ZStack(alignment: .top) {
+                    topBarSwipeStrip(safeAreaTop: safeAreaTop)
+                    ViewerTopBar(
+                        viewModel: viewModel,
+                        item: item,
+                        showsPreviousNext: horizontalSizeClass == .regular,
+                        directShareURL: shareURL,
+                        onSwipeUp: hideChrome,
+                        onClose: closeViewer,
+                        onSaveToPhotos: saveCurrentToPhotos,
+                        onShare: shareCurrentOriginal,
+                        onDownload: downloadCurrentItem,
+                        onInfo: { showsInfo = true }
+                    )
+                    .padding(.top, safeAreaTop + 4)
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
             .transition(.move(edge: .top).combined(with: .opacity))
@@ -143,9 +171,34 @@ extension MediaViewerView {
         }
     }
 
-    /// 화면 전체에 붙이는 위쪽 막대 쓸기 제스처입니다.
-    var chromeSwipeGesture: ChromeSwipeGesture {
-        ChromeSwipeGesture(
+    /// 위쪽 막대 주변 영역(안전 영역 위쪽 + 막대 여유)에 깔아, 보이는 막대를 위로 쓸어
+    /// 숨기는 손길과 막대 밖 빈 곳을 누르는 손길을 본문 위에서 직접 받습니다.
+    /// 사진을 확대한 동안에는 사진 이동에 맡기도록 손길을 받지 않습니다.
+    private func topBarSwipeStrip(safeAreaTop: CGFloat) -> some View {
+        Color.clear
+            .frame(maxWidth: .infinity)
+            .frame(height: ViewerChromeSwipe.topZoneHeight(safeAreaTop: Double(safeAreaTop)))
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 12)
+                    .onEnded { value in
+                        let translation = ViewerChromeSwipePoint(
+                            x: Double(value.translation.width),
+                            y: Double(value.translation.height)
+                        )
+                        if ViewerChromeSwipe.barSwipe(translation: translation, isChromeHidden: false) == .hide {
+                            hideChrome()
+                        }
+                    }
+            )
+            .onTapGesture { hideChrome() }
+            .allowsHitTesting(!viewModel.isPhotoZoomed)
+            .accessibilityHidden(true)
+    }
+
+    /// 뷰어를 담은 컨테이너 뷰에 다는 UIKit 쓸기 인식기입니다.
+    var chromeSwipeProbe: ViewerChromeSwipeProbe {
+        ViewerChromeSwipeProbe(
             isEnabled: usesCustomTopBar && !viewModel.isMiniPlayer && !viewModel.isChromePinned
                 && !viewModel.isInfoSheetPresented,
             isChromeHidden: viewModel.hidesChrome,
@@ -154,11 +207,19 @@ extension MediaViewerView {
         )
     }
 
+    /// 위쪽 막대를 즉시 숨깁니다.
+    func hideChrome() {
+        guard !viewModel.hidesChrome else {
+            return
+        }
+        withAnimation { viewModel.hidesChrome = true }
+    }
+
     /// 위쪽 막대 쓸기를 애니메이션과 함께 반영합니다.
     func handleChromeSwipe(_ action: ViewerChromeSwipe) {
         switch action {
         case .hide:
-            withAnimation { viewModel.hidesChrome = true }
+            hideChrome()
         case .show:
             withAnimation { viewModel.hidesChrome = false }
         case .none:
