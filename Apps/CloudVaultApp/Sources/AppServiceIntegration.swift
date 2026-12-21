@@ -258,8 +258,9 @@ final class AppServiceIntegration {
         await cachedIndexSynchronizer?.stop()
         try? await nameIndex()?.clear()
         invalidateCaches()
-        // 다음에 로그인하는 계정이 이전 보관함의 썸네일을 보지 않도록 지웁니다.
+        // 다음에 로그인하는 계정이 이전 보관함의 썸네일·재생 블록을 보지 않도록 지웁니다.
         await AppThumbnailCache.shared.removeAll()
+        _ = try? await playbackCacheStore.clear()
         try? FileManager.default.removeItem(at: transferQueueURL().appendingPathExtension("damaged"))
         if let firstError {
             throw firstError
@@ -283,11 +284,17 @@ final class AppServiceIntegration {
         return provider
     }
 
+    /// 썸네일과 스트리밍이 함께 쓰는 블록 캐시입니다. 메모리 캐시 아래에
+    /// 설정 화면의 재생 캐시(`PlaybackCacheStore`)를 2차 계층으로 둡니다.
     func thumbnailService() async throws -> VideoThumbnailService {
         if let cachedThumbnailService {
             return cachedThumbnailService
         }
-        let service = try await VideoThumbnailService(provider: mediaProvider())
+        let provider = try await BlockCachingMediaDataProvider(
+            base: mediaProvider(),
+            diskCache: playbackCacheStore
+        )
+        let service = VideoThumbnailService(blockCachingProvider: provider)
         cachedThumbnailService = service
         return service
     }
@@ -334,11 +341,24 @@ final class AppServiceIntegration {
             updateExpiry: { expiry in
                 try await Self.cacheSnapshot(from: store.updateExpiry(expiry))
             },
-            clear: {
-                _ = try await store.clear()
+            clear: { [weak self] in
+                if let self {
+                    await clearPlaybackCache(store: store)
+                } else {
+                    _ = try await store.clear()
+                }
                 return try await Self.cacheSnapshot(from: store.status())
             }
         )
+    }
+
+    /// 재생 캐시 비우기입니다. 메모리 블록 캐시가 있으면 함께 비웁니다.
+    private func clearPlaybackCache(store: PlaybackCacheStore) async {
+        if let provider = cachedThumbnailService?.blockCachingProvider {
+            await provider.removeAllCachedBlocks()
+        } else {
+            _ = try? await store.clear()
+        }
     }
 
     private nonisolated static func cacheSnapshot(

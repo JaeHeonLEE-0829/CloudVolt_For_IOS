@@ -1,3 +1,4 @@
+// swiftlint:disable file_length type_body_length
 import Foundation
 import VaultCore
 import VaultCrypto
@@ -14,6 +15,10 @@ import VaultCrypto
 ///   먼저, 그다음 용량 초과분을 오래된 순으로 지웁니다.
 /// - 설정은 캐시 폴더의 `settings.json`에 저장되며, 캐시를 비워도
 ///   설정은 남습니다. 사용량 계산은 설정 파일을 제외한 항목 파일만 셉니다.
+/// - 스트리밍 블록 캐시(`BlockCachingMediaDataProvider`의 2차 계층)는
+///   `itemID#blockIndex` 키를 같은 `entry-<해시>.blk` 파일로 저장합니다.
+///   블록 파일도 같은 폴더의 항목 파일이라 만료·용량·비우기 경로
+///   (`cachedBlock`·`storeBlock`·`prune`·`clear`·`status`)가 그대로 적용됩니다.
 ///
 /// 모든 파일 연산은 actor 안에서 직렬화됩니다. 큰 파일은 `store(data:)`
 /// 대신 내려받은 임시 파일을 `adopt(fileAt:itemID:fileExtension:)`로
@@ -29,12 +34,16 @@ public actor PlaybackCacheStore {
 
     private static let entryPrefix = "entry-"
     private static let settingsFileName = "settings.json"
+    private static let blockFileExtension = "blk"
 
     private let directoryURL: URL
     private let locationDescription: String?
     /// 테스트에서 작은 상한으로 축출을 검증하기 위한 내부 오버라이드입니다.
     private let capacityByteCountOverride: Int64?
     private var settings: PlaybackCacheSettings
+    /// 마지막으로 잰 캐시 폴더 전체 사용량입니다. 블록을 하나 쓸 때마다
+    /// 폴더를 다시 훑지 않도록 두고, 다른 경로가 파일을 지우면 `nil`로 둡니다.
+    private var estimatedUsedByteCount: Int64?
 
     /// 캐시 폴더를 지정해 저장소를 만듭니다. 폴더는 처음 쓸 때 만듭니다.
     /// `settings`가 `nil`이면 폴더에 저장된 설정을 읽고, 없거나 깨졌으면
@@ -238,6 +247,116 @@ public actor PlaybackCacheStore {
         try scanEntries().contains { $0.key == key(forItemID: itemID) && !$0.isSymbolicLink }
     }
 
+    // MARK: - 스트리밍 블록 캐시
+
+    /// 스트리밍 블록 하나를 캐시에서 읽습니다. 없거나 만료됐으면 `nil`입니다.
+    /// 읽으면 마지막 접근 시각을 갱신해 만료·LRU 기준을 늦춥니다.
+    public func cachedBlock(
+        itemID: String,
+        blockIndex: Int,
+        now: Date = Date()
+    ) -> Data? {
+        let url = blockEntryURL(itemID: itemID, blockIndex: blockIndex)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let isLink = (try? FileManager.default.destinationOfSymbolicLink(
+            atPath: url.path
+        )) != nil
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let type = attributes?[.type] as? FileAttributeType
+        if isLink || type != .typeRegular {
+            try? FileManager.default.removeItem(at: url)
+            estimatedUsedByteCount = nil
+            return nil
+        }
+        let lastAccessAt = attributes?[.modificationDate] as? Date
+            ?? Date(timeIntervalSince1970: 0)
+        let cutoff = now.addingTimeInterval(-settings.expiry.timeInterval)
+        if lastAccessAt <= cutoff {
+            let byteCount = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
+            try? FileManager.default.removeItem(at: url)
+            if let used = estimatedUsedByteCount {
+                estimatedUsedByteCount = max(0, used - byteCount)
+            }
+            return nil
+        }
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        try? FileManager.default.setAttributes(
+            [.modificationDate: now], ofItemAtPath: url.path
+        )
+        return data
+    }
+
+    /// 스트리밍 블록 하나를 캐시에 저장합니다. 같은 블록을 다시 쓰면 덮어씁니다.
+    /// 상한을 넘으면 만료·오래된 순으로 정리하고, 상한보다 큰 블록은 저장하지 않습니다.
+    public func storeBlock(
+        data: Data,
+        itemID: String,
+        blockIndex: Int,
+        now: Date = Date()
+    ) throws {
+        let byteCount = Int64(data.count)
+        guard byteCount > 0 else { return }
+        if let capacity = effectiveCapacityByteCount, byteCount > capacity {
+            throw PlaybackCacheError.entryTooLarge
+        }
+        try ensureDirectory()
+        if estimatedUsedByteCount == nil {
+            estimatedUsedByteCount = try? scanEntries().reduce(Int64(0)) {
+                $0 + $1.byteCount
+            }
+        }
+        let destination = blockEntryURL(itemID: itemID, blockIndex: blockIndex)
+        var previousByteCount: Int64 = 0
+        let destinationAttributes = try? FileManager.default.attributesOfItem(
+            atPath: destination.path
+        )
+        if let size = (destinationAttributes?[.size] as? NSNumber)?.int64Value {
+            previousByteCount = size
+        }
+        do {
+            try data.write(to: destination, options: [.atomic])
+        } catch {
+            throw PlaybackCacheError.writeFailed
+        }
+        try? FileManager.default.setAttributes(
+            [.modificationDate: now], ofItemAtPath: destination.path
+        )
+        if let used = estimatedUsedByteCount {
+            estimatedUsedByteCount = max(0, used - previousByteCount + byteCount)
+        }
+        if let capacity = effectiveCapacityByteCount, capacity < (estimatedUsedByteCount ?? 0) {
+            let result = try prune(now: now)
+            estimatedUsedByteCount = result.remainingByteCount
+        }
+    }
+
+    /// 스트리밍 블록 하나를 지웁니다. 지웠으면 `true`입니다.
+    @discardableResult
+    public func removeBlock(itemID: String, blockIndex: Int) -> Bool {
+        let url = blockEntryURL(itemID: itemID, blockIndex: blockIndex)
+        guard FileManager.default.fileExists(atPath: url.path) else { return false }
+        do {
+            try FileManager.default.removeItem(at: url)
+        } catch {
+            return !FileManager.default.fileExists(atPath: url.path)
+        }
+        estimatedUsedByteCount = nil
+        return true
+    }
+
+    /// 한 항목의 스트리밍 블록(`0 ..< blockCount`)을 모두 지우고 지운 개수를 반환합니다.
+    @discardableResult
+    public func removeBlocks(itemID: String, blockCount: Int) -> Int {
+        guard blockCount > 0 else { return 0 }
+        var removed = 0
+        for blockIndex in 0 ..< blockCount where removeBlock(
+            itemID: itemID, blockIndex: blockIndex
+        ) {
+            removed += 1
+        }
+        return removed
+    }
+
     /// 한 항목을 지웁니다. 지웠으면 `true`입니다.
     @discardableResult
     public func remove(itemID: String) throws -> Bool {
@@ -257,6 +376,7 @@ public actor PlaybackCacheStore {
             try removeEntryFile(entry)
             freed += entry.byteCount
         }
+        estimatedUsedByteCount = 0
         return freed
     }
 
@@ -295,11 +415,13 @@ public actor PlaybackCacheStore {
         removedCount += eviction.result.removedEntryCount
         freed += eviction.result.freedByteCount
 
-        return PlaybackCachePruneResult(
+        let result = PlaybackCachePruneResult(
             removedEntryCount: removedCount,
             freedByteCount: freed,
             remainingByteCount: survivors.reduce(0) { $0 + $1.byteCount }
         )
+        estimatedUsedByteCount = result.remainingByteCount
+        return result
     }
 }
 
@@ -319,6 +441,14 @@ private extension PlaybackCacheStore {
         return directoryURL.appendingPathComponent(
             "\(Self.entryPrefix)\(key(forItemID: itemID)).\(ext)",
             isDirectory: false
+        )
+    }
+
+    /// 블록 키는 `itemID#blockIndex`이고, 파일 이름에는 해시만 들어갑니다.
+    private func blockEntryURL(itemID: String, blockIndex: Int) -> URL {
+        entryURL(
+            itemID: "\(itemID)#\(blockIndex)",
+            fileExtension: Self.blockFileExtension
         )
     }
 
@@ -577,3 +707,5 @@ private extension PlaybackCacheStore {
         return (remaining, result)
     }
 }
+
+// swiftlint:enable file_length type_body_length

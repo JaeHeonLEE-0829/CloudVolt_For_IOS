@@ -40,11 +40,11 @@ final class ReadAheadMediaDataProviderTests: XCTestCase {
         let base = GatedProvider(fileSize: 6 * mib)
         let provider = ReadAheadMediaDataProvider(cache: BlockCachingMediaDataProvider(base: base))
 
-        // 처음 열 때(첫 블록과 끝 블록)는 필요한 블록만 받습니다.
+        // 처음 열 때는 첫 블록·끝 블록(HEAD 2 + TAIL 1)만 받습니다.
         _ = try await provider.readPlainRange(itemID: "item", range: 0 ..< 2)
         _ = try await provider.readPlainRange(itemID: "item", range: 5 * mib ..< 5 * mib + 2)
         let openingReads = await base.readRanges
-        XCTAssertEqual(openingReads.map(\.lowerBound), [0, 5 * mib])
+        XCTAssertEqual(openingReads.map(\.lowerBound).sorted(), [0, mib, 5 * mib])
 
         // 이어서 읽으면 뒤 블록까지 함께 받습니다(2 + 4개가 모여야 응답합니다).
         await base.setGate(6)
@@ -89,9 +89,11 @@ final class ReadAheadMediaDataProviderTests: XCTestCase {
         let data = try await provider.readPlainRange(itemID: "item", range: 0 ..< mib)
         XCTAssertEqual(data.count, Int(mib))
         let reads = await base.readRanges
+        // 이어 읽을 블록과 함께 파일 끝 블록(11)도 첫 읽기에서 동시에 선조회됩니다.
+        let expectedBlocks = (0 ..< Int64(aheadBlocks)) + [11]
         XCTAssertEqual(
             reads.map(\.lowerBound).sorted(),
-            (0 ..< Int64(aheadBlocks)).map { $0 * mib }
+            expectedBlocks.map { $0 * mib }.sorted()
         )
     }
 
@@ -106,30 +108,46 @@ final class ReadAheadMediaDataProviderTests: XCTestCase {
         let reads = await base.readRanges
         let aheadBlocks = Int(ReadAheadMediaDataProvider.readAheadByteCount / mib) + 1
         let expectedEnd = Swift.min(Int64(16), 11 + Int64(aheadBlocks) - 1)
+        // 시크한 위치부터 미리 받는 블록과 첫 읽기의 HEAD/TAIL 블록(0, 1, 15)을 함께 받습니다.
+        let seekBlocks = Array(10 ..< expectedEnd)
         XCTAssertEqual(
             reads.map(\.lowerBound).sorted(),
-            (10 ..< expectedEnd).map { $0 * mib }
+            ([0, 1] + seekBlocks).map { $0 * mib }.sorted()
         )
     }
 
-    func testSmallProbeReadDoesNotStartReadAhead() async throws {
+    func testSmallProbeReadPrefetchesFirstAndLastBlocksTogether() async throws {
         let base = GatedProvider(fileSize: 12 * mib)
         let provider = ReadAheadMediaDataProvider(cache: BlockCachingMediaDataProvider(base: base))
+        // 첫 블록과 마지막 블록이 함께 도착해야 응답합니다(하나씩 받으면 시간 초과).
+        await base.setGate(3)
 
-        // `bytes=0-1` 같은 작은 탐침 요청은 목차를 먼저 받도록 미리 받기를 시작하지 않습니다.
-        _ = try await provider.readPlainRange(itemID: "item", range: 0 ..< 2)
-        _ = try await provider.readPlainRange(itemID: "item", range: 11 * mib ..< 11 * mib + 64)
+        // `bytes=0-1` 같은 작은 탐침 요청은 목차(moov)를 위해 파일 끝 블록도 동시에 받습니다.
+        let probe = try await provider.readPlainRange(itemID: "item", range: 0 ..< 2)
+        XCTAssertEqual(probe.count, 2)
+        let openingReads = await base.readRanges
+        XCTAssertEqual(openingReads.map(\.lowerBound).sorted(), [0, mib, 11 * mib])
+
+        // 탐침 직후 파일 끝 목차를 읽어도 추가 왕복이 없습니다.
+        let tail = try await provider.readPlainRange(
+            itemID: "item", range: 11 * mib ..< 11 * mib + 64
+        )
+        XCTAssertEqual(tail.count, 64)
+        let readsAfterTail = await base.readRanges
+        XCTAssertEqual(readsAfterTail.count, 3)
+
+        // 이어 읽기용 미리 받기(2~10블록)는 시작하지 않습니다.
         try await Task.sleep(nanoseconds: 100_000_000)
-
         let reads = await base.readRanges
-        XCTAssertEqual(reads.map(\.lowerBound).sorted(), [0, 11 * mib])
+        XCTAssertEqual(reads.map(\.lowerBound).sorted(), [0, mib, 11 * mib])
     }
 
     func testMultiBlockReadFetchesBlocksConcurrently() async throws {
         let base = GatedProvider(fileSize: 10 * mib)
         let cache = BlockCachingMediaDataProvider(base: base)
-        // 블록 2·3·4가 함께 도착해야 응답합니다. 차례로 읽으면 여기서 멈춥니다.
-        await base.setGate(3)
+        // 요청 블록 2·3·4와 첫 읽기의 HEAD/TAIL 블록(0·1·9)이 함께 도착해야 응답합니다.
+        // 차례로 읽으면 여기서 멈춥니다.
+        await base.setGate(6)
 
         let data = try await cache.readPlainRange(itemID: "item", range: 2 * mib ..< 5 * mib)
         XCTAssertEqual(data.count, Int(3 * mib))
@@ -137,7 +155,10 @@ final class ReadAheadMediaDataProviderTests: XCTestCase {
         XCTAssertEqual(data[data.startIndex + Int(mib)], 3)
         XCTAssertEqual(data[data.startIndex + Int(2 * mib)], 4)
         let reads = await base.readRanges
-        XCTAssertEqual(reads.map(\.lowerBound).sorted(), [2 * mib, 3 * mib, 4 * mib])
+        XCTAssertEqual(
+            reads.map(\.lowerBound).sorted(),
+            [0, mib, 2 * mib, 3 * mib, 4 * mib, 9 * mib]
+        )
     }
 
     func testPrepareForThumbnailFetchesInitialBlocksConcurrently() async throws {

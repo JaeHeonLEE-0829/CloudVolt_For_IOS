@@ -1,13 +1,21 @@
+// swiftlint:disable type_body_length
 import Foundation
 import VaultCore
 
 /// `MediaDataProvider` 앞에 붙는 1MB 블록 캐시입니다(PRD 5.5).
 ///
+/// - 1차 계층은 메모리 LRU 캐시(최대 64MB)이고, `diskCache`를 넘기면
+///   `PlaybackCacheStore`가 2차 계층으로 붙어 블록을 `itemID#blockIndex`
+///   키로 디스크에 보관합니다. 앱을 다시 켜도 한 번 본 구간은 Drive에
+///   다시 요청하지 않습니다.
 /// - 블록 배치·축출 규칙은 VaultCore의 `VideoBlockCachePlanner`와
 ///   `VideoBlockLRUCache`를 그대로 재사용합니다(1MB 블록, 최대 64MB).
 /// - 처음 열 때는 HEAD 2블록 + TAIL 1블록을 보호 블록으로 먼저 확보하고
 ///   (`prepareForThumbnail`), 읽는 동안에는 읽기 위치 주변 SPAN 2블록과
 ///   HEAD/TAIL을 보호해 축출을 마지막까지 미룹니다.
+/// - 파일 크기를 안 첫 읽기(`readPlainRange`)에서도 HEAD/TAIL 블록을
+///   동시에 미리 받기 시작해, `bytes=0-1` 탐침 뒤에 `moov`가 파일 끝에
+///   있는 동영상의 목차를 왕복 대기 없이 읽습니다.
 /// - 루프백 프록시(`LoopbackStreamServer`)와 리소스 로더 델리게이트는
 ///   이 프로바이더를 감싸면 Range 요청이 블록 단위로 재사용됩니다.
 ///
@@ -17,19 +25,27 @@ import VaultCore
 /// 로그·오류 메시지에 노출하지 않습니다.
 public actor BlockCachingMediaDataProvider: MediaDataProvider {
     private let base: any MediaDataProvider
+    /// 메모리 캐시 아래의 디스크 캐시입니다. nil이면 메모리 캐시만 씁니다.
+    private let diskCache: PlaybackCacheStore?
     private var cache: VideoBlockLRUCache
     private var blockData: [String: Data] = [:]
     private var plainSizes: [String: Int64] = [:]
     /// 미리 받는 중인 블록입니다. 같은 블록을 읽으려는 요청은 이 작업을 함께 기다립니다.
     private var prefetches: [String: Task<Data, Error>] = [:]
+    /// 첫·끝 블록 선조회를 이미 시작한 항목입니다.
+    private var initialPrefetchesStarted: Set<String> = []
 
-    /// - Parameter capacityByteCount: 블록 캐시 전체 상한입니다.
+    /// - Parameter capacityByteCount: 메모리 블록 캐시 전체 상한입니다.
     ///   기본값은 기획 상한인 64MB입니다.
+    /// - Parameter diskCache: 메모리 캐시가 비었거나 앱을 다시 켰을 때 읽을
+    ///   디스크 캐시입니다. 디스크 오류는 재생을 막지 않고 메모리·Drive 경로로 이어갑니다.
     public init(
         base: any MediaDataProvider,
-        capacityByteCount: Int64 = VideoBlockCachePlanner.maxCacheByteCount
+        capacityByteCount: Int64 = VideoBlockCachePlanner.maxCacheByteCount,
+        diskCache: PlaybackCacheStore? = nil
     ) {
         self.base = base
+        self.diskCache = diskCache
         cache = VideoBlockLRUCache(capacityByteCount: capacityByteCount)
     }
 
@@ -53,6 +69,10 @@ public actor BlockCachingMediaDataProvider: MediaDataProvider {
         let upper = min(fileSize, range.upperBound)
         guard lower < upper else { return Data() }
         let clampedRange = lower ..< upper
+
+        // 파일 크기를 안 첫 읽기에서 첫 블록과 끝 블록을 동시에 미리 받습니다.
+        // 작은 탐침(bytes=0-1) 뒤 바로 파일 끝 목차(moov)를 읽어도 왕복을 더 기다리지 않습니다.
+        startInitialPrefetchIfNeeded(itemID: itemID, fileSize: fileSize)
 
         let protected = protectedBlocks(itemID: itemID, fileSize: fileSize, around: lower)
         refreshProtection(itemID: itemID, protected: protected)
@@ -133,6 +153,18 @@ public actor BlockCachingMediaDataProvider: MediaDataProvider {
     /// 차례로 받으면 Drive 첫 응답(1~1.5초)을 여러 번 기다립니다.
     public func prewarm(itemID: String) async throws {
         let fileSize = try await plainSize(itemID: itemID)
+        initialPrefetchesStarted.insert(itemID)
+        startFetching(
+            VideoBlockCachePlanner.initialBlocks(fileSize: fileSize),
+            itemID: itemID,
+            fileSize: fileSize
+        )
+    }
+
+    /// 첫 읽기에서 HEAD/TAIL 블록 선조회를 한 번만 시작합니다.
+    private func startInitialPrefetchIfNeeded(itemID: String, fileSize: Int64) {
+        guard !initialPrefetchesStarted.contains(itemID) else { return }
+        initialPrefetchesStarted.insert(itemID)
         startFetching(
             VideoBlockCachePlanner.initialBlocks(fileSize: fileSize),
             itemID: itemID,
@@ -167,7 +199,10 @@ public actor BlockCachingMediaDataProvider: MediaDataProvider {
     public func prepareForThumbnail(itemID: String) async throws -> Int64 {
         let fileSize = try await plainSize(itemID: itemID)
         let initial = VideoBlockCachePlanner.initialBlocks(fileSize: fileSize)
-        refreshProtection(itemID: itemID, protected: Set(initial))
+        let protected = Set(initial)
+        refreshProtection(itemID: itemID, protected: protected)
+        initialPrefetchesStarted.insert(itemID)
+        startFetching(initial, itemID: itemID, fileSize: fileSize)
         try await withThrowingTaskGroup(of: Void.self) { group in
             for blockIndex in initial {
                 group.addTask {
@@ -181,6 +216,8 @@ public actor BlockCachingMediaDataProvider: MediaDataProvider {
             }
             try await group.waitForAll()
         }
+        // 선조회 작업이 넣은 블록을 보호 블록으로 올립니다.
+        refreshProtection(itemID: itemID, protected: protected)
         return fileSize
     }
 
@@ -199,19 +236,35 @@ public actor BlockCachingMediaDataProvider: MediaDataProvider {
         cache.contains(fileID: itemID, blockIndex: blockIndex)
     }
 
-    /// 한 항목의 블록과 크기 캐시를 지웁니다.
-    public func removeCachedBlocks(itemID: String) {
+    /// 한 항목의 블록과 크기 캐시를 지웁니다. 디스크 캐시의 블록도 함께 지웁니다.
+    public func removeCachedBlocks(itemID: String) async {
         cache.remove(fileID: itemID)
         blockData = blockData.filter { !isKey($0.key, forItemID: itemID) }
+        let pendingKeys = prefetches.keys.filter { isKey($0, forItemID: itemID) }
+        for key in pendingKeys {
+            prefetches[key]?.cancel()
+            prefetches[key] = nil
+        }
+        let fileSize = plainSizes[itemID]
         plainSizes[itemID] = nil
+        initialPrefetchesStarted.remove(itemID)
+        if let fileSize, let diskCache {
+            let blockCount = VideoBlockCachePlanner.blockCount(fileSize: fileSize)
+            _ = await diskCache.removeBlocks(itemID: itemID, blockCount: blockCount)
+        }
     }
 
-    /// 모든 블록과 크기 캐시를 지웁니다.
-    public func removeAllCachedBlocks() {
+    /// 모든 블록과 크기 캐시를 지웁니다. 디스크 캐시도 함께 비웁니다.
+    public func removeAllCachedBlocks() async {
         prefetches.values.forEach { $0.cancel() }
+        prefetches.removeAll()
         cache.removeAll()
         blockData.removeAll()
         plainSizes.removeAll()
+        initialPrefetchesStarted.removeAll()
+        if let diskCache {
+            _ = try? await diskCache.clear()
+        }
     }
 
     // MARK: - 내부 구현
@@ -284,6 +337,25 @@ public actor BlockCachingMediaDataProvider: MediaDataProvider {
         guard !blockRange.isEmpty else {
             throw MediaStreamError.incompleteBlock
         }
+        // 디스크 캐시(2차 계층)에 있으면 Drive에 다시 요청하지 않습니다.
+        // 선조회 작업도 같은 경로를 타므로 메모리 캐시가 빈 새 실행에서도 바로 읽힙니다.
+        if let diskCache, let cached = await diskCache.cachedBlock(
+            itemID: itemID, blockIndex: blockIndex
+        ) {
+            if Int64(cached.count) == blockRange.count {
+                if let raced = blockData[key] {
+                    return raced
+                }
+                return insertMemoryBlock(
+                    cached,
+                    itemID: itemID,
+                    blockIndex: blockIndex,
+                    isProtected: isProtected
+                )
+            }
+            // 크기가 맞지 않는 옛 캐시 블록은 버리고 원본에서 다시 받습니다.
+            _ = await diskCache.removeBlock(itemID: itemID, blockIndex: blockIndex)
+        }
         let fetched = try await base.readPlainRange(itemID: itemID, range: blockRange)
         guard Int64(fetched.count) == blockRange.count else {
             throw MediaStreamError.incompleteBlock
@@ -295,16 +367,39 @@ public actor BlockCachingMediaDataProvider: MediaDataProvider {
         if let raced = blockData[key] {
             return raced
         }
-        blockData[key] = normalized
+        // 다음에 앱을 다시 켜거나 메모리에서 밀려나도 다시 받지 않도록 디스크에 씁니다.
+        // 디스크 저장 실패는 재생을 막지 않습니다.
+        if let diskCache {
+            try? await diskCache.storeBlock(
+                data: normalized, itemID: itemID, blockIndex: blockIndex
+            )
+        }
+        return insertMemoryBlock(
+            normalized,
+            itemID: itemID,
+            blockIndex: blockIndex,
+            isProtected: isProtected
+        )
+    }
+
+    /// 블록을 메모리 캐시와 LRU 목록에 넣습니다.
+    private func insertMemoryBlock(
+        _ data: Data,
+        itemID: String,
+        blockIndex: Int,
+        isProtected: Bool
+    ) -> Data {
+        let key = "\(itemID)#\(blockIndex)"
+        blockData[key] = data
         let entry = VideoBlockCacheEntry(
             fileID: itemID,
             blockIndex: blockIndex,
-            byteCount: Int64(normalized.count),
+            byteCount: Int64(data.count),
             lastAccessAt: Date(),
             isProtected: isProtected
         )
         applyEvictions(cache.insert(entry))
-        return normalized
+        return data
     }
 
     private func applyEvictions(_ evicted: [VideoBlockCacheEntry]) {
@@ -317,3 +412,5 @@ public actor BlockCachingMediaDataProvider: MediaDataProvider {
         key.hasPrefix("\(itemID)#")
     }
 }
+
+// swiftlint:enable type_body_length
