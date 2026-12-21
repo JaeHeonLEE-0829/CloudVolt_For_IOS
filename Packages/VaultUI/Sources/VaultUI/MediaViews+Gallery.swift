@@ -6,7 +6,6 @@ import VaultCore
 /// 사진과 동영상을 함께 넘겨 보는 갤러리입니다.
 struct PhotoGalleryView: View {
     @Bindable var viewModel: MediaViewModel
-    @State private var showsInfo = false
     @Environment(\.fallbackVideoPlayer) private var fallbackVideoPlayer
 
     private var pages: [VaultBrowserItem] {
@@ -23,26 +22,6 @@ struct PhotoGalleryView: View {
         .tabViewStyle(.page(indexDisplayMode: .never))
         .ignoresSafeArea()
         .background(Color.black.ignoresSafeArea())
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showsInfo = true
-                } label: {
-                    Label("정보", systemImage: "info.circle")
-                }
-                .accessibilityLabel("항목 정보")
-            }
-        }
-        .sheet(isPresented: $showsInfo) {
-            if let item = viewModel.currentItem {
-                PhotoInfoSheet(item: item)
-                    .presentationDetents([.medium, .large])
-            }
-        }
-        // 정보 시트가 열린 동안은 위쪽 막대를 자동으로 숨기거나 쓸어 바꾸지 않습니다.
-        .onChange(of: showsInfo) { _, isShowing in
-            viewModel.isInfoSheetPresented = isShowing
-        }
     }
 
     /// 동영상은 준비될 때까지 대표 장면이 보이도록 그 위에 플레이어를 얹습니다.

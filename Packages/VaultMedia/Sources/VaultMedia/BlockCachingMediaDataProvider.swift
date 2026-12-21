@@ -34,6 +34,9 @@ public actor BlockCachingMediaDataProvider: MediaDataProvider {
     private var prefetches: [String: Task<Data, Error>] = [:]
     /// 첫·끝 블록 선조회를 이미 시작한 항목입니다.
     private var initialPrefetchesStarted: Set<String> = []
+    /// 캐시 비우기 세대입니다. 비우기 전에 시작한 블록 요청이 비운 뒤에
+    /// 디스크·메모리 캐시를 다시 채우지 않도록 저장 직전에 비교합니다.
+    private var cacheGeneration = 0
 
     /// - Parameter capacityByteCount: 메모리 블록 캐시 전체 상한입니다.
     ///   기본값은 기획 상한인 64MB입니다.
@@ -256,6 +259,7 @@ public actor BlockCachingMediaDataProvider: MediaDataProvider {
 
     /// 모든 블록과 크기 캐시를 지웁니다. 디스크 캐시도 함께 비웁니다.
     public func removeAllCachedBlocks() async {
+        cacheGeneration &+= 1
         prefetches.values.forEach { $0.cancel() }
         prefetches.removeAll()
         cache.removeAll()
@@ -331,6 +335,7 @@ public actor BlockCachingMediaDataProvider: MediaDataProvider {
         isProtected: Bool
     ) async throws -> Data {
         let key = "\(itemID)#\(blockIndex)"
+        let generation = cacheGeneration
         let blockRange = VideoBlockCachePlanner.byteRange(
             ofBlock: blockIndex, fileSize: fileSize
         )
@@ -345,6 +350,10 @@ public actor BlockCachingMediaDataProvider: MediaDataProvider {
             if Int64(cached.count) == blockRange.count {
                 if let raced = blockData[key] {
                     return raced
+                }
+                // 기다리는 사이 캐시가 비워졌으면 메모리에 다시 넣지 않고 이번 응답으로만 씁니다.
+                guard generation == cacheGeneration else {
+                    return cached
                 }
                 return insertMemoryBlock(
                     cached,
@@ -367,12 +376,38 @@ public actor BlockCachingMediaDataProvider: MediaDataProvider {
         if let raced = blockData[key] {
             return raced
         }
-        // 다음에 앱을 다시 켜거나 메모리에서 밀려나도 다시 받지 않도록 디스크에 씁니다.
-        // 디스크 저장 실패는 재생을 막지 않습니다.
+        return await cacheFetchedBlock(
+            normalized,
+            itemID: itemID,
+            blockIndex: blockIndex,
+            isProtected: isProtected,
+            generation: generation
+        )
+    }
+
+    /// 받은 블록을 디스크·메모리 캐시에 넣습니다.
+    ///
+    /// 비우기 전에 시작한 요청이 비운 뒤에 캐시를 다시 채우지 않도록, 받는 사이
+    /// 비우기 세대가 바뀌었거나 요청이 취소됐으면 이번 응답으로만 돌려줍니다.
+    /// 디스크 저장 실패는 재생을 막지 않습니다.
+    private func cacheFetchedBlock(
+        _ normalized: Data,
+        itemID: String,
+        blockIndex: Int,
+        isProtected: Bool,
+        generation: Int
+    ) async -> Data {
+        guard generation == cacheGeneration, !Task.isCancelled else {
+            return normalized
+        }
         if let diskCache {
             try? await diskCache.storeBlock(
                 data: normalized, itemID: itemID, blockIndex: blockIndex
             )
+            if generation != cacheGeneration || Task.isCancelled {
+                _ = await diskCache.removeBlock(itemID: itemID, blockIndex: blockIndex)
+                return normalized
+            }
         }
         return insertMemoryBlock(
             normalized,

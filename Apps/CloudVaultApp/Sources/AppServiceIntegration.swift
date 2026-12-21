@@ -353,6 +353,10 @@ final class AppServiceIntegration {
     }
 
     /// 재생 캐시 비우기입니다. 메모리 블록 캐시가 있으면 함께 비웁니다.
+    ///
+    /// 디스크 캐시의 `clear()`는 옛 캐시 폴더를 옆 이름으로 옮겨(순간 이동) 새 빈 폴더를
+    /// 만들고 옛 폴더 삭제는 전용 백그라운드 큐에 맡기므로, 버튼을 누른 화면은
+    /// 파일 수와 상관없이 바로 돌아옵니다.
     private func clearPlaybackCache(store: PlaybackCacheStore) async {
         if let provider = cachedThumbnailService?.blockCachingProvider {
             await provider.removeAllCachedBlocks()

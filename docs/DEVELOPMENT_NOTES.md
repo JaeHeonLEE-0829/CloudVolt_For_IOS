@@ -1417,3 +1417,59 @@
 - 테스트: `ViewerChromeSwipeTests` 6개(세로/가로 위쪽 영역, 위로 숨김·아래로 보임,
   반대 방향·짧은 쓸기·옆 쓸기·영역 밖·확대 중 무시), `MediaViewModelPlaybackTests`에
   위쪽 영역 쓸어 닫기 제외와 사진 확대 상태 초기화 검사 추가.
+
+### 상단 막대 쓸기 재작성과 재생 캐시 비우기 먹통 수정 (1.0.8, 2026-12-21)
+
+- 실기기(1.0.7) 보고: ① 위쪽 막대를 쓸어 숨기기/다시 보이기가 동작하지 않음,
+  ② 「재생 캐시 비우기」를 누르면 앱이 멈추고 강제 종료 뒤에는 캐시가 비워져 있음.
+- **①의 원인과 수정**: 1.0.7은 시스템 내비게이션 막대를 두고 `UIViewRepresentable`
+  배경에서 `UIWindow`에 `UIPanGestureRecognizer`를 달았는데, `gestureRecognizerShouldBegin`이
+  `velocity(in:)`의 방향·세기로 시작 여부를 정하고(초기 속도가 작거나 흔들리면 시작하지
+  못함), 시작 영역이 가로에서 64pt(막대 바로 아래·가장자리에서 시작하면 밖)로 좁았으며,
+  시스템 막대를 `.toolbar(.hidden/.visible)`로 켜고 끄는 방식이 iOS 26의 유리 막대·창
+  수준 제스처와 겹치면 반영이 미덥지 않았습니다. 그래서 사진·동영상 뷰어는
+  **시스템 내비게이션 막대를 늘 숨기고 위쪽 막대를 뷰어 화면 안에 직접 그립니다**
+  (`ViewerTopBar`, `MediaViews+TopBar.swift`). 막대는 `hidesChrome` 조건으로 넣고 빼며
+  `.move(edge: .top).combined(with: .opacity)` 전환을 씁니다. 쓸기 제스처는
+  `UIGestureRecognizerRepresentable`(`ChromeSwipeGesture`)로 뷰어 전체(막대 포함)에
+  붙입니다(브라우저 뒤로 쓸기 `BackSwipeGesture`와 같은 방식). 판정은 `VaultCore`의
+  `ViewerChromeSwipe`가 맡습니다.
+  - 보이는 막대 시작 영역 = `max(안전 영역 위쪽 + 64, 96)`(가로 96pt·세로 123pt),
+    숨긴 막대를 꺼내는 가장자리 영역 = `max(안전 영역 위쪽 + 64, 132)`.
+  - 시작 방향 판정은 속도 대신 **처음 이동 거리**(`translation`)로 하고(0이면 속도로 대체),
+    최소 이동 20pt·세로 우세 1.2배 이상이면 숨김/보임을 정합니다. 확대 중·시트 열림·
+    작은 화면에서는 비활성입니다.
+  - 다른 팬 제스처(페이지 넘기기·사진 확대 스크롤·동영상 쓸어 닫기)보다 먼저 보고
+    `cancelsTouchesInView = false`라 막대 단추 누르기는 그대로 통과합니다.
+    `PlayerGestures.closes`의 위쪽 영역 제외는 새 `isInTopZone`(가로 96pt)을 그대로 씁니다.
+  - 정보 단추는 `PhotoGalleryView`의 `.toolbar`에서 `MediaViewerView`의 위쪽 막대·시트로
+    옮겼습니다(`showsInfo`, `isInfoSheetPresented` 연결 유지).
+  - 테스트: `ViewerChromeSwipeTests` 9개(가로/세로 넉넉한 영역·숨김/보임·가장자리 꺼내기·
+    반대 방향·짧은/옆 쓸기·확대 중 무시·최소 거리·시작 방향), `ViewerChromeSwipeGestureTests`
+    (제스처 코디네이터의 시작점·시작 방향 판정).
+- **②의 원인과 수정**: `PlaybackCacheStore.clear()`가 `FileManager`로 캐시 폴더의 수천 개
+  `.blk` 항목을 훑어(파일마다 `destinationOfSymbolicLink` 예외 생성 + 속성 조회) 하나씩
+  `removeItem`하고, 이어서 화면 스냅샷용 `status()`가 다시 전체를 훑었습니다. 1MB 블록
+  캐시가 수 GB(수천~1만 파일)로 커진 기기에서 이 작업이 오래 묶여 화면이 멈췄고,
+  취소된 선조회 작업이 `try? await diskCache.storeBlock`으로 비운 뒤 캐시를 다시 채울
+  수도 있었습니다.
+  - `clear()`는 이제 캐시 폴더를 같은 볼륨의 옆 폴더(`.<이름>-trash-<uuid>`)로 **통째로
+    옮기고**(순간 이동) 새 빈 폴더를 만들어 `settings.json`만 다시 쓴 뒤, 옛 폴더 삭제는
+    전용 `DispatchQueue`(utility)에 맡기고 바로 반환합니다(파일 수와 무관한 O(1)).
+    설정·캐시 항목이 아닌 파일(메모 등)은 새 폴더로 되돌려 남깁니다. 이동이 실패할 때만
+    예전처럼 항목별로 지웁니다. 지난 실행에서 남은 옛 폴더는 저장소를 만들 때
+    백그라운드에서 치웁니다.
+  - `scanEntries()`·`cachedBlock()`의 심볼릭 링크 판별은 `attributesOfItem`의
+    `.type == .typeSymbolicLink`로 바꿔 파일마다 예외를 만들던 호출을 없앴습니다.
+  - `BlockCachingMediaDataProvider`에 비우기 세대(`cacheGeneration`)를 두어, 비우기 전에
+    시작한 요청이 끝나도 디스크·메모리 캐시에 다시 쓰지 않습니다(저장 직후 세대가 바뀌면
+    방금 쓴 블록을 지웁니다). `removeAllCachedBlocks()`가 세대를 올리고 선조회를 취소합니다.
+  - 설정 화면은 비우는 동안 스피너를 보이고, 끝나면 "재생 캐시를 모두 비웠어요." 안내를
+    가볍게 표시합니다.
+  - 테스트: `PlaybackCacheClearTests` 5개(폴더 교체 즉시 반환·백그라운드 삭제·메모 파일 유지·
+    설정 유지·재열기·없는 폴더·연속 비우기·남은 옛 폴더 정리), `BlockCacheClearRaceTests`
+    1개(비우는 중이던 원본 읽기가 끝나도 캐시가 다시 채워지지 않음).
+- 검증: `VaultCore` 287개·`VaultMedia` 69개 테스트 통과(Linux Swift 6.0.3),
+  `swiftformat --lint .` 0/330, `swiftlint lint --strict --no-cache` 위반 0.
+  VaultUI(UIKit/SwiftUI) 부분은 Linux에서 구문 검사만 가능해 macOS CI·Release 아카이브
+  빌드로 확인합니다.

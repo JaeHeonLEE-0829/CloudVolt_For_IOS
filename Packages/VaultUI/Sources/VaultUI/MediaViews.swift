@@ -9,15 +9,17 @@ public struct MediaViewerView: View {
     var onClose: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.horizontalSizeClass) var horizontalSizeClass
     @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverEnabled
     @Environment(\.fallbackVideoPlayer) private var fallbackVideoPlayer
-    @State private var shareURL: URL?
-    @State private var sharedOriginal: SharedOriginal?
-    @State private var shareTask: Task<Void, Never>?
-    @State private var showsSavedNotice = false
-    @State private var showsDownloadNotice = false
-    @State private var downloadLocation = ""
+    @State var shareURL: URL?
+    @State var sharedOriginal: SharedOriginal?
+    @State var shareTask: Task<Void, Never>?
+    @State var showsSavedNotice = false
+    @State var showsDownloadNotice = false
+    @State var downloadLocation = ""
+    /// 항목 정보 시트를 띄웠는지 여부입니다. 정보 단추는 위쪽 막대(`ViewerTopBar`)에 있습니다.
+    @State var showsInfo = false
 
     public init(viewModel: MediaViewModel, onClose: (() -> Void)? = nil) {
         self.viewModel = viewModel
@@ -38,8 +40,12 @@ public struct MediaViewerView: View {
         }
         .onChange(of: viewModel.closeRequestCount) { _, _ in closeViewer() }
         .navigationTitle(viewModel.currentItem?.name ?? "미디어")
-        .toolbar(barsHidden ? .hidden : .visible, for: .navigationBar)
+        // 사진·동영상은 시스템 막대를 늘 숨기고 직접 그린 위쪽 막대(`viewerTopBarOverlay`)를
+        // 쓴다. 막대를 쓸어 숨기거나 꺼낼 때 시스템 막대 표시 상태가 늦게 따라오거나 무시되는
+        // 일 없이 화면 상태(`hidesChrome`)를 그대로 반영하게 한다.
+        .toolbar(usesCustomTopBar ? .hidden : .visible, for: .navigationBar)
         .toolbarColorScheme(isPhotoOrVideo ? .dark : nil, for: .navigationBar)
+        .preferredColorScheme(usesCustomTopBar ? ColorScheme.dark : nil)
         .statusBarHidden(barsHidden)
         // 재생 막대를 만지다가 앱이 내려가거나 바뀌지 않도록, 홈 막대는 두 번 쓸어야 움직입니다.
         .defersSystemGestures(on: viewModel.currentItem?.kind == .video ? .bottom : [])
@@ -114,8 +120,21 @@ public struct MediaViewerView: View {
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                         .background(.regularMaterial, in: Capsule())
-                        .padding(.top, 12)
+                        .padding(.top, usesCustomTopBar ? 64 : 12)
                 }
+            }
+            // 사진·동영상 위쪽 막대를 화면 안에 직접 그려 쓸어 숨기기·다시 보이기를 바로 반영합니다.
+            .overlay(alignment: .top) {
+                viewerTopBarOverlay
+            }
+            .sheet(isPresented: $showsInfo) {
+                if let item = viewModel.currentItem {
+                    PhotoInfoSheet(item: item)
+                        .presentationDetents([.medium, .large])
+                }
+            }
+            .onChange(of: showsInfo) { _, isShowing in
+                viewModel.isInfoSheetPresented = isShowing
             }
             .sheet(item: $sharedOriginal) { original in
                 ShareSheet(url: original.url)
@@ -157,26 +176,8 @@ public struct MediaViewerView: View {
                 shareTask?.cancel()
             }
             // 위쪽 막대를 위로 쓸면 숨기고, 아래로 쓸면 다시 보여 줍니다.
-            .background {
-                ChromeSwipeGestureView(
-                    isEnabled: !viewModel.isMiniPlayer && !viewModel.isChromePinned && !viewModel.isInfoSheetPresented,
-                    isChromeHidden: viewModel.hidesChrome,
-                    isZoomed: viewModel.isPhotoZoomed,
-                    onAction: handleChromeSwipe
-                )
-            }
-    }
-
-    /// 위쪽 막대 쓸기를 애니메이션과 함께 반영합니다.
-    private func handleChromeSwipe(_ action: ViewerChromeSwipe) {
-        switch action {
-        case .hide:
-            withAnimation { viewModel.hidesChrome = true }
-        case .show:
-            withAnimation { viewModel.hidesChrome = false }
-        case .none:
-            break
-        }
+            // 막대까지 한 뷰 계층으로 감싸 쓸기 제스처가 막대 위의 손길도 받습니다.
+            .gesture(chromeSwipeGesture)
     }
 
     private var progressMessage: String? {
@@ -207,7 +208,7 @@ public struct MediaViewerView: View {
         }
     }
 
-    private var isPhotoOrVideo: Bool {
+    var isPhotoOrVideo: Bool {
         viewModel.currentItem?.kind == .image || viewModel.currentItem?.kind == .video
     }
 
@@ -264,7 +265,7 @@ public struct MediaViewerView: View {
     }
 
     /// 상태는 닫힌 뒤에 여는 쪽이 비웁니다. 먼저 비우면 돌아갈 썸네일을 찾지 못합니다.
-    private func closeViewer() {
+    func closeViewer() {
         if let onClose {
             onClose()
         } else {

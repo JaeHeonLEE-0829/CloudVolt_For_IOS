@@ -40,6 +40,11 @@ public actor PlaybackCacheStore {
     private let locationDescription: String?
     /// 테스트에서 작은 상한으로 축출을 검증하기 위한 내부 오버라이드입니다.
     private let capacityByteCountOverride: Int64?
+    /// 옛 캐시 폴더 삭제처럼 오래 걸리는 정리 작업을 기다리지 않고 처리하는 전용 큐입니다.
+    ///
+    /// Swift 동시성 작업 스레드나 메인 스레드에서 수천 개 파일을 지우면 다른 작업과
+    /// 화면이 멈출 수 있어, 삭제는 이 큐에서 통째로 합니다.
+    private let maintenanceQueue: DispatchQueue
     private var settings: PlaybackCacheSettings
     /// 마지막으로 잰 캐시 폴더 전체 사용량입니다. 블록을 하나 쓸 때마다
     /// 폴더를 다시 훑지 않도록 두고, 다른 경로가 파일을 지우면 `nil`로 둡니다.
@@ -70,9 +75,18 @@ public actor PlaybackCacheStore {
         self.directoryURL = directoryURL
         self.locationDescription = locationDescription
         self.capacityByteCountOverride = capacityByteCountOverride
+        let maintenanceQueue = DispatchQueue(
+            label: "local.cloudvault.playback-cache.maintenance",
+            qos: .utility
+        )
+        self.maintenanceQueue = maintenanceQueue
         self.settings = settings
             ?? Self.loadSettings(from: directoryURL)
             ?? .default
+        // 지난 실행에서 남은 옛 캐시 폴더가 있으면 백그라운드에서 치웁니다.
+        maintenanceQueue.async {
+            Self.removeStaleTrash(beside: directoryURL)
+        }
     }
 
     /// App Group `Caches/playback` 저장소를 만듭니다.
@@ -258,12 +272,9 @@ public actor PlaybackCacheStore {
     ) -> Data? {
         let url = blockEntryURL(itemID: itemID, blockIndex: blockIndex)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        let isLink = (try? FileManager.default.destinationOfSymbolicLink(
-            atPath: url.path
-        )) != nil
         let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
         let type = attributes?[.type] as? FileAttributeType
-        if isLink || type != .typeRegular {
+        if type == .typeSymbolicLink || type != .typeRegular {
             try? FileManager.default.removeItem(at: url)
             estimatedUsedByteCount = nil
             return nil
@@ -369,15 +380,51 @@ public actor PlaybackCacheStore {
 
     /// 모든 캐시 항목을 비우고 비운 바이트 수를 반환합니다.
     /// 설정 파일과 캐시 폴더 밖 파일은 건드리지 않습니다.
+    ///
+    /// 수천 개의 `.blk` 파일을 하나씩 지우거나 훑으면 화면과 저장소가 오래 묶입니다.
+    /// 그래서 캐시 폴더를 같은 볼륨의 옆 폴더로 통째로 옮겨(순간 이동) 새 빈 폴더를
+    /// 만들고 설정만 다시 쓴 뒤, 옛 폴더 삭제는 전용 백그라운드 큐에서 통째로 합니다.
+    /// 이 메서드는 폴더 옮기기·만들기만 기다리므로 파일 수와 상관없이 바로 끝납니다.
     @discardableResult
     public func clear() throws -> Int64 {
-        var freed: Int64 = 0
-        for entry in try scanEntries() {
-            try removeEntryFile(entry)
-            freed += entry.byteCount
+        guard FileManager.default.fileExists(atPath: directoryURL.path) else {
+            estimatedUsedByteCount = 0
+            return 0
+        }
+        // 사용량 추정치가 있으면 그것을, 없으면 파일 속성만 훑어(지우지 않고) 비운 양을 셉니다.
+        let freed = try freedByteCountBeforeClear()
+        // 캐시 항목이 아닌 파일(설정·사용자가 둔 메모 등)은 새 폴더로 그대로 옮겨 둡니다.
+        let keptNames = keptFileNames()
+        let trashURL = makeTrashURL()
+        do {
+            try FileManager.default.moveItem(at: directoryURL, to: trashURL)
+        } catch {
+            // 폴더를 옮길 수 없으면(권한 등) 예전처럼 항목을 하나씩 지웁니다.
+            return try clearByRemovingEntries()
+        }
+        do {
+            try ensureDirectory()
+            try persistSettings()
+            restoreKeptFiles(keptNames, from: trashURL)
+        } catch {
+            // 새 폴더를 준비하지 못하면 옛 폴더를 되돌립니다.
+            try? FileManager.default.removeItem(at: directoryURL)
+            try? FileManager.default.moveItem(at: trashURL, to: directoryURL)
+            throw error
         }
         estimatedUsedByteCount = 0
+        scheduleTrashRemoval(at: trashURL)
         return freed
+    }
+
+    /// 백그라운드에서 치우는 옛 캐시 폴더 정리가 끝날 때까지 기다립니다(검증용).
+    func waitForBackgroundCleanup() async {
+        let queue = maintenanceQueue
+        await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume()
+            }
+        }
     }
 
     /// 만료된 항목 먼저, 그다음 용량 초과분을 오래된 순으로 지웁니다.
@@ -562,11 +609,11 @@ private extension PlaybackCacheStore {
         for name in names {
             guard let key = Self.entryKey(fromFileName: name) else { continue }
             let url = directoryURL.appendingPathComponent(name, isDirectory: false)
-            let isLink = (try? FileManager.default.destinationOfSymbolicLink(
-                atPath: url.path
-            )) != nil
+            // `attributesOfItem`은 심볼릭 링크 자체의 속성을 돌려줍니다(typeSymbolicLink).
+            // 파일마다 `destinationOfSymbolicLink`를 불러 예외를 만드는 비용을 피합니다.
             let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
             let type = attributes?[.type] as? FileAttributeType
+            let isLink = type == .typeSymbolicLink
             // 하위 폴더는 캐시 항목이 아니므로 건드리지 않습니다.
             if !isLink, type != .typeRegular {
                 continue
@@ -641,6 +688,83 @@ private extension PlaybackCacheStore {
             throw error
         } catch {
             throw PlaybackCacheError.writeFailed
+        }
+    }
+
+    /// 비우기 전에 비워질 바이트 수를 셉니다. 사용량 추정치가 없으면 파일 속성만 훑습니다.
+    private func freedByteCountBeforeClear() throws -> Int64 {
+        if let estimatedUsedByteCount {
+            return estimatedUsedByteCount
+        }
+        return try scanEntries().reduce(0) { $0 + $1.byteCount }
+    }
+
+    /// 캐시 항목(`entry-*`)도 설정 파일도 아닌 파일·폴더 이름입니다. 비우기는 이들을 남깁니다.
+    private func keptFileNames() -> [String] {
+        guard let names = try? FileManager.default.contentsOfDirectory(
+            atPath: directoryURL.path
+        ) else {
+            return []
+        }
+        return names.filter { name in
+            name != Self.settingsFileName && Self.entryKey(fromFileName: name) == nil
+        }
+    }
+
+    /// 옛 폴더로 옮겨진 캐시 항목이 아닌 파일들을 새 캐시 폴더로 되돌립니다.
+    private func restoreKeptFiles(_ names: [String], from trashURL: URL) {
+        for name in names {
+            let source = trashURL.appendingPathComponent(name, isDirectory: false)
+            let destination = directoryURL.appendingPathComponent(name, isDirectory: false)
+            guard FileManager.default.fileExists(atPath: source.path) else {
+                continue
+            }
+            try? FileManager.default.moveItem(at: source, to: destination)
+        }
+    }
+
+    /// 캐시 폴더를 옮길 수 없을 때만 예전처럼 항목 파일을 하나씩 지웁니다(드문 대체 경로).
+    private func clearByRemovingEntries() throws -> Int64 {
+        var freed: Int64 = 0
+        for entry in try scanEntries() {
+            try removeEntryFile(entry)
+            freed += entry.byteCount
+        }
+        estimatedUsedByteCount = 0
+        return freed
+    }
+
+    /// 옛 캐시 폴더를 같은 볼륨의 옆 폴더 이름으로 정합니다(같은 볼륨이라 이름 바꾸기는 순간입니다).
+    private func makeTrashURL() -> URL {
+        directoryURL
+            .deletingLastPathComponent()
+            .appendingPathComponent(
+                "\(Self.trashNamePrefix(for: directoryURL))\(UUID().uuidString)",
+                isDirectory: true
+            )
+    }
+
+    private static func trashNamePrefix(for directoryURL: URL) -> String {
+        ".\(directoryURL.lastPathComponent)-trash-"
+    }
+
+    /// 옛 캐시 폴더 삭제는 기다리지 않고 전용 백그라운드 큐에서 통째로 합니다.
+    private func scheduleTrashRemoval(at trashURL: URL) {
+        maintenanceQueue.async {
+            try? FileManager.default.removeItem(at: trashURL)
+        }
+    }
+
+    /// 지난 실행에서 남은(앱이 중간에 꺼진 등) 옛 캐시 폴더를 치웁니다.
+    private static func removeStaleTrash(beside directoryURL: URL) {
+        let parent = directoryURL.deletingLastPathComponent()
+        let prefix = trashNamePrefix(for: directoryURL)
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: parent.path)
+        else {
+            return
+        }
+        for name in names where name.hasPrefix(prefix) {
+            try? FileManager.default.removeItem(at: parent.appendingPathComponent(name, isDirectory: true))
         }
     }
 

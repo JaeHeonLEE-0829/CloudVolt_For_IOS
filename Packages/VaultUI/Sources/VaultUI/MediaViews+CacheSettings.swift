@@ -72,6 +72,7 @@ public struct PlaybackCacheSettingsView: View {
     @State private var freeSpaceText: String
     @State private var showsClearConfirmation = false
     @State private var isClearing = false
+    @State private var showsClearedNotice = false
     @State private var isLoadingStatus = false
     @State private var errorMessage: String?
     /// 마지막으로 반영한 실값입니다. 스냅샷 반영으로 생긴 용량·만료
@@ -145,6 +146,12 @@ public struct PlaybackCacheSettingsView: View {
                 }
                 LabeledContent("저장 위치", value: locationText)
                 LabeledContent("기기 여유 공간", value: freeSpaceText)
+                if showsClearedNotice {
+                    Label("재생 캐시를 모두 비웠어요.", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                        .font(.subheadline)
+                        .accessibilityLabel("재생 캐시를 모두 비웠어요")
+                }
             } header: {
                 Text("현재 상태")
             } footer: {
@@ -199,12 +206,14 @@ public struct PlaybackCacheSettingsView: View {
             }
             .onChange(of: capacity) { _, newValue in
                 guard newValue != appliedCapacity else { return }
+                showsClearedNotice = false
                 onCapacityChange?(newValue)
                 guard let actions else { return }
                 Task { await apply { try await actions.updateCapacity(newValue) } }
             }
             .onChange(of: expiry) { _, newValue in
                 guard newValue != appliedExpiry else { return }
+                showsClearedNotice = false
                 onExpiryChange?(newValue)
                 guard let actions else { return }
                 Task { await apply { try await actions.updateExpiry(newValue) } }
@@ -233,19 +242,23 @@ public struct PlaybackCacheSettingsView: View {
 
     private func clearCache() async {
         isClearing = true
+        showsClearedNotice = false
         defer { isClearing = false }
         if let actions {
-            await apply { try await actions.clear() }
+            // 비우기는 옛 캐시 폴더를 백그라운드로 넘기고 바로 돌아오므로 화면은 멈추지 않습니다.
+            showsClearedNotice = await apply { try await actions.clear() }
         } else {
             await onClear?()
             usedBytes = 0
+            showsClearedNotice = true
         }
     }
 
-    /// 액션 결과 스냅샷을 반영합니다. 실패하면 한국어 오류를 보여줍니다.
+    /// 액션 결과 스냅샷을 반영합니다. 실패하면 한국어 오류를 보여주고 `false`를 돌려줍니다.
+    @discardableResult
     private func apply(
         _ operation: () async throws -> PlaybackCacheSettingsSnapshot
-    ) async {
+    ) async -> Bool {
         do {
             let snapshot = try await operation()
             appliedCapacity = snapshot.capacity
@@ -256,8 +269,10 @@ public struct PlaybackCacheSettingsView: View {
             locationText = snapshot.locationText
             freeSpaceText = snapshot.freeSpaceText
             errorMessage = nil
+            return true
         } catch {
             errorMessage = "재생 캐시 상태를 바꾸지 못했어요. 잠시 후 다시 시도해 주세요."
+            return false
         }
     }
 
