@@ -139,45 +139,16 @@ public struct MediaViewerView: View {
                 ShareSheet(url: original.url)
                     .presentationDetents([.medium, .large])
             }
-            .alert("문제가 생겼어요", isPresented: errorPresented) {
-                Button("확인") { viewModel.dismissError() }
-            } message: {
-                Text(viewModel.errorMessage ?? "")
-            }
-            .alert("저장했어요", isPresented: $showsSavedNotice) {
-                Button("확인", role: .cancel) {}
-            } message: {
-                Text("사진 앱에서 확인할 수 있어요.")
-            }
-            // 무거운 동영상은 복호화해서 사진 앱에 복사하므로, 실행 전에 파일과 크기를 보여 주고 묻습니다.
-            .alert("사진 앱에 저장할까요?", isPresented: $showsSaveConfirmation) {
-                Button("사진 앱에 저장") {
-                    viewModel.startSaveToPhotos()
-                }
-                Button("취소", role: .cancel) {}
-            } message: {
-                Text(photoSaveConfirmationMessage)
-            }
-            .alert("저장을 취소했어요", isPresented: $showsSaveCancelledNotice) {
-                Button("확인", role: .cancel) {}
-            } message: {
-                Text("사진 앱에 저장하던 작업을 멈췄어요. 사진 앱에는 아무것도 추가되지 않았어요.")
-            }
-            .onChange(of: viewModel.saveOutcome) { _, outcome in
-                switch outcome {
-                case .saved:
-                    showsSavedNotice = true
-                case .cancelled:
-                    showsSaveCancelledNotice = true
-                case .failed, .none:
-                    break
-                }
-            }
-            .alert("내려받기를 시작했어요", isPresented: $showsDownloadNotice) {
-                Button("확인", role: .cancel) {}
-            } message: {
-                Text("저장 위치: \(downloadLocation)\n전송 탭에서 진행 상황을 보고 폴더를 열 수 있어요.")
-            }
+            .modifier(ViewerNoticeAlerts(
+                viewModel: viewModel,
+                errorPresented: errorPresented,
+                showsSavedNotice: $showsSavedNotice,
+                showsSaveConfirmation: $showsSaveConfirmation,
+                showsSaveCancelledNotice: $showsSaveCancelledNotice,
+                showsDownloadNotice: $showsDownloadNotice,
+                downloadLocation: downloadLocation,
+                saveConfirmationMessage: photoSaveConfirmationMessage
+            ))
             .task(id: chromeAutoHideKey) {
                 guard chromeAutoHideKey.isWaiting else {
                     return
