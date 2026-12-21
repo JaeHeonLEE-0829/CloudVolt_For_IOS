@@ -36,8 +36,12 @@ public final class MediaViewModel {
     public private(set) var isRateBoosted = false
     /// 사진·동영상 뷰어의 위쪽 막대와 재생 단추를 숨겼는지 여부입니다.
     public var hidesChrome = false
+    /// 사진을 확대해 보고 있는지 여부입니다. 확대 중에는 위쪽 막대 쓸기를 사진 이동에 맡깁니다.
+    public internal(set) var isPhotoZoomed = false
     /// 재생 설정 창을 띄워 둔 동안 `true`입니다. 그동안은 막대와 재생 단추를 저절로 숨기지 않습니다.
     public var isChromePinned = false
+    /// 파일 정보 시트를 띄워 둔 동안 `true`입니다. 그동안은 막대를 저절로 숨기거나 쓸어 바꾸지 않습니다.
+    public internal(set) var isInfoSheetPresented = false
     /// 뷰어를 동영상으로 열었는지 여부입니다. 동영상 뷰어에는 확대 전환을 붙이지 않는 데 씁니다.
     public private(set) var opensOnVideo = false
     /// 동영상을 작은 화면으로 내려 보고 있는 동안 `true`입니다. 뷰어는 닫혀도 재생 상태는 남깁니다.
@@ -68,6 +72,10 @@ public final class MediaViewModel {
     public internal(set) var quality: PlaybackQuality = .original
     /// 지금 항목에서 고를 수 있는 화질입니다. 원본은 항상 들어가고 유효한 사본 화질만 더합니다.
     public internal(set) var availableQualities: [PlaybackQuality] = [.original]
+    /// 파일별로 마지막에 고른 화질과 폴더별 기본 화질 정책입니다.
+    ///
+    /// `UserDefaults`가 있으면 기기에 저장해 앱을 다시 열어도 유지합니다.
+    public internal(set) var qualityPolicyStore = PlaybackQualityPolicyStore()
     /// 시스템 플레이어가 영상 트랙을 그리지 못해 대체 재생기로 여는 동영상 항목 ID입니다.
     ///
     /// 한 번 판별한 항목은 기억해 두어, 다시 열 때 판별을 건너뛰고 바로 대체 재생기로 엽니다.
@@ -91,9 +99,10 @@ public final class MediaViewModel {
     public let music: MusicPlayer
     /// 끝났을 때 할 일과 화면 크기를 기억해 둘 곳입니다. 없으면 기억하지 않습니다.
     @ObservationIgnored
-    private let defaults: UserDefaults?
+    let defaults: UserDefaults?
 
-    private static let preferencesKey = "media.playbackPreferences"
+    static let preferencesKey = "media.playbackPreferences"
+    static let qualityPolicyKey = "media.qualityPolicy"
 
     public init(
         actions: MediaActions = .mock,
@@ -116,6 +125,11 @@ public final class MediaViewModel {
             self.preferences.endBehavior = saved.endBehavior
             self.preferences.scaleMode = saved.scaleMode
             self.preferences.subtitleSize = saved.subtitleSize
+        }
+        // 파일별로 기억한 화질과 폴더별 화질 정책을 되살립니다.
+        let storedPolicy = defaults?.data(forKey: Self.qualityPolicyKey)
+        if let saved = storedPolicy.flatMap({ try? PlaybackQualityPolicyStore.decoded(from: $0) }) {
+            qualityPolicyStore = saved
         }
     }
 
@@ -252,9 +266,15 @@ public final class MediaViewModel {
         currentStreamURL = url
     }
 
+    /// 사진 확대 상태를 기록합니다. 확대 중에는 위쪽 막대 쓸기를 받지 않습니다.
+    public func setPhotoZoomed(_ zoomed: Bool) {
+        isPhotoZoomed = zoomed
+    }
+
     private func resetPlaybackState() {
         isRateBoosted = false
         isChromePinned = false
+        isInfoSheetPresented = false
         // 사진은 넘겨도 숨긴 채로 두고, 동영상은 재생 단추가 보이도록 다시 꺼냅니다.
         if currentItem?.kind != .image {
             hidesChrome = false
@@ -266,6 +286,7 @@ public final class MediaViewModel {
         pdfData = nil
         currentStreamURL = nil
         currentThumbnailData = nil
+        isPhotoZoomed = false
         quality = .original
         availableQualities = [.original]
         companionItems = [:]

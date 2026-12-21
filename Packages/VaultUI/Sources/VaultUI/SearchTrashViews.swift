@@ -530,6 +530,8 @@ struct VaultMoreView: View {
     let safetyViewModel: SafetyViewModel
     let browserViewModel: BrowserViewModel
     var playbackCacheActions: PlaybackCacheSettingsActions?
+    /// 동영상 화질 정책 설정 화면에 넘길 미디어 뷰 모델입니다.
+    var mediaViewModel: MediaViewModel?
     /// 지금 설치된 앱의 버전·빌드·커밋입니다.
     var appBuildInfo = AppBuildInfo(infoDictionary: Bundle.main.infoDictionary)
 
@@ -575,7 +577,8 @@ struct VaultMoreView: View {
                 SafetyView(
                     viewModel: safetyViewModel,
                     page: .settings,
-                    playbackCacheActions: playbackCacheActions
+                    playbackCacheActions: playbackCacheActions,
+                    mediaViewModel: mediaViewModel
                 )
             case .connection:
                 SafetyView(viewModel: safetyViewModel, page: .connection)

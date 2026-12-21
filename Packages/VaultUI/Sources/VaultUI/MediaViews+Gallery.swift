@@ -39,6 +39,10 @@ struct PhotoGalleryView: View {
                     .presentationDetents([.medium, .large])
             }
         }
+        // 정보 시트가 열린 동안은 위쪽 막대를 자동으로 숨기거나 쓸어 바꾸지 않습니다.
+        .onChange(of: showsInfo) { _, isShowing in
+            viewModel.isInfoSheetPresented = isShowing
+        }
     }
 
     /// 동영상은 준비될 때까지 대표 장면이 보이도록 그 위에 플레이어를 얹습니다.
@@ -119,7 +123,8 @@ struct ZoomablePhotoView: View {
                     animation: animation,
                     isCurrent: isCurrent,
                     onZoom: { needsOriginal = item.kind == .image },
-                    onTap: onTap
+                    onTap: onTap,
+                    onZoomChanged: { zoomed in viewModel.setPhotoZoomed(zoomed) }
                 )
             } else {
                 placeholder

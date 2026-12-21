@@ -20,6 +20,8 @@ struct ZoomableImageView: UIViewRepresentable {
     let isCurrent: Bool
     let onZoom: () -> Void
     let onTap: () -> Void
+    /// 확대 상태가 바뀔 때 부릅니다(확대 중에는 위쪽 막대 쓸기를 받지 않습니다).
+    var onZoomChanged: (Bool) -> Void = { _ in }
 
     func makeUIView(context _: Context) -> ZoomingImageScrollView {
         ZoomingImageScrollView()
@@ -28,10 +30,12 @@ struct ZoomableImageView: UIViewRepresentable {
     func updateUIView(_ view: ZoomingImageScrollView, context _: Context) {
         view.onZoom = onZoom
         view.onTap = onTap
+        view.onZoomChanged = onZoomChanged
         view.accessibilityLabel = name
         view.show(image, animation: isCurrent ? animation : nil)
         if !isCurrent, view.zoomScale != 1 {
-            view.zoomScale = 1
+            // 다른 사진으로 넘어가면 확대를 풀고, 지금 사진의 확대 보고는 항목 이동에서 이미 풀립니다.
+            view.resetZoomSilently()
         }
     }
 
@@ -43,12 +47,15 @@ struct ZoomableImageView: UIViewRepresentable {
 final class ZoomingImageScrollView: UIScrollView, UIScrollViewDelegate {
     var onZoom: () -> Void = {}
     var onTap: () -> Void = {}
+    var onZoomChanged: (Bool) -> Void = { _ in }
 
     private let imageView = UIImageView()
     private var stillImage: UIImage?
     private var animation: AnimatedImageSource?
     private var fittedBounds = CGSize.zero
     private var fittedImage = CGSize.zero
+    private var reportedZoomed = false
+    private var ignoresZoomReports = false
 
     init() {
         super.init(frame: .zero)
@@ -138,10 +145,32 @@ final class ZoomingImageScrollView: UIScrollView, UIScrollViewDelegate {
         fittedBounds = bounds.size
         fittedImage = size
         zoomScale = 1
+        reportZoomState()
         let scale = min(bounds.width / size.width, bounds.height / size.height)
         let fitted = CGSize(width: size.width * scale, height: size.height * scale)
         imageView.frame = CGRect(origin: .zero, size: fitted)
         contentSize = fitted
+    }
+
+    /// 확대 상태(1배를 넘었는지)를 바뀔 때만 알립니다.
+    private func reportZoomState() {
+        guard !ignoresZoomReports else {
+            return
+        }
+        let zoomed = zoomScale > 1.01
+        guard zoomed != reportedZoomed else {
+            return
+        }
+        reportedZoomed = zoomed
+        onZoomChanged(zoomed)
+    }
+
+    /// 다른 사진으로 넘어갈 때 확대를 풀고 보고도 바꾸지 않습니다(뷰 모델 상태는 항목 이동에서 이미 풀림).
+    func resetZoomSilently() {
+        ignoresZoomReports = true
+        zoomScale = 1
+        reportedZoomed = false
+        ignoresZoomReports = false
     }
 
     private func toggleZoom(at point: CGPoint) {
@@ -170,6 +199,10 @@ final class ZoomingImageScrollView: UIScrollView, UIScrollViewDelegate {
 
     func viewForZooming(in _: UIScrollView) -> UIView? {
         imageView
+    }
+
+    func scrollViewDidZoom(_: UIScrollView) {
+        reportZoomState()
     }
 
     func scrollViewWillBeginZooming(_: UIScrollView, with _: UIView?) {

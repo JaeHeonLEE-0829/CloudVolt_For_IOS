@@ -52,57 +52,115 @@ struct PlaybackOptionsMenu: View {
         .accessibilityLabel("재생 설정")
         .sheet(isPresented: $viewModel.isChromePinned) {
             options
-                .presentationDetents([.height(viewModel.hasLiteCopies ? 440 : 380)])
+                .presentationDetents(detents)
                 .presentationDragIndicator(.visible)
         }
     }
 
+    private var detents: Set<PresentationDetent> {
+        [.height(viewModel.hasLiteCopies ? 560 : 500), .large]
+    }
+
     private var options: some View {
         Form {
-            if viewModel.hasLiteCopies {
-                Picker(selection: quality) {
-                    ForEach(viewModel.availableQualities, id: \.self) { quality in
-                        Text(quality.menuTitle).tag(quality)
+            Section {
+                if viewModel.hasLiteCopies {
+                    Picker(selection: quality) {
+                        ForEach(viewModel.availableQualities, id: \.self) { quality in
+                            Text(quality.menuTitle).tag(quality)
+                        }
+                    } label: {
+                        Label("화질", systemImage: "tv")
+                    }
+                }
+                if viewModel.currentItem?.kind == .video {
+                    Picker(selection: folderQualityPolicy) {
+                        Text(FolderQualityPolicy.defaultMenuTitle).tag(FolderQualityPolicy?.none)
+                        ForEach(FolderQualityPolicy.allCases, id: \.self) { policy in
+                            Text(policy.koreanTitle).tag(Optional(policy))
+                        }
+                    } label: {
+                        Label("폴더 화질 정책", systemImage: "folder")
+                    }
+                }
+            } footer: {
+                Text("화질을 바꾸면 이 파일의 선택을 기억해 다음에 열 때도 같은 화질로 열어요. 폴더 화질 정책은 이 폴더 동영상의 기본 화질이에요.")
+            }
+            Section {
+                if let remembered = currentRememberedQuality {
+                    Button(role: .destructive) {
+                        if let item = viewModel.currentItem {
+                            viewModel.clearRememberedQuality(forItemID: item.id)
+                        }
+                    } label: {
+                        Label(
+                            "이 파일의 화질 기억 지우기 (\(remembered.koreanTitle))",
+                            systemImage: "arrow.uturn.backward"
+                        )
+                    }
+                }
+                Picker(selection: rate) {
+                    ForEach(PlaybackPreferences.supportedRates, id: \.self) { rate in
+                        Text(Self.rateText(rate)).tag(rate)
                     }
                 } label: {
-                    Label("화질", systemImage: "tv")
+                    Label("재생 속도", systemImage: "speedometer")
+                }
+                Picker(selection: endBehavior) {
+                    ForEach(PlaybackEndBehavior.allCases, id: \.self) { behavior in
+                        Text(behavior.koreanTitle).tag(behavior)
+                    }
+                } label: {
+                    Label("끝나면", systemImage: "repeat")
+                }
+                Picker(selection: scaleMode) {
+                    ForEach(VideoScaleMode.allCases, id: \.self) { mode in
+                        Text(mode.koreanTitle).tag(mode)
+                    }
+                } label: {
+                    Label("화면 크기", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+                Picker(selection: subtitleSize) {
+                    ForEach(SubtitleSize.allCases, id: \.self) { size in
+                        Text(size.koreanTitle).tag(size)
+                    }
+                } label: {
+                    Label("자막 크기", systemImage: "textformat.size")
                 }
             }
-            Picker(selection: rate) {
-                ForEach(PlaybackPreferences.supportedRates, id: \.self) { rate in
-                    Text(Self.rateText(rate)).tag(rate)
+            Section {
+                // 동영상을 아래로 쓸어내린 것과 같습니다.
+                Button {
+                    viewModel.minimize()
+                } label: {
+                    Label("작은 화면으로 보기", systemImage: "pip.enter")
                 }
-            } label: {
-                Label("재생 속도", systemImage: "speedometer")
-            }
-            Picker(selection: endBehavior) {
-                ForEach(PlaybackEndBehavior.allCases, id: \.self) { behavior in
-                    Text(behavior.koreanTitle).tag(behavior)
-                }
-            } label: {
-                Label("끝나면", systemImage: "repeat")
-            }
-            Picker(selection: scaleMode) {
-                ForEach(VideoScaleMode.allCases, id: \.self) { mode in
-                    Text(mode.koreanTitle).tag(mode)
-                }
-            } label: {
-                Label("화면 크기", systemImage: "arrow.up.left.and.arrow.down.right")
-            }
-            Picker(selection: subtitleSize) {
-                ForEach(SubtitleSize.allCases, id: \.self) { size in
-                    Text(size.koreanTitle).tag(size)
-                }
-            } label: {
-                Label("자막 크기", systemImage: "textformat.size")
-            }
-            // 동영상을 아래로 쓸어내린 것과 같습니다.
-            Button {
-                viewModel.minimize()
-            } label: {
-                Label("작은 화면으로 보기", systemImage: "pip.enter")
             }
         }
+    }
+
+    private var currentRememberedQuality: PlaybackQuality? {
+        guard let item = viewModel.currentItem else {
+            return nil
+        }
+        return viewModel.rememberedQuality(forItemID: item.id)
+    }
+
+    private var folderQualityPolicy: Binding<FolderQualityPolicy?> {
+        Binding(
+            get: {
+                guard let item = viewModel.currentItem else {
+                    return nil
+                }
+                return viewModel.folderQualityPolicy(forFolderAt: VaultPath.parent(of: item.path))
+            },
+            set: { newValue in
+                guard let item = viewModel.currentItem else {
+                    return
+                }
+                viewModel.setFolderQualityPolicy(newValue, forFolderAt: VaultPath.parent(of: item.path))
+            }
+        )
     }
 
     static func rateText(_ rate: Double) -> String {

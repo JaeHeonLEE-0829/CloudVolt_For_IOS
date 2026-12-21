@@ -1,4 +1,5 @@
 import UIKit
+import VaultCore
 
 /// 동영상 화면에 붙이는 터치 인식기 묶음입니다. 시스템 플레이어와 VLC 화면이 함께 씁니다.
 ///
@@ -42,11 +43,20 @@ public final class PlayerGestures: NSObject, UIGestureRecognizerDelegate {
     }
 
     /// 쓸어 낸 거리로 닫을지 판단합니다. 시험할 수 있게 따로 둡니다.
-    public nonisolated static func closes(start: CGPoint, translation: CGPoint) -> Bool {
+    ///
+    /// 화면 맨 위 영역에서 시작한 아래로 쓸기는 위쪽 막대를 다시 꺼내는 데 쓰므로 닫지 않습니다.
+    public nonisolated static func closes(
+        start: CGPoint,
+        translation: CGPoint,
+        safeAreaTop: CGFloat = 0
+    ) -> Bool {
         // 100pt 넘게 쓸어야 닫고, 왼쪽 40pt 안에서 시작한 것만 가장자리로 칩니다.
         let closeDistance: CGFloat = 100
         let edgeWidth: CGFloat = 40
-        let isDownward = translation.y > closeDistance && translation.y > abs(translation.x) * 1.5
+        let inTopZone = ViewerChromeSwipe.isInTopZone(start: start, safeAreaTop: safeAreaTop)
+        let isDownward = !inTopZone
+            && translation.y > closeDistance
+            && translation.y > abs(translation.x) * 1.5
         let isFromLeftEdge = start.x < edgeWidth
             && translation.x > closeDistance && translation.x > abs(translation.y) * 1.5
         return isDownward || isFromLeftEdge
@@ -59,12 +69,15 @@ public final class PlayerGestures: NSObject, UIGestureRecognizerDelegate {
     @objc private func didPan(_ recognizer: UIPanGestureRecognizer) {
         switch recognizer.state {
         case .began:
-            let translation = recognizer.translation(in: recognizer.view)
-            let location = recognizer.location(in: recognizer.view)
+            // 시작점을 창 좌표로 기억해 화면 위쪽 영역인지 판단합니다.
+            let translation = recognizer.translation(in: nil)
+            let location = recognizer.location(in: nil)
             panStart = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
         case .ended, .cancelled:
             // 화면이 손가락을 따라 움직여도 거리가 줄지 않게 창 기준으로 잽니다.
-            if Self.closes(start: panStart, translation: recognizer.translation(in: nil)) {
+            let safeAreaTop = recognizer.view?.window?.safeAreaInsets.top ?? 0
+            let translation = recognizer.translation(in: nil)
+            if Self.closes(start: panStart, translation: translation, safeAreaTop: safeAreaTop) {
                 onClose()
             }
         default:

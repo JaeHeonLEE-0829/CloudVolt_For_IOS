@@ -156,6 +156,27 @@ public struct MediaViewerView: View {
                 // 뷰어를 닫으면 남은 원본을 받지 않습니다.
                 shareTask?.cancel()
             }
+            // 위쪽 막대를 위로 쓸면 숨기고, 아래로 쓸면 다시 보여 줍니다.
+            .background {
+                ChromeSwipeGestureView(
+                    isEnabled: !viewModel.isMiniPlayer && !viewModel.isChromePinned && !viewModel.isInfoSheetPresented,
+                    isChromeHidden: viewModel.hidesChrome,
+                    isZoomed: viewModel.isPhotoZoomed,
+                    onAction: handleChromeSwipe
+                )
+            }
+    }
+
+    /// 위쪽 막대 쓸기를 애니메이션과 함께 반영합니다.
+    private func handleChromeSwipe(_ action: ViewerChromeSwipe) {
+        switch action {
+        case .hide:
+            withAnimation { viewModel.hidesChrome = true }
+        case .show:
+            withAnimation { viewModel.hidesChrome = false }
+        case .none:
+            break
+        }
     }
 
     private var progressMessage: String? {
@@ -209,7 +230,8 @@ public struct MediaViewerView: View {
         let isWatching = kind == .image || (kind == .video && viewModel.isPlaying)
         return ChromeAutoHideKey(
             itemID: viewModel.currentItem?.id,
-            isWaiting: isWatching && !viewModel.hidesChrome && !isVoiceOverEnabled && !viewModel.isChromePinned
+            isWaiting: isWatching && !viewModel.hidesChrome && !isVoiceOverEnabled
+                && !viewModel.isChromePinned && !viewModel.isInfoSheetPresented
         )
     }
 

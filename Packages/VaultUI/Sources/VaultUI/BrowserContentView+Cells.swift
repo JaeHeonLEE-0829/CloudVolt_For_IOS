@@ -237,6 +237,9 @@ extension BrowserContentView {
                 systemImage: "star"
             )
         }
+        if item.isDirectory {
+            folderQualityPolicyMenu(item)
+        }
         if !viewModel.favorites.folders.isEmpty {
             Menu {
                 ForEach(viewModel.favorites.folderOptions()) { option in
@@ -317,6 +320,28 @@ extension BrowserContentView {
         } label: {
             Label("삭제", systemImage: "trash")
         }
+    }
+
+    /// 폴더의 기본 동영상 화질 정책을 고릅니다. 정하지 않은 폴더는 상위 폴더 정책을 따릅니다.
+    func folderQualityPolicyMenu(_ item: VaultBrowserItem) -> some View {
+        Menu {
+            Picker("동영상 화질 정책", selection: folderQualityPolicyBinding(for: item)) {
+                Text(FolderQualityPolicy.defaultMenuTitle).tag(FolderQualityPolicy?.none)
+                ForEach(FolderQualityPolicy.allCases, id: \.self) { policy in
+                    Text(policy.koreanTitle).tag(Optional(policy))
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Label("동영상 화질 정책", systemImage: "tv")
+        }
+    }
+
+    func folderQualityPolicyBinding(for item: VaultBrowserItem) -> Binding<FolderQualityPolicy?> {
+        Binding(
+            get: { mediaViewModel.folderQualityPolicy(forFolderAt: item.path) },
+            set: { mediaViewModel.setFolderQualityPolicy($0, forFolderAt: item.path) }
+        )
     }
 
     /// 화면에 보이는 순서 그대로입니다. 뷰어와 음악의 다음 항목이 목록과 같아야 합니다.

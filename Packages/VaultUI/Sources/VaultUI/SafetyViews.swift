@@ -16,17 +16,21 @@ public struct SafetyView: View {
     @Bindable var viewModel: SafetyViewModel
     let page: Page
     var playbackCacheActions: PlaybackCacheSettingsActions?
+    /// 동영상 화질 정책 설정 화면이 보여 줄 파일별 기억·폴더별 정책입니다.
+    var mediaViewModel: MediaViewModel?
     @State private var showsLogoutConfirmation = false
     @Environment(\.colorScheme) var colorScheme
 
     public init(
         viewModel: SafetyViewModel = SafetyViewModel(),
         page: Page,
-        playbackCacheActions: PlaybackCacheSettingsActions? = nil
+        playbackCacheActions: PlaybackCacheSettingsActions? = nil,
+        mediaViewModel: MediaViewModel? = nil
     ) {
         self.viewModel = viewModel
         self.page = page
         self.playbackCacheActions = playbackCacheActions
+        self.mediaViewModel = mediaViewModel
     }
 
     public var body: some View {
@@ -93,6 +97,13 @@ public struct SafetyView: View {
                 PlaybackCacheSettingsView(actions: playbackCacheActions)
             } label: {
                 Label("재생 캐시", systemImage: "play.rectangle.on.rectangle")
+            }
+            if let mediaViewModel {
+                NavigationLink {
+                    PlaybackQualityPolicySettingsView(viewModel: mediaViewModel)
+                } label: {
+                    Label("동영상 화질 정책", systemImage: "tv")
+                }
             }
         }
     }

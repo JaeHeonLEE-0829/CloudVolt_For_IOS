@@ -206,7 +206,8 @@ public struct VaultBrowserRootView: View {
                     trashViewModel: trashViewModel,
                     safetyViewModel: safetyViewModel,
                     browserViewModel: viewModel,
-                    playbackCacheActions: playbackCacheActions
+                    playbackCacheActions: playbackCacheActions,
+                    mediaViewModel: mediaViewModel
                 )
             }
         }

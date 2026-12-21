@@ -38,6 +38,8 @@ public extension MediaViewModel {
                 return
             }
             replaceStreamURL(url)
+            // 사용자가 고른 화질을 이 파일의 기억으로 남깁니다.
+            rememberQuality(newQuality, forItemID: source.id)
             errorMessage = nil
         } catch is CancellationError {
             if quality == newQuality {
@@ -56,8 +58,10 @@ public extension MediaViewModel {
 
     /// 현재 동영상의 폴더에서 유효한 경량 사본을 찾아 고를 수 있는 화질을 정합니다.
     ///
-    /// 유효한 사본이 있으면 더 선명한 사본(720p → 480p)을 기본으로 골라
-    /// 원본을 기다리지 않고 바로 재생합니다. 사본이 없으면 원본입니다.
+    /// 처음 고를 화질은 파일별 기억 화질 > 가장 가까운 폴더 정책(상위 폴더 상속) >
+    /// 앱 기본값(경량 사본 우선: 720p → 480p → 원본) 순으로 정합니다. 기억한 화질의
+    /// 사본이 없거나 낡아 지금 고를 수 없으면 폴더 정책·기본값으로 내려갑니다.
+    /// 고를 수 있는 화질이 원본뿐이면 원본입니다.
     func loadAvailableQualities(for item: VaultBrowserItem) async {
         guard item.kind == .video, !item.isDirectory, qualitiesLoadedItemID != item.id else {
             return
@@ -73,7 +77,11 @@ public extension MediaViewModel {
         let found = LiteCopyName.validCompanions(for: item, in: fetched, now: Date())
         companionItems = found
         availableQualities = [.original] + LiteCopyName.playbackQualityOrder.filter { found[$0] != nil }
-        quality = availableQualities.first { $0 != .original } ?? .original
+        quality = qualityPolicyStore.resolveInitialQuality(
+            itemID: item.id,
+            filePath: item.path,
+            available: availableQualities
+        ).quality
         qualitiesLoadedItemID = item.id
     }
 

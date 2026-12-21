@@ -128,6 +128,50 @@ final class MediaViewModelPlaybackTests: XCTestCase {
         XCTAssertFalse(PlayerGestures.closes(start: middle, translation: CGPoint(x: 180, y: 10)))
         XCTAssertFalse(PlayerGestures.closes(start: middle, translation: CGPoint(x: 150, y: 160)))
         XCTAssertTrue(PlayerGestures.closes(start: CGPoint(x: 10, y: 300), translation: CGPoint(x: 180, y: 10)))
+        // 화면 맨 위 영역에서 시작한 아래로 쓸기는 위쪽 막대를 꺼내는 데 쓰고 닫지 않습니다.
+        XCTAssertFalse(
+            PlayerGestures.closes(
+                start: CGPoint(x: 200, y: 30),
+                translation: CGPoint(x: 0, y: 160),
+                safeAreaTop: 0
+            )
+        )
+        XCTAssertFalse(
+            PlayerGestures.closes(
+                start: CGPoint(x: 200, y: 120),
+                translation: CGPoint(x: 0, y: 160),
+                safeAreaTop: 59
+            )
+        )
+        XCTAssertTrue(
+            PlayerGestures.closes(
+                start: CGPoint(x: 200, y: 200),
+                translation: CGPoint(x: 0, y: 160),
+                safeAreaTop: 59
+            )
+        )
+        // 왼쪽 가장자리에서 옆으로 쓸기는 위쪽에서 시작해도 닫습니다.
+        XCTAssertTrue(
+            PlayerGestures.closes(
+                start: CGPoint(x: 10, y: 30),
+                translation: CGPoint(x: 180, y: 10),
+                safeAreaTop: 0
+            )
+        )
+    }
+
+    func testPhotoZoomStateResetsWhenItemChanges() {
+        let items = [item(id: "photo1", name: "가.jpg"), item(id: "photo2", name: "나.jpg")]
+        let viewModel = MediaViewModel()
+        viewModel.open(item: items[0], in: items)
+        viewModel.setPhotoZoomed(true)
+        XCTAssertTrue(viewModel.isPhotoZoomed)
+        // 다른 사진으로 넘어가거나 뷰어를 닫으면 확대 상태를 풉니다.
+        viewModel.goTo(itemID: "photo2")
+        XCTAssertFalse(viewModel.isPhotoZoomed)
+        viewModel.setPhotoZoomed(true)
+        viewModel.close()
+        XCTAssertFalse(viewModel.isPhotoZoomed)
     }
 
     func testPlaybackFailureStopsAndShowsError() {
