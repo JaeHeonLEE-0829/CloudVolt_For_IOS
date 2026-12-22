@@ -42,7 +42,7 @@ struct QualityMenu: View {
 /// 시스템 플레이어와 VLC 플레이어가 같은 설정을 씁니다.
 ///
 /// 단추는 시스템 막대와 직접 그린 막대에 하나씩 있으므로 창은 뷰어가 한 번만 띄웁니다(`PlaybackOptionsSheet`).
-/// 단추마다 창을 달면 둘이 같은 상태로 띄우려다 열린 창이 저절로 닫혔습니다(1.0.18, 기기에서 확인).
+/// 단추마다 창을 달면 둘이 같은 상태로 띄우려다 열린 창이 저절로 닫힌 것으로 보입니다(닫히는 증상은 1.0.18 기기에서 확인).
 struct PlaybackOptionsMenu: View {
     let viewModel: MediaViewModel
 
