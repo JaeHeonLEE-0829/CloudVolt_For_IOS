@@ -45,10 +45,9 @@ public struct TransferListView: View {
             await viewModel.refresh()
             syncLimitFields()
         }
-        .confirmationDialog(
+        .alert(
             conflictTitle,
-            isPresented: $viewModel.showsConflictDialog,
-            titleVisibility: .visible
+            isPresented: $viewModel.showsConflictDialog
         ) {
             // 자동 덮어쓰기 기본 선택을 두지 않습니다. 파괴적 동작은
             // role로 명시하고 사용자가 직접 골라야 합니다.

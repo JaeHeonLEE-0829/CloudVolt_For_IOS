@@ -81,10 +81,9 @@ public struct SafetyView: View {
                 viewModel.dismissStatus()
             }
         }
-        .confirmationDialog(
+        .alert(
             "로그아웃할까요?",
-            isPresented: $showsLogoutConfirmation,
-            titleVisibility: .visible
+            isPresented: $showsLogoutConfirmation
         ) {
             Button("로그아웃", role: .destructive) {
                 Task { await viewModel.logout() }
@@ -93,10 +92,9 @@ public struct SafetyView: View {
         } message: {
             Text(logoutMessage)
         }
-        .confirmationDialog(
+        .alert(
             "이 백업으로 되돌릴까요?",
             isPresented: restorePresented,
-            titleVisibility: .visible,
             presenting: restoreTarget
         ) { snapshot in
             Button("되돌리기", role: .destructive) {

@@ -336,6 +336,7 @@ extension MediaViewerView {
             VStack(alignment: .leading, spacing: 4) {
                 Text(viewModel.isCancellingSave ? "취소하는 중…" : "사진 앱에 저장하는 중… \(Int((fraction * 100).rounded()))%")
                     .font(.footnote.weight(.semibold).monospacedDigit())
+                    .fixedSize()
                 ProgressView(value: fraction)
                     .progressViewStyle(.linear)
                     .frame(width: 112)

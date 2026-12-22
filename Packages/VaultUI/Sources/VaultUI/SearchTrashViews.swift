@@ -381,10 +381,9 @@ struct VaultTrashView: View {
         .toolbar { trashToolbar }
         .task { await viewModel.load() }
         .refreshable { await viewModel.load() }
-        .confirmationDialog(
+        .alert(
             "선택한 항목을 영구 삭제할까요?",
-            isPresented: $viewModel.showsDeleteConfirmation,
-            titleVisibility: .visible
+            isPresented: $viewModel.showsDeleteConfirmation
         ) {
             Button("영구 삭제", role: .destructive) {
                 Task { await viewModel.confirmDeleteSelected() }
@@ -393,10 +392,9 @@ struct VaultTrashView: View {
         } message: {
             Text("영구 삭제한 항목은 되돌릴 수 없어요.")
         }
-        .confirmationDialog(
+        .alert(
             "휴지통을 비울까요?",
-            isPresented: $viewModel.showsEmptyConfirmation,
-            titleVisibility: .visible
+            isPresented: $viewModel.showsEmptyConfirmation
         ) {
             Button("휴지통 비우기", role: .destructive) {
                 Task { await viewModel.confirmEmptyTrash() }

@@ -53,26 +53,26 @@ struct FavoriteFolderPage: View {
                 Button("취소", role: .cancel) {}
                 Button(renamingFolderID == nil ? "만들기" : "바꾸기", action: saveName)
             }
-            .confirmationDialog(
+            .alert(
                 "즐겨찾기에서 뺄까요?",
-                isPresented: $showsRemoving,
-                titleVisibility: .visible
+                isPresented: $showsRemoving
             ) {
                 Button("즐겨찾기에서 빼기", role: .destructive) {
                     viewModel.removeFavorites(removing)
                     endSelecting()
                 }
+                Button("취소", role: .cancel) {}
             } message: {
                 Text("폴더 안에 넣어 둔 등록도 함께 빠져요. 보관함의 파일은 그대로 있어요.")
             }
-            .confirmationDialog(
+            .alert(
                 "보관함에서 찾을 수 없어요",
-                isPresented: $showsMissing,
-                titleVisibility: .visible
+                isPresented: $showsMissing
             ) {
                 Button("즐겨찾기에서 빼기", role: .destructive) {
                     viewModel.removeFavorites([missing].compactMap(\.self))
                 }
+                Button("취소", role: .cancel) {}
             } message: {
                 Text("지웠거나 다른 곳에서 바뀐 항목일 수 있어요.")
             }

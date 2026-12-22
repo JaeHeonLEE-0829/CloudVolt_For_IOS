@@ -187,10 +187,9 @@ struct BrowserContentView: View {
                 }
             }
         }
-        .confirmationDialog(
+        .alert(
             deleteConfirmationTitle,
-            isPresented: deleteConfirmationPresented,
-            titleVisibility: .visible
+            isPresented: deleteConfirmationPresented
         ) {
             Button("삭제", role: .destructive) {
                 viewModel.confirmPendingDelete()
@@ -342,6 +341,8 @@ struct BrowserContentView: View {
                     Task { await viewModel.refreshCurrentFolder() }
                 }
             }
+        case .empty where !searchText.isEmpty:
+            ContentUnavailableView.search(text: searchText)
         case .empty:
             ContentUnavailableView {
                 Label("빈 폴더", systemImage: "folder")

@@ -62,8 +62,9 @@ struct HiddenItemsView: View {
             }
             .viewerZoom(for: mediaViewModel, in: viewerTransition)
         })
-        .confirmationDialog("모두 숨김 해제할까요?", isPresented: $showsUnhideAll, titleVisibility: .visible) {
+        .alert("모두 숨김 해제할까요?", isPresented: $showsUnhideAll) {
             Button("모두 숨김 해제") { unhide(Set(viewModel.hiddenItems.keys)) }
+            Button("취소", role: .cancel) {}
         } message: {
             Text("\(viewModel.hiddenItems.count)개 항목이 원래 폴더에 다시 보여요.")
         }
