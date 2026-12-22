@@ -48,11 +48,12 @@ final class AppThumbnailCacheTests: XCTestCase {
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let cache = AppThumbnailCache(directory: directory)
-        let failures: [(key: String, error: DriveError, retried: Data?)] = [
-            ("offline", .networkUnavailable, Data([1])),
-            ("missing", .notFound, nil),
+        let failures: [(error: DriveError, retried: Data?)] = [
+            (.networkUnavailable, Data([1])),
+            (.notFound, nil),
         ]
-        for (key, error, retried) in failures {
+        for (error, retried) in failures {
+            let key = "\(error)"
             _ = try? await cache.thumbnail(forKey: key) { throw error }
             let result = try await cache.thumbnail(forKey: key) { Data([1]) }
             XCTAssertEqual(result, retried)
