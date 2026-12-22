@@ -129,7 +129,7 @@ final class VLCVideoEngine {
             return
         }
         player.time = VLCTime(int: Int32(clamping: Int(seconds * 1_000)))
-        tracker.noteSeek(now: ProcessInfo.processInfo.systemUptime)
+        tracker.noteSeek(to: seconds, now: ProcessInfo.processInfo.systemUptime)
     }
 
     func setRate(_ newRate: Double) {

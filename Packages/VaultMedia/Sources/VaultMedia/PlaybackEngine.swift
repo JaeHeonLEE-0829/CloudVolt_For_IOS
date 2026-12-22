@@ -65,11 +65,21 @@ public struct FallbackPlaybackTracker: Sendable {
     /// 움짤처럼 짧은 파일은 "시작"으로 치기 전에 끝날 수 있습니다.
     private var hasProgressed = false
     private var ignoresTimeUntil: TimeInterval = 0
+    /// 마지막으로 알려 준(또는 옮겨 간) 위치와 그때의 길이입니다.
+    private var lastTime: TimeInterval = 0
+    private var lastDuration: TimeInterval = 0
 
     public init() {}
 
-    public mutating func noteSeek(now: TimeInterval) {
+    public mutating func noteSeek(to time: TimeInterval, now: TimeInterval) {
+        lastTime = time
         ignoresTimeUntil = now + Self.seekSettleTime
+    }
+
+    /// VLC는 스트림이 끊겨도 오류 없이 "끝남"으로 알려 줍니다. 끝이 아직 멀면 끊긴 것으로 봅니다.
+    /// 형식에 따라 길이가 어림값이라 10초나 5% 안쪽은 끝까지 본 것으로 칩니다.
+    private var stoppedEarly: Bool {
+        lastDuration > 0 && lastDuration - lastTime > max(10, lastDuration * 0.05)
     }
 
     public mutating func event(for sample: FallbackPlaybackSample, now: TimeInterval) -> Event {
@@ -78,8 +88,15 @@ public struct FallbackPlaybackTracker: Sendable {
             return .failed
         case .ended:
             // VLC는 열 수 없는 파일도 오류 없이 "끝남"으로 알려 줄 때가 있습니다.
-            return hasStarted || hasProgressed || sample.time > 0 ? .ended : .failed
+            guard hasStarted || hasProgressed || sample.time > 0 else {
+                return .failed
+            }
+            return stoppedEarly ? .failed : .ended
         case .active:
+            if now >= ignoresTimeUntil {
+                lastTime = sample.time
+                lastDuration = sample.duration
+            }
             if sample.time > 0 {
                 hasProgressed = true
             }

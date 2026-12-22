@@ -27,9 +27,10 @@ public extension FallbackVideoPlayer {
     /// 이 동영상을 대체 재생기로 열어야 하는지 여부입니다.
     ///
     /// 확장자로 정해 둔 대상이거나, 시스템 플레이어가 영상 트랙을 그리지 못해
-    /// 뷰 모델이 기록한 항목입니다.
+    /// 뷰 모델이 기록한 항목이거나, 옆에 자막 파일이 있는 동영상입니다.
     func handles(_ item: VaultBrowserItem, viewModel: MediaViewModel) -> Bool {
-        supports(item) || (isAvailable && viewModel.requiresFallbackPlayback(for: item))
+        supports(item) || (isAvailable
+            && (viewModel.requiresFallbackPlayback(for: item) || !viewModel.externalSubtitles(for: item).isEmpty))
     }
 }
 

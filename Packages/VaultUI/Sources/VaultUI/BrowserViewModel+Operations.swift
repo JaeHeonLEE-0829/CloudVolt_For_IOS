@@ -307,10 +307,17 @@ public extension BrowserViewModel {
     /// 검색 결과에서 원본 폴더로 점프해 항목을 하이라이트 선택합니다.
     func jump(to target: SearchJumpTarget) {
         navigate(to: target.folderPath)
-        selection = BrowserSelection(
-            selectedIDs: [target.itemID],
-            isSelectionMode: selection.isSelectionMode
-        )
+        select(target, isSelectionMode: selection.isSelectionMode)
+    }
+
+    /// 이동한 폴더에서 그 항목을 골라 둡니다.
+    ///
+    /// 폴더를 불러온 뒤에 올라온 항목은 목록에 아직 없으므로 그 폴더를 다시 불러옵니다.
+    func select(_ target: SearchJumpTarget, isSelectionMode: Bool) {
+        selection = BrowserSelection(selectedIDs: [target.itemID], isSelectionMode: isSelectionMode)
+        if !allItems.contains(where: { $0.id == target.itemID }) {
+            Task { await loadFolderDirectly(path: target.folderPath) }
+        }
     }
 
     // MARK: - 도우미

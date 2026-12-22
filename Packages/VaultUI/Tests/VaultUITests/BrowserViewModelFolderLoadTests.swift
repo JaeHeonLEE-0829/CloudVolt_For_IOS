@@ -94,6 +94,25 @@ final class BrowserViewModelFolderLoadTests: XCTestCase {
         XCTAssertEqual(viewModel.currentItems.map(\.id), ["file-1"])
     }
 
+    /// 폴더를 불러온 뒤에 올라온 파일은 목록에 없어, 검색으로 이동해도 보이지 않았습니다.
+    func testJumpToItemMissingFromLoadedFolderReloadsIt() async throws {
+        let requests = RequestLog()
+        let viewModel = BrowserViewModel(items: [folder], actions: liveActions(requests))
+        viewModel.folderLoadStates["/사진"] = .loaded
+        let target = SearchJumpTarget(itemID: child.id, folderPath: "/사진", itemName: child.name)
+        viewModel.jump(to: target)
+        for _ in 0 ..< 200 where viewModel.currentItems.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(viewModel.selectedItems.map(\.id), [child.id])
+
+        // 이미 보이는 항목이면 다시 묻지 않습니다.
+        viewModel.jump(to: target)
+        try await Task.sleep(for: .milliseconds(50))
+        let paths = await requests.paths
+        XCTAssertEqual(paths, ["/사진"])
+    }
+
     func testMoveIntoUnopenedFolderChecksConflictsFirst() async throws {
         let requests = RequestLog()
         let viewModel = BrowserViewModel(items: [folder], actions: liveActions(requests))

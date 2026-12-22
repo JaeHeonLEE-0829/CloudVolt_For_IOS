@@ -499,6 +499,20 @@ final class MediaCoreTests: XCTestCase {
         XCTAssertEqual(cancelled.failedAttempts, 0)
     }
 
+    func testStallDetectorIgnoresSlowOrPausedPlayback() {
+        let limit = PlaybackStallDetector.maximumIdleChecks
+        var stuck = PlaybackStallDetector()
+        XCTAssertFalse(stuck.isStuck(isWaiting: true, loadedEnd: 94))
+        let results = (0 ..< limit).map { _ in stuck.isStuck(isWaiting: true, loadedEnd: 94) }
+        XCTAssertEqual(results.firstIndex(of: true), limit - 1)
+
+        // 느려도 조금씩 받고 있으면 기다립니다.
+        var slow = PlaybackStallDetector()
+        XCTAssertFalse((0 ..< limit * 4).contains { slow.isStuck(isWaiting: true, loadedEnd: Double($0 / 30)) })
+        var paused = PlaybackStallDetector()
+        XCTAssertFalse((0 ..< limit * 4).contains { _ in paused.isStuck(isWaiting: false, loadedEnd: 94) })
+    }
+
     func testGalleryNavigation() {
         var gallery = GalleryNavigationState(itemIDs: ["a", "b", "c"], startingAt: 1)
         XCTAssertEqual(gallery.currentID, "b")

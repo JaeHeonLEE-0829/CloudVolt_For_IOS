@@ -214,9 +214,12 @@ public struct MediaViewerView: View {
     }
 
     /// 사진을 보거나 동영상이 재생되는 동안에만 기다립니다. 멈춘 동영상과 VoiceOver, 메뉴를 연 동안에는 숨기지 않습니다.
+    ///
+    /// 대체 재생기(VLC)는 재생 막대를 만지는 동안을 빼고 스스로 숨깁니다. 여기서도 세면 막대를 끄는 도중에 사라집니다.
     private var chromeAutoHideKey: ChromeAutoHideKey {
         let kind = viewModel.currentItem?.kind
-        let isWatching = kind == .image || (kind == .video && viewModel.isPlaying)
+        let hidesItself = viewModel.currentItem.map { fallbackVideoPlayer.handles($0, viewModel: viewModel) } ?? false
+        let isWatching = kind == .image || (kind == .video && viewModel.isPlaying && !hidesItself)
         return ChromeAutoHideKey(
             itemID: viewModel.currentItem?.id,
             isWaiting: isWatching && !viewModel.hidesChrome && !isVoiceOverEnabled

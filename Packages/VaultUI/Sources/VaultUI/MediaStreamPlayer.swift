@@ -24,6 +24,13 @@ final class MediaStreamPlayer {
     @ObservationIgnored
     private var rateObserver: (any NSObjectProtocol)?
     @ObservationIgnored
+    private var failureObserver: (any NSObjectProtocol)?
+    @ObservationIgnored
+    private var stallTask: Task<Void, Never>?
+    /// 재생 도중 스트림이 마지막으로 끊긴 항목과 위치입니다. 같은 자리에서 또 끊기면 다시 열지 않고 알립니다.
+    @ObservationIgnored
+    private var lastBreak: (itemID: String?, position: TimeInterval)?
+    @ObservationIgnored
     private var prepareTask: Task<Void, Never>?
     /// 지금 열었거나 여는 중인 주소입니다. 같은 주소는 다시 열지 않습니다.
     @ObservationIgnored
@@ -133,6 +140,7 @@ final class MediaStreamPlayer {
                 await self?.playerRateDidChange(generation: currentGeneration)
             }
         }
+        watchForBreaks(newPlayer, generation: currentGeneration)
     }
 
     /// 플레이어를 만들고 길이를 읽어 뷰 모델에 알립니다.
@@ -240,6 +248,12 @@ final class MediaStreamPlayer {
             NotificationCenter.default.removeObserver(rateObserver)
         }
         rateObserver = nil
+        if let failureObserver {
+            NotificationCenter.default.removeObserver(failureObserver)
+        }
+        failureObserver = nil
+        stallTask?.cancel()
+        stallTask = nil
         player?.pause()
         player = nil
         loadedController?.player = nil
@@ -278,13 +292,16 @@ final class MediaStreamPlayer {
             viewModel.syncPlaying(false)
         }
     }
+}
 
+/// 재생을 준비할 때 쓰는 도우미입니다.
+private extension MediaStreamPlayer {
     /// AVFoundation이 이 주소의 영상 트랙을 그릴 수 없다고 답하면 대체 재생기로
     /// 넘기도록 뷰 모델에 기록하고 `true`를 돌려줍니다.
     ///
     /// 준비하는 사이에 다른 항목으로 넘어갔거나 취소됐으면 `nil`입니다.
     /// 판단하지 못했거나 시스템 플레이어로 그릴 수 있으면 `false`입니다.
-    private func recordFallbackIfNeeded(
+    func recordFallbackIfNeeded(
         url: URL,
         viewModel: MediaViewModel,
         allowsFallback: Bool,
@@ -305,12 +322,72 @@ final class MediaStreamPlayer {
     }
 
     /// 무음 스위치가 켜져 있어도 소리가 나도록 재생 세션으로 바꿉니다.
-    private static func activatePlaybackAudioSession() {
+    static func activatePlaybackAudioSession() {
         #if os(iOS)
             let session = AVAudioSession.sharedInstance()
             try? session.setCategory(.playback, mode: .moviePlayback)
             try? session.setActive(true)
         #endif
+    }
+}
+
+/// 재생 도중 스트림이 끊겼을 때의 처리입니다.
+private extension MediaStreamPlayer {
+    /// 시스템이 알리는 실패와, 알리지 않고 멈춰만 있는 경우를 함께 봅니다.
+    func watchForBreaks(_ newPlayer: AVPlayer, generation currentGeneration: Int) {
+        failureObserver = NotificationCenter.default.addObserver(
+            forName: AVPlayerItem.failedToPlayToEndTimeNotification,
+            object: newPlayer.currentItem,
+            queue: .main
+        ) { [weak self] notification in
+            let error = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError
+            let (domain, code) = (error?.domain ?? NSURLErrorDomain, error?.code ?? NSURLErrorNetworkConnectionLost)
+            Task { @MainActor [weak self] in
+                await self?.streamDidBreak(domain: domain, code: code, generation: currentGeneration)
+            }
+        }
+        stallTask = Task { [weak self, weak newPlayer] in
+            var detector = PlaybackStallDetector()
+            while true {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let newPlayer else {
+                    return
+                }
+                let loadedEnd = newPlayer.currentItem?.loadedTimeRanges.last?.timeRangeValue.end.seconds ?? 0
+                let isWaiting = newPlayer.timeControlStatus == .waitingToPlayAtSpecifiedRate
+                if detector.isStuck(isWaiting: isWaiting, loadedEnd: loadedEnd) {
+                    // 다시 여는 동안 이 작업은 `teardown()`에서 취소되므로 따로 돌립니다.
+                    Task { [weak self] in
+                        await self?.streamDidBreak(
+                            domain: NSURLErrorDomain,
+                            code: NSURLErrorTimedOut,
+                            generation: currentGeneration
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /// 재생 도중 스트림이 끊겼습니다. 주소를 새로 받아 보던 위치부터 한 번 다시 열고, 그래도 끊기면 알립니다.
+    func streamDidBreak(domain: String, code: Int, generation: Int) async {
+        guard generation == self.generation, let viewModel = boundViewModel else {
+            return
+        }
+        let itemID = viewModel.currentItem?.id
+        if let lastBreak, lastBreak.itemID == itemID, abs(lastBreak.position - viewModel.position) < 1 {
+            self.lastBreak = nil
+            player?.pause()
+            viewModel.reportPlaybackFailure(errorDomain: domain, errorCode: code)
+            return
+        }
+        lastBreak = (itemID, viewModel.position)
+        await viewModel.loadCurrentContent()
+        guard viewModel.currentItem?.id == itemID else {
+            return
+        }
+        // 끊기면서 시스템이 멈춘 것은 사용자가 멈춘 것이 아니므로 이어서 재생합니다.
+        viewModel.syncPlaying(viewModel.errorMessage == nil)
     }
 }
 

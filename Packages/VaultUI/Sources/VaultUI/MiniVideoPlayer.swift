@@ -32,7 +32,7 @@ struct MiniVideoPlayer: View {
         let width: CGFloat = horizontalSizeClass == .regular ? 360 : 240
         return ZStack(alignment: .top) {
             Color.black
-            if fallbackVideoPlayer.handles(item, viewModel: viewModel) || !viewModel.externalSubtitles(for: item).isEmpty {
+            if fallbackVideoPlayer.handles(item, viewModel: viewModel) {
                 fallbackVideoPlayer.content(viewModel)
             } else {
                 VideoPlayerView(viewModel: viewModel, allowsFallback: fallbackVideoPlayer.isAvailable, isMini: true)

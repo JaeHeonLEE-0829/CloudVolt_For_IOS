@@ -219,7 +219,7 @@ public extension BrowserViewModel {
     /// 즐겨찾기에서 항목의 원래 위치로 가서 그 항목을 골라 둡니다.
     func jumpFromFavorites(to target: SearchJumpTarget) {
         openFromFavorites(path: target.folderPath)
-        selection = BrowserSelection(selectedIDs: [target.itemID], isSelectionMode: false)
+        select(target, isSelectionMode: false)
     }
 
     /// 즐겨찾기에서 연 탐색을 끝냅니다. 보관함 탭을 떠날 때 부릅니다.

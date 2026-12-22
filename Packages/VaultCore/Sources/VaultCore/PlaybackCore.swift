@@ -233,6 +233,34 @@ public struct PlaybackStartRetry: Equatable, Sendable {
     }
 }
 
+/// 재생하려는데 데이터가 오지 않아 멈춰 있는지 봅니다. 1초에 한 번 부릅니다.
+///
+/// 시스템 플레이어는 스트림이 끊겨도 오류를 알리지 않고 계속 기다릴 때가 있습니다(1.0.20, 기기에서 확인).
+/// 느린 회선은 받은 구간이 늘어나므로 멈춘 것으로 치지 않습니다. 시각 대신 횟수를 세어 앱이 잠든 시간은 빠집니다.
+public struct PlaybackStallDetector: Equatable, Sendable {
+    public static let maximumIdleChecks = 45
+
+    private var idleChecks = 0
+    private var loadedEnd: TimeInterval = 0
+
+    public init() {}
+
+    /// `loadedEnd`는 지금 위치에서 이어 받은 구간의 끝(초)입니다.
+    public mutating func isStuck(isWaiting: Bool, loadedEnd: TimeInterval) -> Bool {
+        guard isWaiting, loadedEnd == self.loadedEnd else {
+            self.loadedEnd = loadedEnd
+            idleChecks = 0
+            return false
+        }
+        idleChecks += 1
+        guard idleChecks >= Self.maximumIdleChecks else {
+            return false
+        }
+        idleChecks = 0
+        return true
+    }
+}
+
 // MARK: - 갤러리 탐색
 
 /// 사진 갤러리에서 현재 위치와 앞뒤 이동을 관리합니다.
