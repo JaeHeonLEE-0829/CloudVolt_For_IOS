@@ -35,7 +35,7 @@ struct VideoPlayerView: View {
     }
 }
 
-private struct SystemVideoPlayer: UIViewControllerRepresentable {
+struct SystemVideoPlayer: UIViewControllerRepresentable {
     let controller: AVPlayerViewController
     /// 지금 이 화면이 플레이어를 품을 차례인지 여부입니다. 닫히는 쪽이 도로 가져가지 않게 합니다.
     let isOwner: Bool
