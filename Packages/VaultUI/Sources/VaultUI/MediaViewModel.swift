@@ -58,6 +58,8 @@ public final class MediaViewModel {
     public private(set) var isLoading = false
     /// 사진 앱에 저장하는 중인지 여부입니다. 큰 동영상은 몇 분이 걸릴 수 있습니다.
     public internal(set) var isSavingToPhotos = false
+    /// 저장 취소를 눌러 받던 조각이 끝나기를 기다리는 중인지 여부입니다. 몇 초 걸릴 수 있습니다.
+    public internal(set) var isCancellingSave = false
     /// 사진 앱에 저장하는 동안의 진행률(0...1)입니다.
     public internal(set) var saveProgress: Double = 0
     /// 사진 앱 저장이 끝난 결과입니다. 새 저장을 시작하면 비워지고, 끝나면 바뀝니다.

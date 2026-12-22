@@ -92,10 +92,12 @@ final class MediaViewModelSaveTests: XCTestCase {
         viewModel.startSaveToPhotos()
         await waitUntil { viewModel.isSavingToPhotos }
         viewModel.cancelSaveToPhotos()
+        XCTAssertTrue(viewModel.isCancellingSave)
 
         await waitUntil { viewModel.saveOutcome != nil }
         XCTAssertEqual(viewModel.saveOutcome, .cancelled)
         XCTAssertFalse(viewModel.isSavingToPhotos)
+        XCTAssertFalse(viewModel.isCancellingSave)
         XCTAssertEqual(viewModel.saveProgress, 0, accuracy: 0.0001)
         // 취소는 오류처럼 보이지 않아야 합니다.
         XCTAssertNil(viewModel.errorMessage)

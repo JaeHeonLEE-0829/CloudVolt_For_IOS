@@ -39,7 +39,11 @@ public extension MediaViewModel {
     ///
     /// 다운로드·복호화 작업을 멈추고, 사진 앱에 넘기기 전에 중단해 임시 파일을 지웁니다.
     func cancelSaveToPhotos() {
-        saveTask?.cancel()
+        guard let saveTask else {
+            return
+        }
+        isCancellingSave = true
+        saveTask.cancel()
     }
 
     /// 현재 사진·동영상을 사진 앱에 저장합니다.
@@ -62,6 +66,7 @@ public extension MediaViewModel {
         saveProgress = 0
         defer {
             isSavingToPhotos = false
+            isCancellingSave = false
             saveProgress = 0
         }
         do {

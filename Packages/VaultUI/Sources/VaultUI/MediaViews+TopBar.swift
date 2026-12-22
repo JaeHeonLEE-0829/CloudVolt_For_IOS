@@ -337,7 +337,7 @@ extension MediaViewerView {
             ProgressView()
                 .progressViewStyle(.circular)
             VStack(alignment: .leading, spacing: 4) {
-                Text("사진 앱에 저장하는 중… \(Int((fraction * 100).rounded()))%")
+                Text(viewModel.isCancellingSave ? "취소하는 중…" : "사진 앱에 저장하는 중… \(Int((fraction * 100).rounded()))%")
                     .font(.footnote.weight(.semibold).monospacedDigit())
                 ProgressView(value: fraction)
                     .progressViewStyle(.linear)
@@ -354,6 +354,8 @@ extension MediaViewerView {
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
+            .disabled(viewModel.isCancellingSave)
+            .opacity(viewModel.isCancellingSave ? 0.4 : 1)
             .accessibilityLabel("사진 앱에 저장 취소")
         }
         .foregroundStyle(.white)

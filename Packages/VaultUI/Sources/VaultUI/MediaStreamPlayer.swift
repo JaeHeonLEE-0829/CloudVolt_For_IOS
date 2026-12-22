@@ -46,6 +46,7 @@ final class MediaStreamPlayer {
     var startsPictureInPictureAutomatically = true {
         didSet {
             loadedController?.canStartPictureInPictureAutomaticallyFromInline = startsPictureInPictureAutomatically
+            pictureInPictureDelegate?.startsOnLeave = startsPictureInPictureAutomatically
         }
     }
 
@@ -59,6 +60,7 @@ final class MediaStreamPlayer {
             self?.isPictureInPictureActive = $0
         }
         controller.canStartPictureInPictureAutomaticallyFromInline = startsPictureInPictureAutomatically
+        delegate.startsOnLeave = startsPictureInPictureAutomatically
         controller.delegate = delegate
         controller.player = player
         pictureInPictureDelegate = delegate
@@ -402,17 +404,32 @@ private final class PictureInPictureDelegate: NSObject, AVPlayerViewControllerDe
     private var isShowing = false
     /// 앱을 나가면서 저절로 뜬 창인지 여부입니다. PiP 단추로 직접 띄운 창은 돌아와도 닫지 않습니다.
     private var startedOnLeave = false
+    /// 앱을 나가면 PiP로 볼지 여부입니다. 화면을 채운 영상은 `canStart…FromInline`을 꺼도 시스템이 PiP를 띄워 따로 막습니다.
+    var startsOnLeave = true
 
     init(controller: AVPlayerViewController, onChange: @escaping @MainActor (Bool) -> Void) {
         self.controller = controller
         self.onChange = onChange
         super.init()
-        NotificationCenter.default.addObserver(
+        let center = NotificationCenter.default
+        center.addObserver(
             self,
             selector: #selector(appDidBecomeActive),
             name: UIApplication.didBecomeActiveNotification,
             object: nil
         )
+        center.addObserver(
+            self,
+            selector: #selector(appWillResignActive),
+            name: UIApplication.willResignActiveNotification,
+            object: nil
+        )
+    }
+
+    @objc private func appWillResignActive() {
+        if !startsOnLeave, !isShowing {
+            controller?.allowsPictureInPicturePlayback = false
+        }
     }
 
     private func showingDidChange(_ isShowing: Bool) {
@@ -422,6 +439,7 @@ private final class PictureInPictureDelegate: NSObject, AVPlayerViewControllerDe
     }
 
     @objc private func appDidBecomeActive() {
+        controller?.allowsPictureInPicturePlayback = true
         Task {
             // PiP 창의 복귀 단추로 돌아온 것이면 시스템이 스스로 닫을 시간을 줍니다.
             try? await Task.sleep(for: .milliseconds(300))
