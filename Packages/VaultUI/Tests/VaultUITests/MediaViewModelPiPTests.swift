@@ -3,6 +3,7 @@ import VaultCore
 import VaultUI
 import XCTest
 
+// swiftlint:disable type_body_length
 /// PiP 반복·항목 전환·자가 복구에서 `MediaViewModel`이 이전 세션 콜백을 거절하고
 /// 현재 항목과 타임라인을 지키는지 확인하는 경계 테스트입니다.
 @MainActor
@@ -142,5 +143,224 @@ final class MediaViewModelPiPTests: XCTestCase {
         XCTAssertTrue(restored.preferences.pipSafeMode)
         restored.setPiPSafeMode(false)
         XCTAssertFalse(MediaViewModel(defaults: defaults).preferences.pipSafeMode)
+    }
+
+    // MARK: - 갤러리 선택 값 문(작은 화면으로 내릴 때 다른 영상으로 바뀌지 않음)
+
+    private func galleryItems() -> [VaultBrowserItem] {
+        [
+            item(id: "photo", name: "사진.jpg"),
+            item(id: "videoA", name: "IMG_9730.MOV"),
+            item(id: "videoB", name: "IMG_9731.MOV"),
+            item(id: "videoC", name: "IMG_9732.MOV"),
+        ]
+    }
+
+    func testGallerySelectionWithoutUserSwipeIsRejected() async throws {
+        let viewModel = MediaViewModel(actions: streamingActions())
+        let items = galleryItems()
+        viewModel.open(item: items[1], in: items)
+        await viewModel.loadCurrentContent()
+        let tokenA = try XCTUnwrap(viewModel.playbackToken)
+        viewModel.reportDuration(30, token: tokenA)
+        viewModel.togglePlay()
+        viewModel.syncPlaybackPosition(12, token: tokenA)
+
+        // 사용자 쓸기 없이(문이 닫혀 있을 때) 오는 선택 값 변화는 모두 버립니다.
+        let now = Date()
+        XCTAssertFalse(viewModel.gallerySelectionChanged(to: "videoB", now: now))
+        XCTAssertFalse(viewModel.gallerySelectionChanged(to: "videoC", now: now))
+        XCTAssertFalse(viewModel.gallerySelectionChanged(to: "photo", now: now))
+        XCTAssertEqual(viewModel.currentItem?.id, "videoA")
+        XCTAssertEqual(viewModel.playbackToken, tokenA)
+        XCTAssertEqual(viewModel.position, 12, accuracy: 0.001)
+        XCTAssertTrue(viewModel.isPlaying)
+
+        // 작은 화면으로 내리면 문을 닫고, 화면이 사라지며 오는 이웃 선택 값도 받지 않습니다.
+        viewModel.minimize()
+        XCTAssertTrue(viewModel.isMiniPlayer)
+        viewModel.armGallerySwipe(.next, now: now)
+        XCTAssertFalse(viewModel.gallerySwipeGate.isArmed)
+        XCTAssertFalse(viewModel.gallerySelectionChanged(to: "videoB", now: now.addingTimeInterval(0.1)))
+        XCTAssertEqual(viewModel.currentItem?.id, "videoA")
+        XCTAssertEqual(viewModel.position, 12, accuracy: 0.001)
+
+        // 다시 키우면 사용자가 실제로 페이지를 쓴 방향의 이웃으로만 넘어갑니다.
+        viewModel.expand()
+        let later = now.addingTimeInterval(5)
+        viewModel.armGallerySwipe(.next, now: later)
+        XCTAssertTrue(viewModel.gallerySwipeGate.isArmed)
+        // 반대 방향·먼 페이지는 받지 않습니다.
+        XCTAssertFalse(viewModel.gallerySelectionChanged(to: "photo", now: later.addingTimeInterval(0.1)))
+        XCTAssertFalse(viewModel.gallerySelectionChanged(to: "videoC", now: later.addingTimeInterval(0.1)))
+        XCTAssertEqual(viewModel.currentItem?.id, "videoA")
+        // 같은 방향의 바로 이웃 한 번만 받습니다.
+        XCTAssertTrue(viewModel.gallerySelectionChanged(to: "videoB", now: later.addingTimeInterval(0.2)))
+        XCTAssertEqual(viewModel.currentItem?.id, "videoB")
+        XCTAssertNotEqual(viewModel.playbackToken, tokenA)
+        // 문은 소비되어 같은 값이 다시 와도 받지 않습니다.
+        XCTAssertFalse(viewModel.gallerySelectionChanged(to: "videoC", now: later.addingTimeInterval(0.3)))
+        XCTAssertEqual(viewModel.currentItem?.id, "videoB")
+    }
+
+    func testRepeatedMinimizeAndExpandCyclesKeepCurrentVideo() async throws {
+        let viewModel = MediaViewModel(actions: streamingActions())
+        let items = galleryItems()
+        viewModel.open(item: items[2], in: items)
+        await viewModel.loadCurrentContent()
+        let token = try XCTUnwrap(viewModel.playbackToken)
+        viewModel.reportDuration(31, token: token)
+        viewModel.togglePlay()
+        var now = Date()
+
+        for cycle in 0 ..< 3 {
+            viewModel.syncPlaybackPosition(4 + Double(cycle), token: token)
+            viewModel.minimize()
+            // 프레임워크가 되돌려 쓰는 이웃 선택 값들을 흉내 냅니다.
+            for target in ["videoA", "videoC", "photo"] {
+                XCTAssertFalse(viewModel.gallerySelectionChanged(to: target, now: now), "cycle \(cycle)")
+            }
+            XCTAssertEqual(viewModel.currentItem?.id, "videoB")
+            XCTAssertEqual(viewModel.playbackToken, token)
+            viewModel.expand()
+            now = now.addingTimeInterval(1)
+            XCTAssertEqual(viewModel.currentItem?.id, "videoB")
+            XCTAssertTrue(viewModel.isPlaying)
+        }
+        XCTAssertEqual(viewModel.currentItem?.id, "videoB")
+        XCTAssertEqual(viewModel.playbackToken, token)
+    }
+
+    // MARK: - 화면 전환 위치 인계·자동 재생·같은 스트림 재사용
+
+    func testHandoffPositionRequiresCurrentTokenAndDoesNotPlayNext() async throws {
+        let actions = MediaActions(streamURL: { item in
+            URL(string: "http://127.0.0.1:9/\(item.id).mp4")
+        })
+        let viewModel = MediaViewModel(actions: actions)
+        let items = galleryItems()
+        viewModel.open(item: items[1], in: items)
+        await viewModel.loadCurrentContent()
+        let token = try XCTUnwrap(viewModel.playbackToken)
+        viewModel.reportDuration(20, token: token)
+        viewModel.setEndBehavior(.playNext)
+        viewModel.togglePlay()
+
+        // 실제 플레이어 위치를 정확히 옮겨 적습니다.
+        XCTAssertTrue(viewModel.handoffPosition(7.37, token: token))
+        XCTAssertEqual(viewModel.position, 7.37, accuracy: 0.001)
+        // 길이를 넘는 값은 길이 안으로 맞춥니다.
+        XCTAssertTrue(viewModel.handoffPosition(200, token: token))
+        XCTAssertEqual(viewModel.position, 20, accuracy: 0.001)
+        // 끝에 닿은 위치를 옮겨 적어도 다음 영상으로 넘어가지 않습니다(인계는 전환일 뿐입니다).
+        XCTAssertEqual(viewModel.currentItem?.id, "videoA")
+        XCTAssertTrue(viewModel.isPlaying)
+
+        // 다른 세션 토큰은 거절합니다.
+        let stale = PlaybackSessionToken(itemID: token.itemID, generation: token.generation - 1)
+        XCTAssertFalse(viewModel.handoffPosition(3, token: stale))
+        XCTAssertEqual(viewModel.position, 20, accuracy: 0.001)
+    }
+
+    func testAutoPlayRunsOnlyOncePerItemNotOnSurfaceChange() {
+        let viewModel = MediaViewModel(actions: streamingActions())
+        let items = galleryItems()
+        viewModel.open(item: items[1], in: items)
+        // 새 항목을 열면 처음 한 번 자동 재생을 소비합니다.
+        XCTAssertTrue(viewModel.consumeAutoPlay())
+        XCTAssertFalse(viewModel.consumeAutoPlay())
+        // 작은 화면↔뷰어 전환에서는 다시 자동 재생을 켜지 않습니다(멈춰 둔 상태 유지).
+        viewModel.minimize()
+        XCTAssertFalse(viewModel.consumeAutoPlay())
+        viewModel.expand()
+        XCTAssertFalse(viewModel.consumeAutoPlay())
+        // 다른 항목으로 넘어가면 다시 자동 재생합니다.
+        viewModel.goTo(itemID: "videoB")
+        XCTAssertTrue(viewModel.consumeAutoPlay())
+    }
+
+    func testSameStreamIsReusedWhenViewerReappears() async throws {
+        let counter = StreamURLCounter()
+        let actions = MediaActions(streamURL: { item in
+            counter.record(item.id)
+            return URL(string: "http://127.0.0.1:9/\(item.id)-\(counter.count).mp4")
+        })
+        let viewModel = MediaViewModel(actions: actions)
+        let items = galleryItems()
+        viewModel.open(item: items[1], in: items)
+        await viewModel.loadCurrentContent()
+        let url = try XCTUnwrap(viewModel.currentStreamURL)
+        let token = try XCTUnwrap(viewModel.playbackToken)
+        viewModel.minimize()
+        viewModel.expand()
+        // 뷰어가 다시 나타나 내용을 다시 불러와도 같은 항목·화질의 스트림은 새로 만들지 않습니다.
+        await viewModel.loadCurrentContent()
+        XCTAssertEqual(counter.count, 1)
+        XCTAssertEqual(viewModel.currentStreamURL, url)
+        XCTAssertEqual(viewModel.playbackToken, token)
+        // 다른 영상으로 넘어가면 새 주소를 받습니다.
+        viewModel.goTo(itemID: "videoB")
+        await viewModel.loadCurrentContent()
+        XCTAssertEqual(counter.count, 2)
+        XCTAssertNotEqual(viewModel.currentStreamURL, url)
+    }
+
+    // MARK: - 터치 음량·음소거
+
+    func testVolumeAndMutePersistAndApplyToPreferences() throws {
+        let suiteName = "cloudvault.tests.volume.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+        }
+        let viewModel = MediaViewModel(defaults: defaults)
+        XCTAssertEqual(viewModel.volume, 1, accuracy: 0.0001)
+        XCTAssertFalse(viewModel.isMuted)
+
+        viewModel.setVolume(0.45, persist: false)
+        XCTAssertEqual(viewModel.volume, 0.45, accuracy: 0.0001)
+        viewModel.setVolume(0.45)
+        // 저장한 음량은 새 뷰 모델이 다시 읽습니다.
+        XCTAssertEqual(MediaViewModel(defaults: defaults).volume, 0.45, accuracy: 0.0001)
+
+        viewModel.toggleMute()
+        XCTAssertTrue(viewModel.isMuted)
+        // 볼륨을 올리면 음소거도 풀립니다.
+        viewModel.setVolume(0.8)
+        XCTAssertFalse(viewModel.isMuted)
+        XCTAssertEqual(viewModel.volume, 0.8, accuracy: 0.0001)
+        // 범위 밖 값과 숫자가 아닌 값은 안전하게 맞춥니다.
+        viewModel.setVolume(4)
+        XCTAssertEqual(viewModel.volume, 1, accuracy: 0.0001)
+        viewModel.setVolume(-1)
+        XCTAssertEqual(viewModel.volume, 0, accuracy: 0.0001)
+        viewModel.setVolume(.nan)
+        XCTAssertEqual(viewModel.volume, 1, accuracy: 0.0001)
+
+        // 다른 항목을 열면 음소거는 풀립니다.
+        viewModel.setMuted(true)
+        let items = galleryItems()
+        viewModel.open(item: items[1], in: items)
+        XCTAssertFalse(viewModel.isMuted)
+    }
+}
+
+// swiftlint:enable type_body_length
+
+/// 항목별 스트림 주소 발급 횟수를 세는 도우미입니다.
+private final class StreamURLCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+
+    var count: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+
+    func record(_: String) {
+        lock.lock()
+        value += 1
+        lock.unlock()
     }
 }

@@ -35,7 +35,9 @@ XZ/7z/RAR은 도입 보류로 결정이 끝난 후속
 과제입니다. 기능별 완료/미완 상태는
 [docs/FEATURE_PARITY_CHECKLIST.md](docs/FEATURE_PARITY_CHECKLIST.md),
 개발 노하우와 결정 근거는
-[docs/DEVELOPMENT_NOTES.md](docs/DEVELOPMENT_NOTES.md)를
+[docs/DEVELOPMENT_NOTES.md](docs/DEVELOPMENT_NOTES.md),
+동영상 PiP·타임라인이 반드시 지켜야 할 고정 체크리스트는
+[docs/VIDEO_PIP_CHECKLIST.md](docs/VIDEO_PIP_CHECKLIST.md)를
 참고하세요.
 
 ## 문서 인덱스
@@ -47,6 +49,7 @@ XZ/7z/RAR은 도입 보류로 결정이 끝난 후속
 | [docs/PRD_AND_ARCHITECTURE.md](docs/PRD_AND_ARCHITECTURE.md) | 마스터 기획서: 호환성 스펙, 플랫폼 매핑, UX/UI, 화면별 기능, 추천 오픈소스, 로드맵 |
 | [docs/FEATURE_PARITY_CHECKLIST.md](docs/FEATURE_PARITY_CHECKLIST.md) | 원본 데스크톱 기능 100% 대조 체크리스트 |
 | [docs/RISK_AND_CROSS_PLATFORM_MITIGATION.md](docs/RISK_AND_CROSS_PLATFORM_MITIGATION.md) | 설계 취약점 및 Linux/Ubuntu 크로스플랫폼 환경 10대 실패 케이스 대응 매뉴얼 |
+| [docs/VIDEO_PIP_CHECKLIST.md](docs/VIDEO_PIP_CHECKLIST.md) | **동영상 PiP 고정 체크리스트** — 백그라운드 PiP·인앱 PiP·영상 이동 방지·타임라인 정확성의 불변식·시험·회귀 점검 |
 | [.github/workflows/ci.yml](.github/workflows/ci.yml) | 이중 CI 파이프라인 (Ubuntu 코어 `swift test` + `macos-15` Xcode iOS 빌드/가드레일) |
 | [scripts/verify-env.sh](scripts/verify-env.sh) | Linux/macOS 자동 분기 검증 스크립트 |
 | [.agents/memory/MEMORY.md](.agents/memory/MEMORY.md) | Muse Code가 세션 시작 시 참조하는 프로젝트 메모리 인덱스 |

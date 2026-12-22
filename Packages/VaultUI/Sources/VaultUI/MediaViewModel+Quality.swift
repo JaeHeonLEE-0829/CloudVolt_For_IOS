@@ -38,6 +38,7 @@ public extension MediaViewModel {
                 return
             }
             replaceStreamURL(url)
+            loadedStreamTargetID = target.id
             // 사용자가 고른 화질을 이 파일의 기억으로 남깁니다.
             rememberQuality(newQuality, forItemID: source.id)
             errorMessage = nil

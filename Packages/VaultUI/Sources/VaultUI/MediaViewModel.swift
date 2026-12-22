@@ -84,6 +84,10 @@ public final class MediaViewModel {
     /// 재생 세션 세대입니다. 항목이 바뀌거나 스트림·세션을 다시 묶을 때마다 세대가 올라
     /// 이전 플레이어·PiP 콜백이 지금 뷰 모델 상태를 건드리지 못하게 합니다.
     public private(set) var playbackSession = PlaybackSessionGuard()
+    /// 갤러리 `TabView` 선택 값 문입니다. 실제 손가락 페이지 쓸기가 있을 때만 항목을 바꿉니다.
+    public private(set) var gallerySwipeGate = GallerySwipeGate()
+    /// 플레이어가 소리를 끈 상태인지 여부입니다. 화면(뷰어↔작은 화면)을 오가도 유지됩니다.
+    public private(set) var isMuted = false
     /// 사용자 요청이나 자동 자가 복구로 플레이어를 완전히 다시 묶은 횟수입니다.
     public private(set) var recoveryCount = 0
     /// 자동 자가 복구(위치 재동기화 포함)가 일어난 횟수입니다.
@@ -127,6 +131,15 @@ public final class MediaViewModel {
     /// 끝났을 때 할 일과 화면 크기를 기억해 둘 곳입니다. 없으면 기억하지 않습니다.
     @ObservationIgnored
     let defaults: UserDefaults?
+    /// 지금 스트림을 재생하는 주인 플레이어입니다. 화면을 오갈 때 실제 위치를 정확히 옮겨 적습니다.
+    @ObservationIgnored
+    weak var playbackDriver: MediaStreamPlayer?
+    /// 지금 스트림 주소를 발급받은 재생 대상(항목·화질) ID입니다. 같은 대상이면 주소를 다시 만들지 않습니다.
+    @ObservationIgnored
+    var loadedStreamTargetID: String?
+    /// 새 항목을 열었을 때 처음 한 번만 자동으로 재생하도록 남겨 둔 표시입니다.
+    @ObservationIgnored
+    private var autoPlayPending = false
 
     static let preferencesKey = "media.playbackPreferences"
     static let qualityPolicyKey = "media.qualityPolicy"
@@ -153,6 +166,7 @@ public final class MediaViewModel {
             self.preferences.scaleMode = saved.scaleMode
             self.preferences.subtitleSize = saved.subtitleSize
             self.preferences.pipSafeMode = saved.pipSafeMode
+            self.preferences.volume = saved.volume
         }
         // 파일별로 기억한 화질과 폴더별 화질 정책을 되살립니다.
         let storedPolicy = defaults?.data(forKey: Self.qualityPolicyKey)
@@ -279,6 +293,48 @@ public final class MediaViewModel {
         restoreResumePosition()
     }
 
+    /// 갤러리 `TabView`가 선택 값을 바꿨을 때 부릅니다.
+    ///
+    /// 사용자가 실제로 손가락으로 페이지를 쓴 뒤 그 방향의 이웃 페이지로 갔을 때만
+    /// 항목을 바꿉니다. 작은 화면으로 내리거나 화면이 사라지는 순간 `TabView`가 사용자
+    /// 쓸기 없이 선택 값을 이웃 페이지로 되돌려 쓰는 값은 여기서 버립니다.
+    @discardableResult
+    public func gallerySelectionChanged(to itemID: String, now: Date = Date()) -> Bool {
+        guard !isMiniPlayer, let currentID = gallery.currentID, currentID != itemID else {
+            return false
+        }
+        let pageIDs = galleryPageIDs
+        guard let currentIndex = pageIDs.firstIndex(of: currentID),
+              let targetIndex = pageIDs.firstIndex(of: itemID),
+              gallerySwipeGate.consume(targetIndex: targetIndex, currentIndex: currentIndex, now: now)
+        else {
+            return false
+        }
+        goTo(itemID: itemID)
+        return true
+    }
+
+    /// 페이지 넘김 스크롤 뷰에서 손가락으로 페이지를 쓴 방향을 받아 문을 엽니다.
+    public func armGallerySwipe(_ direction: GallerySwipeDirection, now: Date = Date()) {
+        guard !isMiniPlayer, isPhotoOrVideoGallery else {
+            return
+        }
+        gallerySwipeGate.arm(direction, at: now)
+    }
+
+    /// 지금 갤러리의 사진·동영상 페이지 ID 목록입니다(`PhotoGalleryView`의 페이지 순서와 같습니다).
+    public var galleryPageIDs: [String] {
+        items.filter { $0.kind == .image || $0.kind == .video }.map(\.id)
+    }
+
+    /// 지금 항목이 사진·동영상 갤러리 페이지인지 여부입니다.
+    private var isPhotoOrVideoGallery: Bool {
+        guard let kind = currentItem?.kind else {
+            return false
+        }
+        return kind == .image || kind == .video
+    }
+
     /// 뷰어를 닫고 상태를 비웁니다. 이어보기 위치는 먼저 저장합니다.
     public func close() {
         saveResume()
@@ -319,6 +375,12 @@ public final class MediaViewModel {
         availableQualities = [.original]
         companionItems = [:]
         qualitiesLoadedItemID = nil
+        loadedStreamTargetID = nil
+        isMuted = false
+        gallerySwipeGate.clear()
+        // 새로 연 동영상·소리는 기본 앱처럼 한 번 자동으로 재생합니다.
+        // 화면(뷰어↔작은 화면)을 오갈 때는 다시 켜지 않습니다.
+        autoPlayPending = currentItem?.kind == .video || currentItem?.kind == .audio
         // 항목이 바뀌었거나 뷰어가 닫혔으니 이전 세션의 플레이어·PiP·시간 콜백을 모두 무효로 만듭니다.
         if let currentItemID = currentItem?.id {
             playbackSession.begin(itemID: currentItemID)
@@ -371,8 +433,15 @@ public final class MediaViewModel {
                 }
                 let target = playbackItem(for: quality, source: item)
                 let requestedQuality = quality
+                // 같은 항목·화질의 스트림이 이미 열려 있으면 주소를 다시 만들지 않습니다.
+                // 작은 화면·PiP에서 뷰어로 돌아올 때 스트림 서버를 바꿔 재생을 끊지 않고,
+                // 이미 재생 중인 플레이어의 타임라인을 그대로 이어 갑니다.
+                if currentStreamURL != nil, loadedStreamTargetID == target.id {
+                    return
+                }
                 let url = try await actions.streamURL(target)
                 guard currentItem?.id == item.id, quality == requestedQuality else { return }
+                loadedStreamTargetID = target.id
                 currentStreamURL = url
             case .image:
                 // 갤러리 큰 미리보기 렌디션(1024px)입니다.
@@ -469,6 +538,7 @@ public final class MediaViewModel {
 
     /// 뷰어를 닫아 달라고 합니다. 플레이어 화면에서 아래로 쓸었을 때 부릅니다.
     public func requestClose() {
+        gallerySwipeGate.clear()
         closeRequestCount += 1
     }
 
@@ -479,6 +549,8 @@ public final class MediaViewModel {
             isChromePinned = false
             isMiniPlayer = true
         }
+        // 작은 화면으로 내려가는 순간 닫히는 갤러리에서 오는 늦은 선택 값 변화를 받지 않습니다.
+        gallerySwipeGate.clear()
         closeRequestCount += 1
     }
 
@@ -488,12 +560,48 @@ public final class MediaViewModel {
             return
         }
         isMiniPlayer = false
+        gallerySwipeGate.clear()
         expandRequestCount += 1
     }
 
     /// 오류 배너를 닫습니다.
     public func dismissError() {
         errorMessage = nil
+    }
+
+    /// 새로 연 항목을 처음 한 번만 자동으로 재생하도록 남긴 표시를 가져갑니다.
+    /// 화면(뷰어↔작은 화면)을 오갈 때는 이미 소비되어 있으므로 다시 재생을 켜지 않습니다.
+    public func consumeAutoPlay() -> Bool {
+        guard autoPlayPending else {
+            return false
+        }
+        autoPlayPending = false
+        return true
+    }
+
+    // MARK: - 재생 주인(단일 진실 원천)
+
+    /// 지금 재생 세션의 시간·상태를 뷰 모델에 알려 줄 수 있는 주인 플레이어인지 여부입니다.
+    func isPlaybackDriver(_ player: MediaStreamPlayer) -> Bool {
+        playbackDriver === player
+    }
+
+    /// 새 플레이어가 이 재생 세션의 주인이 됩니다.
+    ///
+    /// 이전 주인은 실제 재생 위치와 재생 여부를 남기고 소리만 멈춘 채 물러납니다.
+    /// 작은 화면과 뷰어를 오갈 때 타임라인이 정확히 이어집니다.
+    func claimPlaybackDriver(_ player: MediaStreamPlayer) {
+        if let previous = playbackDriver, previous !== player {
+            previous.handOffAndStandDown()
+        }
+        playbackDriver = player
+    }
+
+    /// 주인 자리를 놓습니다.
+    func releasePlaybackDriver(_ player: MediaStreamPlayer) {
+        if playbackDriver === player {
+            playbackDriver = nil
+        }
     }
 
     // MARK: - 재생 제어
@@ -597,6 +705,17 @@ public final class MediaViewModel {
             return false
         }
         syncPlaybackState(isPlaying: isPlaying)
+        return true
+    }
+
+    /// 화면(뷰어↔작은 화면)을 넘길 때 실제 플레이어의 위치를 정확히 옮겨 적습니다.
+    /// 끝에 닿았더라도 다음 영상으로 넘기는 처리는 하지 않습니다.
+    @discardableResult
+    public func handoffPosition(_ seconds: TimeInterval, token: PlaybackSessionToken) -> Bool {
+        guard playbackSession.isCurrent(token), isPlayable, seconds.isFinite, seconds >= 0 else {
+            return false
+        }
+        position = PlaybackHealthEvaluator.clampedPosition(seconds, duration: duration)
         return true
     }
 
@@ -795,6 +914,46 @@ public final class MediaViewModel {
     public func setSubtitleSize(_ size: SubtitleSize) {
         preferences.subtitleSize = size
         savePreferences()
+    }
+
+    /// 플레이어 소리 크기(0...1)입니다. 기기 시스템 음량과 별개로 이 플레이어에만 적용됩니다.
+    public var volume: Double {
+        preferences.volume
+    }
+
+    /// 플레이어 소리 크기를 바꿉니다. 볼륨을 올리면 음소거도 풀립니다.
+    ///
+    /// `persist`가 `false`이면 지금 플레이어에만 반영하고 저장은 손을 뗀 뒤(`persist: true`)로 미룹니다.
+    public func setVolume(_ newVolume: Double, persist: Bool = true) {
+        let clamped = PlaybackPreferences.clampedVolume(newVolume)
+        guard clamped != preferences.volume else {
+            if persist {
+                savePreferences()
+            }
+            return
+        }
+        preferences.setVolume(clamped)
+        if clamped > 0, isMuted {
+            isMuted = false
+        }
+        if persist {
+            savePreferences()
+        }
+    }
+
+    /// 손을 뗀 볼륨을 설정에 저장합니다.
+    public func commitVolume() {
+        savePreferences()
+    }
+
+    /// 소리를 끄거나 켭니다.
+    public func toggleMute() {
+        isMuted.toggle()
+    }
+
+    /// 소리 끔 상태를 정합니다.
+    public func setMuted(_ muted: Bool) {
+        isMuted = muted
     }
 
     private func savePreferences() {

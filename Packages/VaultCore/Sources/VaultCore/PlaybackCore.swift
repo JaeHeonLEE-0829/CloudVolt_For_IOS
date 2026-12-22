@@ -129,6 +129,8 @@ public struct PlaybackPreferences: Codable, Equatable, Sendable {
     /// 화면 속 화면(PiP) 안전 모드입니다. 자동 PiP와 주기적 외부 재생 추적을 끄고,
     /// PiP가 끝나면 플레이어를 깨끗하게 다시 묶어 어지러운 AVKit 상태를 남기지 않습니다.
     public var pipSafeMode: Bool
+    /// 플레이어 소리 크기(0...1)입니다. 기기 시스템 음량과 별개로 이 플레이어에만 적용합니다.
+    public var volume: Double
 
     public init(
         rate: Double = 1,
@@ -137,7 +139,8 @@ public struct PlaybackPreferences: Codable, Equatable, Sendable {
         endBehavior: PlaybackEndBehavior = .stop,
         scaleMode: VideoScaleMode = .fit,
         subtitleSize: SubtitleSize = .normal,
-        pipSafeMode: Bool = false
+        pipSafeMode: Bool = false,
+        volume: Double = 1
     ) {
         self.rate = Self.snappedRate(rate)
         self.subtitleTrackID = subtitleTrackID
@@ -146,12 +149,26 @@ public struct PlaybackPreferences: Codable, Equatable, Sendable {
         self.scaleMode = scaleMode
         self.subtitleSize = subtitleSize
         self.pipSafeMode = pipSafeMode
+        self.volume = Self.clampedVolume(volume)
     }
 
     /// 지원 목록 중 가장 가까운 속도로 맞춥니다. 동률이면 느린 쪽을 고릅니다.
     public mutating func setRate(_ newRate: Double) {
         guard newRate.isFinite else { return }
         rate = Self.snappedRate(newRate)
+    }
+
+    /// 소리 크기를 0...1 범위로 맞춥니다. 숫자가 아니면 1로 둡니다.
+    public static func clampedVolume(_ candidate: Double) -> Double {
+        guard candidate.isFinite else {
+            return 1
+        }
+        return min(1, max(0, candidate))
+    }
+
+    /// 소리 크기를 바꿉니다.
+    public mutating func setVolume(_ newVolume: Double) {
+        volume = Self.clampedVolume(newVolume)
     }
 
     private static func snappedRate(_ candidate: Double) -> Double {
@@ -171,6 +188,7 @@ public struct PlaybackPreferences: Codable, Equatable, Sendable {
         case scaleMode
         case subtitleSize
         case pipSafeMode
+        case volume
     }
 
     public init(from decoder: Decoder) throws {
@@ -184,6 +202,7 @@ public struct PlaybackPreferences: Codable, Equatable, Sendable {
         scaleMode = try container.decodeIfPresent(VideoScaleMode.self, forKey: .scaleMode) ?? .fit
         subtitleSize = try container.decodeIfPresent(SubtitleSize.self, forKey: .subtitleSize) ?? .normal
         pipSafeMode = try container.decodeIfPresent(Bool.self, forKey: .pipSafeMode) ?? false
+        volume = try Self.clampedVolume(container.decodeIfPresent(Double.self, forKey: .volume) ?? 1)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -195,6 +214,7 @@ public struct PlaybackPreferences: Codable, Equatable, Sendable {
         try container.encode(scaleMode, forKey: .scaleMode)
         try container.encode(subtitleSize, forKey: .subtitleSize)
         try container.encode(pipSafeMode, forKey: .pipSafeMode)
+        try container.encode(volume, forKey: .volume)
     }
 }
 

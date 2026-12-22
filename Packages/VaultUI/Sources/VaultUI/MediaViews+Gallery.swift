@@ -45,37 +45,134 @@ struct PhotoGalleryView: View {
                 }
             }
         }
-        .background(PagerInsetFix())
+        .background(PagerSwipeObserver(onSwipe: { direction in
+            viewModel.armGallerySwipe(direction)
+        }))
     }
 
+    /// `TabView(.page)`의 선택 값입니다.
+    ///
+    /// `TabView`는 화면이 사라지거나 크기가 바뀌는 순간 사용자가 넘기지 않았는데도
+    /// 선택 값을 이웃 페이지로 되돌려 쓸 수 있습니다(작은 화면으로 내릴 때 다른 영상으로
+    /// 바뀌던 원인). 그래서 선택 값 변화를 그대로 받지 않고, 페이지 넘김 스크롤 뷰에서
+    /// 실제 손가락 쓸기가 끝난 방향과 맞는 이웃 페이지일 때만 `gallerySelectionChanged`가 적용합니다.
     private var selection: Binding<String> {
         Binding(
             get: { viewModel.gallery.currentID ?? pages.first?.id ?? "" },
-            set: { viewModel.goTo(itemID: $0) }
+            set: { newValue in
+                _ = viewModel.gallerySelectionChanged(to: newValue)
+            }
         )
     }
 }
 
-/// 페이지를 넘기는 시스템 스크롤 뷰가 안전 영역만큼 페이지를 줄이고 밀어내지 않게 합니다.
+/// 페이지 넘김 스크롤 뷰에 붙어 실제 손가락 페이지 쓸기를 살펴봅니다.
 ///
-/// 그대로 두면 재생 막대가 홈 막대와 겹치고, 폰을 돌렸다 세우면 화면이 위로 어긋난 채 남습니다.
-private struct PagerInsetFix: UIViewRepresentable {
+/// 각 페이지 뒤에 놓여, 자신을 감싼 페이지 넘김 스크롤 뷰를 찾아 그 팬 인식기에 감시자를
+/// 붙입니다. 손가락으로 페이지를 쓴 방향만 알려 주고, 페이지를 넘기지 않습니다.
+private struct PagerSwipeObserver: UIViewRepresentable {
+    /// 페이지 넘김 손가락 쓸기가 끝났을 때 그 방향을 알립니다.
+    let onSwipe: (GallerySwipeDirection) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIView(context: Context) -> ProbeView {
+        let view = ProbeView()
+        view.coordinator = context.coordinator
+        context.coordinator.onSwipe = onSwipe
+        return view
+    }
+
+    func updateUIView(_: ProbeView, context: Context) {
+        context.coordinator.onSwipe = onSwipe
+    }
+
+    static func dismantleUIView(_ view: ProbeView, coordinator: Coordinator) {
+        view.coordinator = nil
+        coordinator.detach()
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var onSwipe: ((GallerySwipeDirection) -> Void)?
+        private weak var panRecognizer: UIPanGestureRecognizer?
+        private weak var scrollView: UIScrollView?
+
+        /// 페이지 넘김 스크롤 뷰의 팬 인식기에 이 감시자를 붙입니다.
+        /// 같은 스크롤 뷰면 다시 붙이지 않고, 다른 뷰면 이전 감시를 떼고 새로 붙입니다.
+        func attach(to scrollView: UIScrollView) {
+            guard self.scrollView !== scrollView else {
+                return
+            }
+            detach()
+            self.scrollView = scrollView
+            let pan = scrollView.panGestureRecognizer
+            panRecognizer = pan
+            pan.addTarget(self, action: #selector(handlePan(_:)))
+        }
+
+        /// 붙였던 감시를 뗍니다.
+        func detach() {
+            if let panRecognizer {
+                panRecognizer.removeTarget(self, action: #selector(handlePan(_:)))
+            }
+            panRecognizer = nil
+            scrollView = nil
+        }
+
+        /// 페이지 넘김 손가락 쓸기가 끝났을 때만 방향을 판정해 알립니다.
+        @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
+            guard recognizer.state == .ended else {
+                return
+            }
+            let translation = recognizer.translation(in: recognizer.view)
+            let velocity = recognizer.velocity(in: recognizer.view)
+            let pageWidth = Double(recognizer.view?.bounds.width ?? 0)
+            guard let direction = GallerySwipeDetector.direction(
+                translation: ViewerChromeSwipePoint(x: Double(translation.x), y: Double(translation.y)),
+                velocity: ViewerChromeSwipePoint(x: Double(velocity.x), y: Double(velocity.y)),
+                pageWidth: pageWidth
+            ) else {
+                return
+            }
+            onSwipe?(direction)
+        }
+    }
+
+    /// 페이지가 담긴 페이지 넘김 스크롤 뷰를 찾아 안전 영역 여백 보정을 끄고 쓸기 감시를 붙입니다.
     final class ProbeView: UIView {
+        weak var coordinator: Coordinator? {
+            didSet {
+                attachIfPossible()
+            }
+        }
+
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            attachIfPossible()
+        }
+
+        func attachIfPossible() {
+            guard let coordinator else {
+                return
+            }
+            guard window != nil else {
+                coordinator.detach()
+                return
+            }
             var ancestor = superview
             while let view = ancestor, !(view is UIScrollView) {
                 ancestor = view.superview
             }
-            (ancestor as? UIScrollView)?.contentInsetAdjustmentBehavior = .never
+            guard let scrollView = ancestor as? UIScrollView else {
+                return
+            }
+            scrollView.contentInsetAdjustmentBehavior = .never
+            coordinator.attach(to: scrollView)
         }
     }
-
-    func makeUIView(context _: Context) -> ProbeView {
-        ProbeView()
-    }
-
-    func updateUIView(_: ProbeView, context _: Context) {}
 }
 
 /// 사진 한 장입니다. 동영상은 재생하기 전까지 대표 장면을 보여 줍니다.

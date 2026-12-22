@@ -1807,3 +1807,68 @@
   (`release-ipa.yml`)와 실기기로 확인합니다. 실기기에서 확인할 것: PiP 3회 이상 반복·연속 토글·항목 전환 뒤
   PiP, 백그라운드 오디오 지속, 복귀 뒤 검은 화면 해소, "재생 문제 복구"·"PiP 안전 모드" 동작.
 - 버전 1.0.14(빌드 105).
+
+### PiP 다른 영상 이동·타임라인 정확성·거짓 오류·터치 음량 수정 (1.0.15, 2026-12-22)
+
+- 실기기(1.0.14) 보고: ① 인앱 PiP(작은 화면)로 내리면 다른 영상으로 바뀜(녹화: A 13초 → 내리기 →
+  B 13초 0:01 → 내리기 → C 6초 0:00). ② 재생 중 "문제가 생겼어요 / 이 파일을 재생하지 못했어요" 거짓 창.
+  ③ 물리 버튼 없이 터치로 음량을 조절할 수 없음(음소거만 가능). ④ 고정 체크리스트 MD 요청.
+  녹화 프레임 분석: 최소화 순간 미니 창이 *다른* 영상의 0:00부터 새로 재생됨(길이도 그 영상의 것).
+- **원인 — 작은 화면으로 내릴 때 이웃 영상으로 바뀜**:
+  - `PhotoGalleryView`의 `TabView(selection:)` 바인딩 setter가 선택 값을 그대로
+    `MediaViewModel.goTo(itemID:)`에 넘겼습니다. `TabView(.page)`는 화면이 사라지거나 크기가 바뀌는
+    순간 사용자 쓸기 없이 선택 값을 이웃 페이지로 되돌려 쓰며, `fullScreenCover`가 닫힐 때(작은 화면
+    으로 내리기) 그 되돌림 값이 `goTo`로 들어가 항목을 바꿨습니다(세션 토큰 갱신·위치/길이 초기화·
+    주소 nil → 미니 플레이어의 `.task(id: item.id)`가 새 영상을 0:00부터 자동 재생). 1.0.14의 세대
+    가드는 *이전* 세션의 콜백만 막았고, "정상 통로인 선택 값"이 현재 항목을 바꾸는 경로는 열려 있었습니다.
+  - 수정: `VaultCore/GallerySwipeCore.swift`에 `GallerySwipeDirection`·`GallerySwipeDetector`·
+    `GallerySwipeGate`를 추가. `PhotoGalleryView`는 페이지 넘김 스크롤 뷰의 팬 인식기를 지켜보는
+    `PagerSwipeObserver`로 "손가락 가로 쓸기가 끝난 방향"만 `armGallerySwipe`로 문을 열고, 선택 값은
+    `gallerySelectionChanged(to:)`가 문이 열려 있고 그 방향의 **바로 이웃 페이지**일 때만 한 번
+    소비해 `goTo`합니다. `minimize`·`expand`·`close`·`requestClose`·`resetPlaybackState`는 문을 닫고
+    작은 화면 상태에서는 문을 열지 않습니다.
+- **수정 — 타임라인 정확성(화면 인계·스트림 재사용·자동 재생 1회)**:
+  - `MediaViewModel`에 `loadedStreamTargetID`를 두어, 같은 항목·화질의 스트림이 이미 열려 있으면
+    `loadCurrentContent()`가 `actions.streamURL`을 다시 부르지 않고 돌아갑니다(뷰어 재등장 때
+    루프백 서버를 껐다 켜던 것이 타임라인 끊김·거짓 오류의 씨앗이었음). `setQuality`는 새 대상 ID를 기록.
+  - `MediaViewModel`이 **주인 플레이어**(`playbackDriver`, weak)를 하나만 두고
+    `claimPlaybackDriver`/`releasePlaybackDriver`/`isPlaybackDriver`로 관리합니다. 새 화면의 플레이어가
+    주인이 될 때 이전 주인은 `MediaStreamPlayer.handOffAndStandDown()`으로 `AVPlayer.currentTime()`의
+    실제 위치와 `timeControlStatus` 기준 재생 여부를 `handoffPosition`·`syncPlaybackState`에 남기고 소리만
+    멈춘 채 물러납니다. 새 플레이어는 그 위치로 `toleranceBefore/.after = .zero`로 시크한 뒤
+    재생합니다(`handoffPosition`은 `playbackDidEnd`를 부르지 않아 끝 무렵에도 다음 영상으로 넘어가지 않음).
+    0.5초 시간 관찰은 주인 플레이어만 반영합니다(`handedOff`·`isPlaybackDriver` 검사).
+  - 새 항목 자동 재생은 `consumeAutoPlay()`로 항목당 한 번만 합니다. 작은 화면↔뷰어를 오갈 때
+    일시정지 상태를 재생으로 바꾸지 않습니다.
+  - 같은 주소로 이미 재생 중인 인스턴스의 `prepare`는 플레이어를 새로 만들지 않습니다(안전망).
+- **수정 — 거짓 "재생하지 못했어요" 창**:
+  - 원인: (a) 뷰어가 다시 나타날 때 `loadCurrentContent`가 스트림 서버를 끊고 새로 만들어, 전환 중
+    만들어진 옛 플레이어의 길이 읽기가 실패하고, 그 실패가 세대 갱신 *전*의 현재 토큰으로 도착하면
+    `reportPlaybackFailure`가 오류 창을 띄웠습니다. (b) 일시적 자산 읽기 실패를 곧바로 알렸습니다.
+  - 수정: 위 스트림 재사용으로 서버 교체 자체를 없앴고, `MediaStreamPlayer.startPlayer`는 실패 시
+    `PlaybackStartRetry`로 최대 3회(0.35초·0.8초 간격) 다시 시도한 뒤에도 지금 세션·지금 주인일 때만
+    `reportPlaybackFailure`를 부릅니다. `NSURLErrorCancelled`(-999)는 취소로 보고 알리지 않습니다.
+- **추가 — 터치 음량 조절**:
+  - `PlaybackPreferences.volume`(0...1, 예전 저장값은 1)과 `MediaViewModel.volume`·`isMuted`·
+    `setVolume(_:persist:)`·`commitVolume()`·`toggleMute()`·`setMuted(_:)`를 추가하고, 새 `AVPlayer`에
+    `volume`·`isMuted`를 적용합니다(`MediaStreamPlayer.applyAudio`, `makePlayer`). 다른 항목을 열면
+    음소거는 풀립니다.
+  - `VideoPlayerControls`: 아래 패널의 스피커 단추(음소거·음량에 따라 `speaker.slash`/`wave.1~3`)를
+    누르면 패널 안에서 가로 음량 막대가 펼쳐집니다(같은 유리 패널·재생 위치 막대와 같은 모양).
+    왼쪽 단추로 음소거를 오가고, 막대는 누르거나 끄는 즉시 `setVolume(persist: false)`로 반영하고
+    손을 떼면 저장합니다. 4초 동안 손대지 않으면 저절로 접힙니다. VoiceOver 조절 동작 포함.
+- **문서**: `docs/VIDEO_PIP_CHECKLIST.md`를 고정 체크리스트로 추가(사용자 4항목 + 잔버그·음량의
+  코드 불변식·시험·실기기 회귀 점검), `README.md` 문서 인덱스에서 연결.
+- **시험**:
+  - `VaultCoreTests/GallerySwipeCoreTests`(10개): 쓸기 방향 판정(느린 끌기·짧은 튕김·세로/대각선/폭 0·되돌림),
+    `GallerySwipeGate`(이웃·방향·1회 소비·만료), 3회 이상 작은 화면·시스템 PiP 반복 + 가짜 선택 값
+    전부 거절 + 진짜 이웃 쓸기 1회만 반영 + 타임라인 연속성 통합 시뮬레이션, `PlaybackStartRetry`
+    (2회 재시도 후 보고·취소 무시), `PlaybackPreferences.volume` 왕복·범례 호환·범위 보정.
+  - `VaultUITests/MediaViewModelPiPTests`에 6개 추가: 사용자 쓸기 없는 선택 값 거절/작은 화면 중 문 닫힘/
+    실제 쓸기만 이웃 이동, 최소화·복귀 3회 반복 시 항목·토큰 불변, `handoffPosition` 토큰 검증·`.playNext`
+    미발동, 자동 재생 1회, 같은 스트림 재사용, 음량·음소거 저장·보정.
+- 검증: `VaultCore` 322개 테스트 통과(Linux Swift 6.0.3, 신규 10 포함), `VaultUI`의 `MediaViewModel` 계열
+  시험 34개를 Linux 스텁 패키지로 빌드·통과(PiPTests 10·MediaViewModelTests 16·QualityTests 4·QualityPolicyTests 4),
+  변경 파일 `swiftc -parse` 통과, `swiftformat --lint .` 0/337, `swiftlint lint --strict --no-cache` 위반 0.
+  VaultUI(UIKit/SwiftUI·AVKit)와 VaultUITests 실제 타깃은 macOS 빌드(`release-ipa.yml`)와 실기기로 확인합니다.
+- 버전 1.0.15(빌드 106).
