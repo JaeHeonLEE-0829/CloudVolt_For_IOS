@@ -58,7 +58,7 @@ struct PlaybackOptionsMenu: View {
     }
 
     private var detents: Set<PresentationDetent> {
-        [.height(viewModel.hasLiteCopies ? 660 : 600), .large]
+        [.height(viewModel.hasLiteCopies ? 560 : 500), .large]
     }
 
     private var options: some View {
@@ -129,23 +129,6 @@ struct PlaybackOptionsMenu: View {
                 }
             }
             Section {
-                // PiP가 반복되며 영상이 바뀌거나 시간이 어긋날 때 바로 복구하는 플랜 B입니다.
-                Button {
-                    _ = viewModel.recoverPlayback(reason: .userRequested)
-                } label: {
-                    Label("재생 문제 복구 (재동기화)", systemImage: "arrow.clockwise")
-                }
-                Toggle(isOn: pipSafeMode) {
-                    Label("PiP 안전 모드", systemImage: "pip")
-                }
-            } footer: {
-                Text(
-                    "화면 속 화면(PiP)에서 영상이 바뀌거나 시간이 어긋날 때 '재생 문제 복구'를 누르면"
-                        + " 지금 영상과 위치 그대로 플레이어를 새로 연결해요. PiP 안전 모드는 자동 PiP와"
-                        + " 주기적 동기화를 끄고 PiP가 끝날 때마다 플레이어를 깨끗하게 다시 연결해요."
-                )
-            }
-            Section {
                 // 동영상을 아래로 쓸어내린 것과 같습니다.
                 Button {
                     viewModel.minimize()
@@ -207,9 +190,5 @@ struct PlaybackOptionsMenu: View {
 
     private var scaleMode: Binding<VideoScaleMode> {
         Binding(get: { viewModel.preferences.scaleMode }, set: { viewModel.setScaleMode($0) })
-    }
-
-    private var pipSafeMode: Binding<Bool> {
-        Binding(get: { viewModel.preferences.pipSafeMode }, set: { viewModel.setPiPSafeMode($0) })
     }
 }

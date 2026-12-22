@@ -20,11 +20,8 @@ public struct MediaActions: Sendable {
         _ item: VaultBrowserItem,
         _ renditionPixelSize: Int
     ) async throws -> Data?
-    /// 사진·동영상을 사진 앱에 저장합니다. `onProgress`에는 0...1 진행률을 알립니다.
-    public var saveToPhotos: @Sendable (
-        _ item: VaultBrowserItem,
-        _ onProgress: @escaping @Sendable (Double) async -> Void
-    ) async throws -> Void
+    /// 사진·동영상을 사진 앱에 저장합니다.
+    public var saveToPhotos: @Sendable (_ item: VaultBrowserItem) async throws -> Void
     /// 파일을 기기로 내려받는 전송을 시작합니다(선택). 없으면 버튼을 숨깁니다.
     /// 저장 위치의 표시 이름을 돌려주고, 취소했으면 `nil`을 돌려줍니다.
     public var download: (@Sendable (_ item: VaultBrowserItem) async throws -> String?)?
@@ -66,10 +63,7 @@ public struct MediaActions: Sendable {
         loadPDFData: @escaping @Sendable (VaultBrowserItem) async throws -> Data = { _ in Data() },
         streamURL: @escaping @Sendable (VaultBrowserItem) async throws -> URL? = { _ in nil },
         thumbnailData: @escaping @Sendable (VaultBrowserItem, Int) async throws -> Data? = { _, _ in nil },
-        saveToPhotos: @escaping @Sendable (
-            VaultBrowserItem,
-            @escaping @Sendable (Double) async -> Void
-        ) async throws -> Void = { _, _ in },
+        saveToPhotos: @escaping @Sendable (VaultBrowserItem) async throws -> Void = { _ in },
         localFileURL: @escaping @Sendable (VaultBrowserItem) async throws -> URL? = { _ in nil },
         playbackDidFail: @escaping @Sendable (VaultBrowserItem, String, Int) -> Void = { _, _, _ in },
         liteCopyItems: (@Sendable (VaultBrowserItem) async -> [VaultBrowserItem])? = nil

@@ -20,10 +20,6 @@ public struct MediaViewerView: View {
     @State var downloadLocation = ""
     /// 항목 정보 시트를 띄웠는지 여부입니다. 정보 단추는 위쪽 막대(`ViewerTopBar`)에 있습니다.
     @State var showsInfo = false
-    /// 사진 앱 저장 확인 창을 띄웠는지 여부입니다.
-    @State var showsSaveConfirmation = false
-    /// 사진 앱 저장을 진행 중에 취소했을 때 안내를 띄울지 여부입니다.
-    @State var showsSaveCancelledNotice = false
 
     public init(viewModel: MediaViewModel, onClose: (() -> Void)? = nil) {
         self.viewModel = viewModel
@@ -77,7 +73,11 @@ public struct MediaViewerView: View {
                     }
                     if let item = viewModel.currentItem, item.kind == .image || item.kind == .video {
                         Button {
-                            saveCurrentToPhotos()
+                            Task {
+                                if await viewModel.saveToPhotos() {
+                                    showsSavedNotice = true
+                                }
+                            }
                         } label: {
                             Label("사진 앱에 저장", systemImage: "square.and.arrow.down")
                         }
@@ -115,7 +115,13 @@ public struct MediaViewerView: View {
                 }
             }
             .overlay(alignment: .top) {
-                viewerProgressOverlay
+                if let progressMessage {
+                    ProgressView(progressMessage)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(.regularMaterial, in: Capsule())
+                        .padding(.top, usesCustomTopBar ? 64 : 12)
+                }
             }
             // 사진·동영상 위쪽 막대를 화면 안에 직접 그려 쓸어 숨기기·다시 보이기를 바로 반영합니다.
             .overlay(alignment: .top) {
@@ -139,16 +145,21 @@ public struct MediaViewerView: View {
                 ShareSheet(url: original.url)
                     .presentationDetents([.medium, .large])
             }
-            .modifier(ViewerNoticeAlerts(
-                viewModel: viewModel,
-                errorPresented: errorPresented,
-                showsSavedNotice: $showsSavedNotice,
-                showsSaveConfirmation: $showsSaveConfirmation,
-                showsSaveCancelledNotice: $showsSaveCancelledNotice,
-                showsDownloadNotice: $showsDownloadNotice,
-                downloadLocation: downloadLocation,
-                saveConfirmationMessage: photoSaveConfirmationMessage
-            ))
+            .alert("문제가 생겼어요", isPresented: errorPresented) {
+                Button("확인") { viewModel.dismissError() }
+            } message: {
+                Text(viewModel.errorMessage ?? "")
+            }
+            .alert("저장했어요", isPresented: $showsSavedNotice) {
+                Button("확인", role: .cancel) {}
+            } message: {
+                Text("사진 앱에서 확인할 수 있어요.")
+            }
+            .alert("내려받기를 시작했어요", isPresented: $showsDownloadNotice) {
+                Button("확인", role: .cancel) {}
+            } message: {
+                Text("저장 위치: \(downloadLocation)\n전송 탭에서 진행 상황을 보고 폴더를 열 수 있어요.")
+            }
             .task(id: chromeAutoHideKey) {
                 guard chromeAutoHideKey.isWaiting else {
                     return
@@ -159,10 +170,6 @@ public struct MediaViewerView: View {
                 }
             }
             .task(id: viewModel.currentItem?.id) {
-                // 작은 화면이 떠 있는 동안에는 뷰어가 내용이나 이웃을 불러오지 않습니다.
-                guard !viewModel.isMiniPlayer else {
-                    return
-                }
                 shareURL = nil
                 await viewModel.loadCurrentContent()
                 shareURL = await viewModel.localFileURL()
@@ -175,10 +182,22 @@ public struct MediaViewerView: View {
             }
             // 위쪽 막대를 위로 쓸면 숨기고, 아래로 쓸면 다시 보여 줍니다.
             // SwiftUI 제스처는 UIKit으로 그려지는 사진·동영상 본문(TabView 페이지·확대
-            // 스크롤 뷰·AVPlayerLayer·VLC 화면) 위의 손길을 받지 못하므로,
+            // 스크롤 뷰·AVPlayerViewController·VLC 화면) 위의 손길을 받지 못하므로,
             // 이 뷰어를 담은 컨테이너 뷰에 UIKit 팬 인식기를 직접 답니다(`ViewerChromeSwipeProbe`).
             // 막대와 그 주변 스트립은 `ViewerTopBar`·`topBarSwipeStrip`의 SwiftUI `DragGesture`가 따로 받습니다.
             .background { chromeSwipeProbe.allowsHitTesting(false) }
+    }
+
+    private var progressMessage: String? {
+        if viewModel.isLoading {
+            "불러오는 중…"
+        } else if viewModel.isSavingToPhotos {
+            "사진 앱에 저장하는 중…"
+        } else if viewModel.isPreparingShare {
+            "공유할 파일을 준비하는 중… \(Int(viewModel.shareProgress * 100))%"
+        } else {
+            nil
+        }
     }
 
     @ViewBuilder

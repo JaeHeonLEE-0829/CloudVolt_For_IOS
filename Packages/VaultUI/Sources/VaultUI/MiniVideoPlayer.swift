@@ -3,9 +3,7 @@ import VaultCore
 
 /// 뷰어를 내린 뒤에도 동영상을 이어 보는 작은 화면입니다. 누르면 다시 커지고, X를 눌러야 꺼집니다.
 ///
-/// 뷰어와 **같은 플레이어 엔진(`MediaViewModel.streamPlayer`)과 같은 영상 표면**(`VideoPlaybackHost`)을
-/// 나눠 씁니다. 표면 뷰를 자기 자리로 옮겨 담기만 하므로 내리거나 다시 키울 때
-/// `AVPlayer`를 새로 만들지 않아 검은 화면·타임라인 0 초기화가 없습니다.
+/// 뷰어와 같은 플레이어 뷰를 새로 만들어 뷰 모델의 재생 위치에서 이어 재생합니다.
 /// 끌어서 놓으면 가까운 네 귀퉁이 중 하나에 붙습니다.
 struct MiniVideoPlayer: View {
     let viewModel: MediaViewModel
@@ -37,7 +35,7 @@ struct MiniVideoPlayer: View {
             if fallbackVideoPlayer.handles(item, viewModel: viewModel) || !viewModel.externalSubtitles(for: item).isEmpty {
                 fallbackVideoPlayer.content(viewModel)
             } else {
-                VideoPlayerView(viewModel: viewModel, itemID: item.id, allowsFallback: fallbackVideoPlayer.isAvailable)
+                VideoPlayerView(viewModel: viewModel, allowsFallback: fallbackVideoPlayer.isAvailable)
             }
             // 플레이어 대신 손길을 받아, 누르면 키우고 끌면 옮깁니다.
             Color.clear

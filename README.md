@@ -36,6 +36,8 @@ XZ/7z/RAR은 도입 보류로 결정이 끝난 후속
 [docs/FEATURE_PARITY_CHECKLIST.md](docs/FEATURE_PARITY_CHECKLIST.md),
 개발 노하우와 결정 근거는
 [docs/DEVELOPMENT_NOTES.md](docs/DEVELOPMENT_NOTES.md),
+실전에서 얻은 교훈과 재사용할 기술 자산은
+[docs/KNOWHOW.md](docs/KNOWHOW.md),
 동영상 PiP·타임라인이 반드시 지켜야 할 고정 체크리스트는
 [docs/VIDEO_PIP_CHECKLIST.md](docs/VIDEO_PIP_CHECKLIST.md)를
 참고하세요.
@@ -49,6 +51,7 @@ XZ/7z/RAR은 도입 보류로 결정이 끝난 후속
 | [docs/PRD_AND_ARCHITECTURE.md](docs/PRD_AND_ARCHITECTURE.md) | 마스터 기획서: 호환성 스펙, 플랫폼 매핑, UX/UI, 화면별 기능, 추천 오픈소스, 로드맵 |
 | [docs/FEATURE_PARITY_CHECKLIST.md](docs/FEATURE_PARITY_CHECKLIST.md) | 원본 데스크톱 기능 100% 대조 체크리스트 |
 | [docs/RISK_AND_CROSS_PLATFORM_MITIGATION.md](docs/RISK_AND_CROSS_PLATFORM_MITIGATION.md) | 설계 취약점 및 Linux/Ubuntu 크로스플랫폼 환경 10대 실패 케이스 대응 매뉴얼 |
+| [docs/KNOWHOW.md](docs/KNOWHOW.md) | **실전 노하우·실패 교훈** — v1.0.12~v1.0.16 AVPlayerViewController 교체 시 연쇄 회귀, 재도전 때 재사용할 기술 자산, 함정·안티패턴, 배포/CI 운영 노하우 |
 | [docs/VIDEO_PIP_CHECKLIST.md](docs/VIDEO_PIP_CHECKLIST.md) | **동영상 PiP 고정 체크리스트** — 백그라운드 PiP·인앱 PiP·영상 이동 방지·타임라인 정확성의 불변식·시험·회귀 점검 |
 | [.github/workflows/ci.yml](.github/workflows/ci.yml) | 이중 CI 파이프라인 (Ubuntu 코어 `swift test` + `macos-15` Xcode iOS 빌드/가드레일) |
 | [scripts/verify-env.sh](scripts/verify-env.sh) | Linux/macOS 자동 분기 검증 스크립트 |
