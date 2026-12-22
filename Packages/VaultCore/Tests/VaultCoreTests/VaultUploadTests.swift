@@ -349,13 +349,15 @@ final class UploadResumeTests: XCTestCase {
     func testCompletedSessionIsNotSentAgain() async throws {
         let copy = directory.appendingPathComponent("copy")
         let kept = directory.appendingPathComponent("kept")
+        // 수정 시각은 다시 쓸 때 소수점 아래가 잘리므로 정수 초로 맞춥니다.
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: copy.path)
         await uploadAndPause()
         // 다 올렸지만 정리하기 전에 앱이 꺼진 상황입니다.
         try FileManager.default.copyItem(at: directory.appendingPathComponent("copy.resume"), to: kept)
-        let date = try FileManager.default.attributesOfItem(atPath: copy.path)[.modificationDate] as? Date
         try await upload()
         try plain.write(to: copy)
-        try FileManager.default.setAttributes([.modificationDate: XCTUnwrap(date)], ofItemAtPath: copy.path)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: copy.path)
         try FileManager.default.moveItem(at: kept, to: directory.appendingPathComponent("copy.resume"))
         let sent = transport.sentBytes
         try await upload()
