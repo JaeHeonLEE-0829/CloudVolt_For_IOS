@@ -84,6 +84,36 @@ final class GallerySwipeCoreTests: XCTestCase {
         )
     }
 
+    func testSwipeRecognizerBeginsOnlyForHorizontalGestures() {
+        // 가로로 움직이기 시작하면 페이지 넘김 인식기를 시작합니다.
+        XCTAssertTrue(GallerySwipeDetector.shouldBegin(translation: ViewerChromeSwipePoint(x: -14, y: 3)))
+        XCTAssertTrue(GallerySwipeDetector.shouldBegin(translation: ViewerChromeSwipePoint(x: 14, y: -3)))
+        // 세로 쓸기(작은 화면으로 내리기·위쪽 막대 꺼내기)는 시작하지 않습니다.
+        XCTAssertFalse(GallerySwipeDetector.shouldBegin(translation: ViewerChromeSwipePoint(x: 2, y: 14)))
+        XCTAssertFalse(
+            GallerySwipeDetector.shouldBegin(
+                translation: ViewerChromeSwipePoint(x: 2, y: 8),
+                velocity: ViewerChromeSwipePoint(x: 10, y: 600)
+            )
+        )
+        // 아직 거의 움직이지 않았으면 시작하지 않습니다.
+        XCTAssertFalse(GallerySwipeDetector.shouldBegin(translation: ViewerChromeSwipePoint(x: 2, y: 1)))
+        // 가로로 빠르게 튕기는 손길은 이동이 작아도 시작합니다.
+        XCTAssertTrue(
+            GallerySwipeDetector.shouldBegin(
+                translation: ViewerChromeSwipePoint(x: 1, y: 1),
+                velocity: ViewerChromeSwipePoint(x: 600, y: 30)
+            )
+        )
+        // 세로로 더 빠른 대각선 튕김은 페이지 넘김으로 보지 않습니다.
+        XCTAssertFalse(
+            GallerySwipeDetector.shouldBegin(
+                translation: ViewerChromeSwipePoint(x: 4, y: 4),
+                velocity: ViewerChromeSwipePoint(x: 300, y: 500)
+            )
+        )
+    }
+
     // MARK: - 선택 값 문(Gate)
 
     func testGateAcceptsOnlyArmedAdjacentNeighborOnce() {

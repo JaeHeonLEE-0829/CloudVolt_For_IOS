@@ -1872,3 +1872,61 @@
   변경 파일 `swiftc -parse` 통과, `swiftformat --lint .` 0/337, `swiftlint lint --strict --no-cache` 위반 0.
   VaultUI(UIKit/SwiftUI·AVKit)와 VaultUITests 실제 타깃은 macOS 빌드(`release-ipa.yml`)와 실기기로 확인합니다.
 - 버전 1.0.15(빌드 106).
+
+### 단일 플레이어 소유·한 페이지 갤러리로 PiP 화면 깜빡임·타임라인 초기화·이웃 영상 튐 수정 (1.0.16, 2026-12-22)
+
+- 실기기(1.0.15) 녹화 보고: ① `IMG_9706`을 열 때 이웃 `IMG_9699`가 한 프레임 번쩍임. ② `IMG_9710`을 0:02에서
+  작은 화면으로 내렸다 복귀하면 0:00으로 초기화되고, 내리는 동안 미니 창이 검은 화면. ③ 미니↔복귀를 반복하면
+  `IMG_9706→IMG_9697→IMG_9698→IMG_9699→IMG_9710→IMG_9707`처럼 이웃 영상들이 연달아 튀고, 마지막에는 컨트롤 없이
+  멈춘 화면. 고쳐지지 않으면 `v1.0.11`(`8fee067`, `AVPlayerViewController` 교체 전)로 롤백하기로 한 회차입니다.
+- **원인 ① — 뷰어·작은 화면이 플레이어를 매번 새로 만듦**: `VideoPlayerView`와 `MiniVideoPlayer`가 각자
+  `@State private var streamPlayer = MediaStreamPlayer()`·`@State private var pictureInPicture = VideoPictureInPicture()`를
+  소유했고, `mediaStreamPlayback`의 `.onDisappear { streamPlayer.teardown() }`가 화면이 사라질 때마다 `AVPlayer`를
+  멈추고 버렸습니다. 새 화면의 뷰가 같은 주소로 새 `AVPlayer`를 만들어 길이를 다시 읽고 `position`으로 시크하는 동안
+  미니 창이 검은 화면이었고, 길이를 읽기 전에는 `0:00`으로 보였으며, 이전 플레이어의 시간·PiP 콜백이 겹쳤습니다.
+- **원인 ② — `TabView(.page)` 선택 값 점프·이웃 페이지 선행 렌더**: `PhotoGalleryView`가
+  `TabView(selection:)` + `.tabViewStyle(.page)`로 모든 페이지를 `ForEach`로 만들고 각 페이지 뒤에
+  `PagerSwipeObserver`를 붙였습니다. `TabView(.page)`가 화면 열기·`fullScreenCover` 재확장·크기 변화 때 선택 값을
+  첫 페이지·이웃 페이지로 되돌리거나 그 페이지를 먼저 그려 이웃 영상이 번쩍였고, 최소화·복귀가 반복되면 이웃
+  영상들이 연달아 바뀌었습니다. 1.0.15의 `GallerySwipeGate`는 선택 값 변화를 막았지만 `TabView`가 페이지를 먼저
+  그리는 것과 내부 스크롤 위치는 막지 못했습니다.
+- **수정 — 단일 플레이어 소유(`MediaViewModel.streamPlayer`)**:
+  - `MediaViewModel`이 하나뿐인 `MediaStreamPlayer`(내부)를 소유하고 `VideoPlayerView`·`MiniVideoPlayer`가 그
+    인스턴스를 함께 씁니다. 뷰에 `@State streamPlayer`·`.onDisappear { teardown() }`를 없앴습니다.
+  - `MediaStreamPlayer.schedulePrepare(url:viewModel:allowsFallback:)`가 준비 작업을 엔진 수명에 묶어(뷰의 `.task`
+    취소에 영향받지 않음) 같은 주소·세션의 플레이어가 이미 있으면 그대로 이어 쓰고, 같은 주소를 이미 준비 중이면
+    작업 하나만 굴립니다. `teardown()`은 진행 중 준비 작업을 취소하며, `MediaViewModel.resetPlaybackState()`
+    (항목 전환·뷰어 닫기·화질 변경)에서만 `streamPlayer.teardown()`을 부릅니다. 작은 화면↔뷰어 전환은 이 함수를
+    부르지 않아 플레이어·타임라인이 그대로 유지됩니다.
+- **수정 — 단일 영상 표면·PiP 호스트(`VideoPlaybackHost`)**:
+  - `VaultBrowserRootView`가 `@State playbackHost = VideoPlaybackHost()` 하나를 만들어
+    `.environment(\.videoPlaybackHost, playbackHost)`로 뷰어·작은 화면·전체 화면 전환에 내려 줍니다.
+  - 호스트가 하나뿐인 `VideoPlayerLayerView`(표면)·`VideoPictureInPicture`(PiP 컨트롤러)·`PlayerGestures`·
+    `VideoSurfaceState`·배경 전환 알림을 소유합니다. `SystemVideoPlayer`(뷰어·작은 화면 공통)는 자기 `UIView`
+    컨테이너에 표면 뷰를 옮겨 담기만 합니다(`claimSurface`/`updateSurface`/`releaseSurface`). 같은 표면에 같은
+    플레이어를 다시 붙이지 않고 레이어를 새로 만들지 않아 전환 중에도 PiP 컨트롤러가 끊기지 않습니다.
+  - 환경이 없는 미리보기·화면 시험에서는 `VideoPlayerView`가 자기 호스트(`soloHost`)를 하나 만들어 씁니다.
+  - `audiovisualBackgroundPlaybackPolicy = .continuesIfPossible`, 배경에서 레이어를 떼었다가 앞으로 오면 다시 붙이는
+    규칙, 터치 음량 막대·유리 재질 컨트롤·거짓 오류 제거는 그대로 유지했습니다.
+- **수정 — 한 페이지 갤러리(No `TabView(.page)`)**:
+  - `PhotoGalleryView`는 `viewModel.currentItem` 한 페이지만 `.id(item.id)`로 마운트합니다. `TabView`와
+    `PagerSwipeObserver`를 제거해 이웃 페이지가 마운트·`onAppear`되지 않으므로 열기·복귀 때 첫 페이지나 이웃
+    영상이 한 프레임도 그려지지 않습니다. 작은 화면 상태(`isMiniPlayer`)에서는 어떤 페이지도 그리지 않습니다.
+  - 좌우 페이지 넘김은 `GallerySwipeArea`가 뷰어 컨테이너에 직접 다는 `UIPanGestureRecognizer` 하나가 맡습니다.
+    시작은 `GallerySwipeDetector.shouldBegin`(가로 이동이 세로보다 클 때만), 끝은 `GallerySwipeDetector.direction`으로
+    판정해 `MediaViewModel.swipeGallery(_:)`로 바로 이웃 항목에만 옮깁니다(작은 화면·확대 중에는 꺼짐). 세로 쓸기
+    (닫기·막대 꺼내기)·확대 사진 옮기기와는 동시 인식으로 공존합니다.
+  - `MediaViewerView`의 `.task(id: currentItem?.id)`는 `isMiniPlayer` 동안 내용·이웃 불러오기를 건너뜁니다.
+    기존 `GallerySwipeGate`·`gallerySelectionChanged`·`armGallerySwipe`는 시험·호환을 위해 남겨 두었습니다.
+- **문서**: `docs/VIDEO_PIP_CHECKLIST.md`에 불변식 5(단일 플레이어·표면 소유)와 6(한 페이지 갤러리)을 추가하고
+  1.0.15 원인 기록을 갱신했습니다.
+- **시험**:
+  - `VaultCoreTests/GallerySwipeCoreTests.testSwipeRecognizerBeginsOnlyForHorizontalGestures` 추가.
+  - `VaultUITests/MediaViewModelPiPTests`에 3개 추가: 작은 화면↔뷰어 5회 반복에서 같은 엔진·플레이어 객체 ID·항목
+    ID·세션 토큰·스트림 URL·위치·길이·재생 상태 유지 + teardown 없음(이웃 영상 둘·사진이 있는 목록), `swipeGallery`
+    이웃 한 페이지 이동·작은 화면 거절·끝 정지, 갤러리 페이지가 아닌 항목 건너뛰기.
+  - 검증: `VaultCore` 323개 테스트 통과(Linux Swift 6.0.3, 신규 1 포함), `VaultUI`의 `MediaViewModel` 계열 시험 37개를
+    Linux 스텁 패키지로 빌드·통과(PiPTests 13·MediaViewModelTests 16·QualityTests 4·QualityPolicyTests 4), 변경 파일
+    `swiftc -parse` 통과, `swiftformat --lint .` 0건, `swiftlint lint --strict --no-cache` 위반 0.
+    VaultUI(UIKit/SwiftUI·AVKit) 실제 타깃은 macOS 빌드(`release-ipa.yml`)와 실기기로 확인합니다.
+- 버전 1.0.16(빌드 107).

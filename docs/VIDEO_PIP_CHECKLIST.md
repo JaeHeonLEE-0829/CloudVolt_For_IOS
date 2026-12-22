@@ -4,12 +4,14 @@
 정한 네 가지 조건을 코드 불변식·시험·회귀 점검 항목과 함께 고정해 둡니다.
 이 네 항목을 모두 지키지 못한 변경은 내보내지 않습니다.
 
-| # | 항목 | 지금 상태 (1.0.15) |
+| # | 항목 | 지금 상태 (1.0.16) |
 | --- | --- | --- |
 | 1 | 백그라운드 PiP가 될 것 | 유지 (1.0.14에서 고친 백그라운드 재생·검은 화면 수정 위에 작업) |
 | 2 | 인 앱 내 PiP가 될 것 | 유지 (작은 화면 플레이어 + 시스템 PiP 컨트롤러) |
-| 3 | 영상 재생 중 PiP로 내렸을 때 다른 영상으로 이동하면 안 됨 | 1.0.15에서 원인 제거 · 고정 |
-| 4 | 영상 재생 중 PiP로 내렸을 때 영상의 타임라인이 원래 영상과 비교해 정확해야 함 | 1.0.15에서 정확 인계로 고정 |
+| 3 | 영상 재생 중 PiP로 내렸을 때 다른 영상으로 이동하면 안 됨 | 1.0.15에서 원인 제거 · 1.0.16에서 `TabView(.page)` 제거로 구조적 고정 |
+| 4 | 영상 재생 중 PiP로 내렸을 때 영상의 타임라인이 원래 영상과 비교해 정확해야 함 | 1.0.16에서 단일 플레이어 소유로 고정 |
+| 5 | 같은 동영상의 `AVPlayer`는 화면 전환에서 하나만 유지될 것 (재생성·검은 화면·0:00 초기화 금지) | 1.0.16에서 단일 소유(`MediaViewModel.streamPlayer`)·단일 표면(`VideoPlaybackHost`)으로 고정 |
+| 6 | 갤러리 페이지는 현재 항목 하나만 마운트하고, 열기·복귀 때 다른 페이지를 한 프레임도 그리지 않을 것 | 1.0.16에서 `TabView(.page)` 제거·한 페이지 갤러리로 고정 |
 | - | 잔버그: 재생 중 거짓 "문제가 생겼어요" 알림이 뜨지 않을 것 | 1.0.15에서 제거 |
 | - | 터치로 음량을 조절할 수 있을 것 (물리 버튼 없이) | 1.0.15에서 추가 |
 
@@ -168,6 +170,95 @@
 - [ ] 시스템 PiP에 내렸다가 복귀해도 시간이 튀지 않습니다.
 - [ ] 재생 중 거짓 "문제가 생겼어요 / 이 파일을 재생하지 못했어요" 창이 뜨지 않습니다.
 - [ ] 정말 재생할 수 없는 주소일 때만 오류 창이 뜹니다.
+
+---
+
+## 5. 같은 동영상의 플레이어·표면은 화면 전환에서 하나만 유지될 것 (1.0.16)
+
+### 실제 원인 (1.0.15 실기기 녹화에서 제거)
+`VideoPlayerView`와 `MiniVideoPlayer`가 각자 `@State private var streamPlayer = MediaStreamPlayer()`와
+`VideoPictureInPicture()`를 새로 만들었습니다. 작은 화면으로 내리면 뷰어의 `VideoPlayerView`가 사라지며
+`.onDisappear { streamPlayer.teardown() }`로 `AVPlayer`를 멈추고 버렸고, 나타난 작은 화면의 뷰가 같은
+주소로 **새 `AVPlayer`** 를 만들어 길이를 다시 읽고 `position`으로 시크한 뒤 재생을 시작했습니다. 그
+사이 미니 창은 검은 화면이었고, 길이를 읽기 전에는 타임라인이 `0:00`으로 보였습니다. 다시 키울 때도
+같은 일이 반복됐습니다. 이전 플레이어의 0.5초 시간 관찰·PiP 콜백이 전환 직후 도착하며 타임라인을
+흔들었습니다.
+
+### 불변식
+- **`AVPlayer`·스트림 URL·타임라인의 주인은 `MediaViewModel.streamPlayer` 하나뿐입니다.** 뷰어·작은 화면은
+  `viewModel.streamPlayer`를 함께 쓰고, 뷰에 `@State streamPlayer`나 `.onDisappear { teardown() }`를 두지
+  않습니다. 화면이 사라져도 플레이어를 정리하지 않습니다.
+- **준비 작업의 수명은 뷰가 아니라 엔진에 묶입니다.** `MediaStreamPlayer.schedulePrepare(url:viewModel:)
+  allowsFallback:)`은 같은 주소·세션의 플레이어가 이미 있으면 `isAlreadyPrepared`로 그대로 이어 쓰고,
+  같은 주소·세션을 이미 준비 중이면 작업 하나만 유지합니다. 새 `AVPlayer`를 만드는 곳은 `startPlayer`
+  하나뿐이며, 항목이 바뀌거나 화질 변경·복구로 주소/세대가 바뀔 때만 지난 플레이어를 정리하고 새로 만듭니다.
+- **영상 표면(`AVPlayerLayer` 뷰)과 PiP 컨트롤러도 하나뿐입니다.** `VideoPlaybackHost`가 `surfaceView`와
+  `pictureInPicture`를 소유하고, `SystemVideoPlayer`(뷰어·작은 화면 공통)는 자기 자리(`UIView` 컨테이너)에
+  `surfaceView`를 옮겨 담기만 합니다(`claimSurface`/`updateSurface`/`releaseSurface`). 같은 표면에 같은
+  플레이어를 다시 붙이지 않고 레이어를 새로 만들지 않으므로 `AVPictureInPictureController`도 전환 중 유지됩니다.
+- 플레이어 정리는 `MediaViewModel.resetPlaybackState()`(항목 전환·뷰어 닫기)의 `streamPlayer.teardown()`, URL이
+  `nil`이 된 준비 요청, 그리고 `releaseSurface`에서 살아 있는 플레이어가 바뀌었을 때의 `clearSurface()`가 맡습니다.
+- 배경 전환(`VideoSurfaceState`)·PiP 생명 주기·복구 재연결은 `SystemVideoPlayer.Coordinator`가 아니라
+  `VideoPlaybackHost`가 맡습니다(`audiovisualBackgroundPlaybackPolicy = .continuesIfPossible` 유지).
+
+### 시험
+- `VaultUITests/MediaViewModelPiPTests.testFiveMiniAndExpandCyclesKeepSameEnginePlayerItemAndTimeline`:
+  이웃 영상 둘·사진이 있는 목록에서 작은 화면↔뷰어를 5회 반복하며 같은 엔진 인스턴스·플레이어 객체 ID·항목 ID·
+  세션 토큰·스트림 URL·위치·길이·재생 상태가 그대로이고 정리(teardown)가 일어나지 않는지 검증합니다.
+  다른 영상으로 넘어가면 그때만 새 플레이어가 만들어지는지도 검증합니다.
+- `VaultCoreTests/PlaybackSessionCoreTests`: `testVideoSurfaceDetachesInBackgroundAndReattachesOnForeground`,
+  `testVideoSurfaceKeepsPlayerAttachedWhilePiPIsActive`, `testFivePiPCyclesWithExternalTicksStayOnSameItemAndTimeline`
+
+### 회귀 점검 (실기기)
+- [ ] 0:05 부근에서 작은 화면으로 내리면 미니 창이 검은 화면 없이 그 위치에서 바로 이어집니다.
+- [ ] 다시 키우면 같은 위치·같은 영상이고 0:00으로 돌아가지 않습니다.
+- [ ] 작은 화면↔뷰어를 5회 반복해도 같은 영상·같은 시간대입니다.
+- [ ] 시스템 PiP를 켠 채 작은 화면·뷰어를 오가도 PiP 창이 끊기지 않습니다.
+- [ ] 앱을 배경으로 내렸다 돌아오면 검은 화면 없이 이어집니다.
+
+---
+
+## 6. 갤러리는 현재 페이지 하나만 마운트할 것 (1.0.16)
+
+### 실제 원인 (1.0.15 실기기 녹화에서 제거)
+`PhotoGalleryView`가 `TabView(selection:)` + `.tabViewStyle(.page)`로 모든 페이지를 `ForEach`로 만들고,
+각 페이지 뒤에 `PagerSwipeObserver`를 붙여 같은 `UIScrollView`의 팬 인식기에 중복으로 감시자를 달았습니다.
+`TabView(.page)`는 화면이 열리거나 `fullScreenCover`가 다시 열리거나 크기가 바뀌는 순간 내부적으로
+선택 값을 첫 페이지·이웃 페이지로 되돌리거나 그 페이지를 먼저 그렸습니다. 그 결과 `IMG_9706`을 열 때
+이웃 `IMG_9699`가 한 프레임 번쩍였고, 최소화·복귀를 반복하면 `IMG_9706→IMG_9697→IMG_9698→IMG_9699→
+IMG_9710→IMG_9707`처럼 이웃 영상들이 연달아 튀었습니다(1.0.15 실기기 녹화).
+
+### 불변식
+- **`PhotoGalleryView`는 `TabView(.page)`을 쓰지 않습니다.** 지금 항목(`viewModel.currentItem`) 한 페이지만
+  `page(item)`으로 마운트하고 `.id(item.id)`로 항목마다 새로 만듭니다. 이웃 페이지를 미리 만들지 않으므로
+  이웃 페이지의 `onAppear`·썸네일 불러오기·재생 준비가 프레임워크에 의해 실행되지 않습니다.
+- **좌우 페이지 넘김은 `GallerySwipeArea`(뷰어 컨테이너에 직접 답는 `UIPanGestureRecognizer`) 하나가 받습니다.**
+  시작은 `GallerySwipeDetector.shouldBegin`(가로 이동이 세로보다 클 때만), 끝은 `GallerySwipeDetector.direction`으로
+  판정해 `MediaViewModel.swipeGallery(_:)`로 지금 페이지의 바로 이웃 항목에만 옮깁니다. 작은 화면 상태
+  (`isMiniPlayer`)·사진 확대 중(`isPhotoZoomed`)에는 인식기가 꺼져 있고 `swipeGallery`도 거절합니다.
+- 세로 쓸기(동영상 닫기·위쪽 막대 꺼내기)와 확대한 사진 옮기기는 `PlayerGestures`·`ViewerChromeSwipeProbe`·
+  `ZoomingImageScrollView`가 맡고, 페이지 넘김 인식기는 가로 우세 손길만 시작해 겹치지 않습니다.
+- 작은 화면(`isMiniPlayer == true`)인 동안 `PhotoGalleryView`는 어떤 페이지도 그리지 않고,
+  `MediaViewerView`·`MediaViewModel.armGallerySwipe`·`swipeGallery`도 작은 화면 상태를 거절합니다.
+- 항목을 바꾸는 길은 사용자 가로 쓸기(`swipeGallery`), 이전/다음 단추(`next`/`previous`),
+  끝에서 다음 영상 재생(`playbackDidEnd` → `.playNext` → `goTo`)뿐입니다.
+
+### 시험
+- `VaultCoreTests/GallerySwipeCoreTests.testSwipeRecognizerBeginsOnlyForHorizontalGestures`:
+  가로 이동·가로 튕김은 시작하고, 세로 쓸기·미세 이동·세로 우세 대각선 튕김은 시작하지 않는지 검증합니다.
+- `VaultUITests/MediaViewModelPiPTests.testSwipeGalleryMovesOnlyToAdjacentNeighborAndNeverWhileMini`:
+  작은 화면 중 `swipeGallery`가 거절되고, 복귀 뒤에는 방향의 바로 이웃 한 페이지만 옮겨 가며 양 끝에서는
+  멈추는지 검증합니다.
+- `VaultUITests/MediaViewModelPiPTests.testSwipeGallerySkipsItemsThatAreNotGalleryPages`:
+  사진·동영상이 아닌 항목(오디오 등)은 건너뛰고 이웃 갤러리 페이지로 옮겨 가는지 검증합니다.
+- `VaultUITests/MediaViewModelPiPTests.testRepeatedMinimizeAndExpandCyclesKeepCurrentVideo`,
+  `testGallerySelectionWithoutUserSwipeIsRejected`(기존 게이트 경로)도 계속 통과해야 합니다.
+
+### 회귀 점검 (실기기)
+- [ ] 썸네일에서 영상을 열 때 다른 영상이 한 프레임도 번쩍이지 않고 바로 그 영상으로 시작합니다.
+- [ ] 작은 화면에서 다시 키우면 정확히 그 영상·그 위치로 열립니다.
+- [ ] 영상·사진에서 좌우로 쓰면 바로 이웃 항목으로 넘어가고, 세로로 쓸면 닫기·막대 꺼내기가 그대로 동작합니다.
+- [ ] 사진을 확대한 동안에는 좌우 쓸기가 사진을 옮기고 페이지를 넘기지 않습니다.
 
 ---
 

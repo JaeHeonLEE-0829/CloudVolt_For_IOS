@@ -4,6 +4,8 @@ import VaultCore
 #if canImport(AVKit)
     import AVFoundation
     import AVKit
+    import Combine
+    import UIKit
 #endif
 
 #if canImport(AVKit)
@@ -43,6 +45,9 @@ import VaultCore
         /// 이 플레이어가 묶인 항목 ID입니다.
         @ObservationIgnored
         private var boundItemID: String?
+        /// 플레이어를 정리(`teardown`)한 횟수입니다. 화면 전환에서 플레이어가 재생성되지 않는지 시험에 씁니다.
+        @ObservationIgnored
+        private(set) var teardownCount = 0
         /// 이 플레이어를 만들 때 연 스트림 주소입니다.
         @ObservationIgnored
         private var boundURL: URL?
@@ -58,6 +63,18 @@ import VaultCore
         private var pipStartedAt: Date?
         @ObservationIgnored
         private var lastExternalSyncAt: Date?
+        /// 지금 진행 중인 플레이어 준비 작업입니다. 뷰(뷰어·작은 화면)의 수명이 아니라
+        /// 이 엔진의 수명에 묶어, 화면이 바뀌며 뷰의 작업이 취소돼도 이미 시작한 준비를 버리지 않습니다.
+        @ObservationIgnored
+        private var prepareInFlight: PrepareInFlight?
+
+        /// 진행 중인 준비 작업의 주소·세션과 작업 핸들입니다.
+        private struct PrepareInFlight {
+            let id: UUID
+            let url: URL
+            let token: PlaybackSessionToken
+            let task: Task<Void, Never>
+        }
 
         /// 이 플레이어가 지금 화면의 항목·세션·주소에 묶여 있는지 여부입니다.
         func isBound(to viewModel: MediaViewModel) -> Bool {
@@ -67,6 +84,58 @@ import VaultCore
             return viewModel.playbackSession.isCurrent(boundToken)
                 && viewModel.currentItem?.id == boundItemID
                 && viewModel.currentStreamURL == boundURL
+        }
+
+        /// 뷰 모델의 현재 스트림 주소·재생 세대에 맞춰 플레이어를 준비합니다.
+        ///
+        /// 이 엔진은 뷰어 화면과 작은 화면이 함께 쓰는 하나뿐인 인스턴스입니다. 준비 작업도
+        /// 이 인스턴스가 소유하므로 화면이 바뀌어 뷰의 `.task`가 취소돼도 시작한 준비는 이어지고,
+        /// 같은 항목·주소의 플레이어가 이미 있으면 그것을 그대로 이어 씁니다. URL이 `nil`이면
+        /// 이전 플레이어를 정리만 합니다.
+        func schedulePrepare(url: URL?, viewModel: MediaViewModel, allowsFallback: Bool) {
+            guard let url, let token = viewModel.playbackToken, viewModel.currentItem?.id != nil else {
+                cancelPrepare()
+                teardown()
+                return
+            }
+            // 같은 주소·세션을 이미 준비하는 중이면 그 작업 하나만 이어 갑니다.
+            if isPreparing(url: url, token: token) {
+                return
+            }
+            if isAlreadyPrepared(url: url, viewModel: viewModel) {
+                // 같은 항목·주소의 재생이 이미 이어지고 있습니다. 이 플레이어가 주인이 됩니다.
+                viewModel.claimPlaybackDriver(self)
+                return
+            }
+            cancelPrepare()
+            teardown()
+            let id = UUID()
+            let task = Task { @MainActor [weak self] in
+                guard let self else {
+                    return
+                }
+                await prepare(url: url, viewModel: viewModel, allowsFallback: allowsFallback)
+                if prepareInFlight?.id == id {
+                    prepareInFlight = nil
+                }
+            }
+            prepareInFlight = PrepareInFlight(id: id, url: url, token: token, task: task)
+        }
+
+        /// 같은 주소·세션의 준비 작업이 이미 진행 중인지 여부입니다.
+        private func isPreparing(url: URL, token: PlaybackSessionToken) -> Bool {
+            guard let prepareInFlight else {
+                return false
+            }
+            return prepareInFlight.url == url
+                && prepareInFlight.token == token
+                && !prepareInFlight.task.isCancelled
+        }
+
+        /// 진행 중인 준비 작업을 취소합니다.
+        private func cancelPrepare() {
+            prepareInFlight?.task.cancel()
+            prepareInFlight = nil
         }
 
         /// 스트리밍 URL로 플레이어를 만들고 길이와 이어보기 위치를 맞춥니다.
@@ -80,12 +149,14 @@ import VaultCore
         /// 아이콘만 나옵니다. 그때는 플레이어를 만들지 않고 대체 재생기(VLC)로
         /// 넘기도록 뷰 모델에 기록합니다.
         func prepare(url: URL?, viewModel: MediaViewModel, allowsFallback: Bool) async {
+            guard !Task.isCancelled else {
+                return
+            }
             if isAlreadyPrepared(url: url, viewModel: viewModel) {
                 // 같은 항목·주소의 재생이 이미 이어지고 있습니다. 이 플레이어가 주인이 됩니다.
                 viewModel.claimPlaybackDriver(self)
                 return
             }
-            teardown()
             guard let url, let token = viewModel.playbackToken, let itemID = viewModel.currentItem?.id else {
                 return
             }
@@ -366,6 +437,8 @@ import VaultCore
         /// 이 플레이어가 지금 세션의 주인이면, 멈추기 전에 실제 재생 위치와 재생 여부를
         /// 뷰 모델에 정확히 남깁니다. 작은 화면에서 뷰어로 돌아갈 때 그 자리에서 이어 갑니다.
         func teardown() {
+            teardownCount += 1
+            cancelPrepare()
             handOffIfDriving()
             generation += 1
             if let timeObserver, let player {
@@ -676,7 +749,9 @@ import VaultCore
                 if viewModel.currentStreamURL != nil, viewModel.consumeAutoPlay(), !viewModel.isPlaying {
                     viewModel.togglePlay()
                 }
-                await streamPlayer.prepare(
+                // 플레이어는 뷰 모델이 소유한 하나뿐인 엔진입니다. 화면이 바뀌어 이 뷰가 사라져도
+                // 플레이어를 정리하지 않고 그대로 이어 씁니다(작은 화면·뷰어가 같은 플레이어를 공유).
+                streamPlayer.schedulePrepare(
                     url: viewModel.currentStreamURL,
                     viewModel: viewModel,
                     allowsFallback: allowsFallback
@@ -700,9 +775,315 @@ import VaultCore
             .onChange(of: viewModel.volume) { _, _ in
                 streamPlayer.applyAudio(viewModel: viewModel)
             }
-            .onDisappear {
-                streamPlayer.teardown()
+            // 화면(뷰어·작은 화면)이 사라질 때 플레이어를 정리하지 않습니다. 항목 전환·뷰어 닫기·
+            // 화질 변경은 `MediaViewModel.resetPlaybackState()`와 새 주소로의 준비 요청이 정리합니다.
+        }
+    }
+
+    /// 뷰어 화면과 작은 화면이 함께 쓰는 하나뿐인 동영상 표면과 화면 속 화면(PiP)입니다.
+    ///
+    /// 예전에는 뷰어와 작은 화면이 각자 `AVPlayer`·`AVPlayerLayer`·`AVPictureInPictureController`를
+    /// 새로 만들었습니다. 화면을 오갈 때마다 새 플레이어가 스트림을 다시 읽는 동안 검은 화면이 보이고,
+    /// 이전 플레이어의 늦은 콜백이 타임라인을 0으로 돌려놓거나 다른 영상을 비쳤습니다(1.0.15 실기기 녹화).
+    /// 이제 `AVPlayer`는 `MediaViewModel.streamPlayer` 하나가, 영상을 그리는 `AVPlayerLayer` 뷰와
+    /// PiP 컨트롤러는 이 호스트 하나가 소유합니다. 뷰어와 작은 화면은 자기 자리에 이 표면 뷰를
+    /// 옮겨 담기만 하므로 최소화·확대 때 플레이어를 새로 만들지 않습니다.
+    @MainActor
+    final class VideoPlaybackHost {
+        /// 영상을 그리는 하나뿐인 레이어 뷰입니다. 지금 보이는 화면(뷰어 또는 작은 화면)의 자리에 옮겨 담습니다.
+        /// 실제로 영상을 그릴 때 만들어, 화면이 다시 그려질 때마다 새 객체를 만들지 않습니다.
+        lazy var surfaceView = VideoPlayerLayerView()
+        /// 같은 레이어에 한 번만 붙는 화면 속 화면 컨트롤러입니다.
+        lazy var pictureInPicture = VideoPictureInPicture()
+
+        /// 지금 표면 뷰를 담고 있는 화면의 자리입니다. 작은 화면↔뷰어 전환에서 임시로 비었다가
+        /// 새 자리가 나타나면 다시 채워집니다.
+        private weak var activeContainer: UIView?
+        /// PiP 복귀·종료 콜백을 이어 주는 지금의 뷰 모델입니다.
+        private weak var boundViewModel: MediaViewModel?
+        private let gestures = PlayerGestures()
+        private var currentPlayer: AVPlayer?
+        private var fills = false
+        private var surfaceState = VideoSurfaceState()
+        private var lastRecoveryCount = 0
+        private var cancellables: Set<AnyCancellable> = []
+        private var isObserving = false
+        private var isConfigured = false
+
+        /// 화면이 처음 쓰일 때 표면 뷰와 PiP 콜백을 준비합니다.
+        private func configureIfNeeded() {
+            guard !isConfigured else {
+                return
             }
+            isConfigured = true
+            pictureInPicture.onSurfaceEvent = { [weak self] event in
+                self?.handlePictureInPictureEvent(event)
+            }
+            surfaceView.backgroundColor = .black
+            gestures.attach(to: surfaceView, holdAndPinch: false)
+        }
+
+        /// 화면이 나타날 때 뷰 모델에 PiP 콜백을 연결합니다.
+        /// 뷰어와 작은 화면 중 어느 쪽이 불러도 같은 결과입니다.
+        func bind(viewModel: MediaViewModel) {
+            configureIfNeeded()
+            boundViewModel = viewModel
+            pictureInPicture.setAutomaticStartAllowed(!viewModel.preferences.pipSafeMode)
+            pictureInPicture.onStart = { [viewModel] in
+                viewModel.streamPlayer.pictureInPictureDidStart(
+                    viewModel: viewModel,
+                    safeMode: viewModel.preferences.pipSafeMode
+                )
+            }
+            pictureInPicture.onWillStop = { [viewModel] in
+                viewModel.streamPlayer.syncFromPlayer(viewModel: viewModel, justRestored: true)
+            }
+            pictureInPicture.onStop = { [viewModel] in
+                // PiP가 끝나면 실제 위치·재생 여부를 한 번 맞춥니다. 이미 다른 항목으로 넘어갔으면
+                // syncFromPlayer가 거절하고 이전 플레이어를 놓습니다.
+                let streamPlayer = viewModel.streamPlayer
+                let synced = streamPlayer.syncFromPlayer(viewModel: viewModel, justRestored: true)
+                if synced, viewModel.preferences.pipSafeMode {
+                    // 안전 모드: AVKit의 상태를 이어 쓰지 않고 깨끗한 플레이어로 다시 묶습니다.
+                    streamPlayer.teardown()
+                    viewModel.renewPlaybackSessionForSafeMode()
+                }
+                streamPlayer.observesExternalPlayback = false
+            }
+            pictureInPicture.onRestore = { [viewModel] in
+                // 지금 화면의 항목·세션에 묶인 PiP만 복귀를 받아들입니다. 이전 항목의 PiP가
+                // 복귀를 요청하면 거절해 AVKit이 그 창을 정상적으로 닫게 합니다.
+                let streamPlayer = viewModel.streamPlayer
+                guard viewModel.isPlayable, streamPlayer.isBound(to: viewModel) else {
+                    return false
+                }
+                // 작은 화면으로 내려 두었으면 뷰어를 다시 열어 원래 영상 자리로 돌려보냅니다.
+                if viewModel.isMiniPlayer {
+                    viewModel.expand()
+                }
+                streamPlayer.syncFromPlayer(viewModel: viewModel, justRestored: true)
+                withAnimation { viewModel.hidesChrome = false }
+                return true
+            }
+        }
+
+        /// 화면의 자리가 나타나면 표면 뷰를 그 자리로 옮겨 담고 플레이어를 연결합니다.
+        func claimSurface( // swiftlint:disable:this function_parameter_count
+            container: UIView,
+            player: AVPlayer,
+            fills: Bool,
+            isChromeHidden: Bool,
+            recoveryCount: Int,
+            onTap: @escaping () -> Void,
+            onClose: @escaping () -> Void
+        ) {
+            configureIfNeeded()
+            installObserversIfNeeded()
+            activeContainer = container
+            if surfaceView.superview !== container {
+                // 같은 표면 뷰를 새 자리로 옮겨 담습니다. 레이어·플레이어·PiP 연결은 그대로 유지됩니다.
+                (surfaceView.superview as? VideoSurfaceContainerView)?.surface = nil
+                surfaceView.removeFromSuperview()
+                surfaceView.translatesAutoresizingMaskIntoConstraints = true
+                surfaceView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                surfaceView.frame = container.bounds
+                container.addSubview(surfaceView)
+            }
+            (container as? VideoSurfaceContainerView)?.surface = surfaceView
+            updateGestures(isChromeHidden: isChromeHidden, onTap: onTap, onClose: onClose)
+            self.fills = fills
+            lastRecoveryCount = recoveryCount
+            if currentPlayer !== player {
+                currentPlayer = player
+                switch surfaceState.handlePlayerReplaced(hasPlayer: true) {
+                case .detachPlayer:
+                    surfaceView.playerLayer.player = nil
+                case .attachPlayer, .attachPlayerAndRefreshPictureInPicture, .none:
+                    surfaceView.attachPlayer(player, fills: fills)
+                    surfaceView.layoutIfNeeded()
+                    MediaStreamPlayer.activatePlaybackAudioSession()
+                    pictureInPicture.attach(to: surfaceView.playerLayer, player: player)
+                }
+            } else if !surfaceState.isPlayerDetached, surfaceView.playerLayer.player !== player {
+                // 같은 플레이어의 표면을 새 자리로 옮겼습니다. 레이어 연결만 다시 확인합니다.
+                surfaceView.attachPlayer(player, fills: fills)
+            }
+        }
+
+        /// 화면의 자리가 다시 그려질 때 표시 설정(채움·막대 상태·복구 횟수)을 반영합니다.
+        /// 다른 화면이 지금 표면을 쓰고 있으면 이 자리는 건드리지 않습니다.
+        func updateSurface( // swiftlint:disable:this function_parameter_count
+            container: UIView,
+            player: AVPlayer,
+            fills: Bool,
+            isChromeHidden: Bool,
+            recoveryCount: Int,
+            onTap: @escaping () -> Void,
+            onClose: @escaping () -> Void
+        ) {
+            guard activeContainer === container else {
+                return
+            }
+            updateGestures(isChromeHidden: isChromeHidden, onTap: onTap, onClose: onClose)
+            if self.fills != fills {
+                self.fills = fills
+                surfaceView.attachPlayer(player, fills: fills)
+            }
+            let recovered = lastRecoveryCount != recoveryCount
+            let playerChanged = currentPlayer !== player
+            guard recovered || playerChanged else {
+                if !surfaceState.isPlayerDetached, surfaceView.playerLayer.player !== player {
+                    surfaceView.attachPlayer(player, fills: fills)
+                }
+                return
+            }
+            currentPlayer = player
+            lastRecoveryCount = recoveryCount
+            if recovered {
+                apply(surfaceState.handle(.recoveryRequested, hasPlayer: true))
+            } else {
+                switch surfaceState.handlePlayerReplaced(hasPlayer: true) {
+                case .detachPlayer:
+                    surfaceView.playerLayer.player = nil
+                case .attachPlayer, .attachPlayerAndRefreshPictureInPicture, .none:
+                    surfaceView.attachPlayer(player, fills: self.fills)
+                    surfaceView.layoutIfNeeded()
+                    MediaStreamPlayer.activatePlaybackAudioSession()
+                    pictureInPicture.attach(to: surfaceView.playerLayer, player: player)
+                }
+            }
+        }
+
+        /// 화면의 자리가 사라질 때 부릅니다.
+        ///
+        /// 작은 화면↔뷰어처럼 자리만 옮기는 중이면 표면·플레이어·PiP를 그대로 두고, 플레이어가
+        /// 이미 정리됐거나 바뀌었으면(항목 전환·화질 변경·뷰어 닫기) 표면과 PiP도 함께 놓습니다.
+        func releaseSurface(container: UIView) {
+            guard activeContainer === container else {
+                return
+            }
+            activeContainer = nil
+            guard let livePlayer = boundViewModel?.streamPlayer.player else {
+                clearSurface()
+                return
+            }
+            if livePlayer !== currentPlayer {
+                clearSurface()
+            }
+        }
+
+        private func updateGestures(
+            isChromeHidden: Bool,
+            onTap: @escaping () -> Void,
+            onClose: @escaping () -> Void
+        ) {
+            gestures.onTap = onTap
+            gestures.onClose = onClose
+            gestures.isChromeHidden = isChromeHidden
+        }
+
+        private func clearSurface() {
+            surfaceView.playerLayer.player = nil
+            currentPlayer = nil
+            pictureInPicture.stopIfActive()
+            pictureInPicture.resetForRebind()
+            surfaceState = VideoSurfaceState()
+        }
+
+        // MARK: - 배경 전환·PiP 표면 관리
+
+        private func installObserversIfNeeded() {
+            guard !isObserving else {
+                return
+            }
+            isObserving = true
+            let center = NotificationCenter.default
+            center.publisher(for: UIApplication.didEnterBackgroundNotification)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in self?.applicationDidEnterBackground() }
+                .store(in: &cancellables)
+            center.publisher(for: UIApplication.willEnterForegroundNotification)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in self?.applicationWillEnterForeground() }
+                .store(in: &cancellables)
+            center.publisher(for: UIApplication.didBecomeActiveNotification)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in self?.applicationDidBecomeActive() }
+                .store(in: &cancellables)
+        }
+
+        private func applicationDidEnterBackground() {
+            apply(surfaceState.handle(.enteredBackground, hasPlayer: currentPlayer != nil))
+        }
+
+        private func applicationWillEnterForeground() {
+            apply(surfaceState.handle(.willEnterForeground, hasPlayer: currentPlayer != nil))
+        }
+
+        private func applicationDidBecomeActive() {
+            let action = surfaceState.handle(.becameActive, hasPlayer: currentPlayer != nil)
+            if action != .none {
+                apply(action)
+                return
+            }
+            // 상태 기계가 떼어 둔 것으로 모르는 빈 레이어(검은 화면)도 복귀 때는 확실히 다시 붙입니다.
+            guard !surfaceState.isPictureInPictureActive, let currentPlayer,
+                  surfaceView.playerLayer.player !== currentPlayer
+            else {
+                return
+            }
+            surfaceView.attachPlayer(currentPlayer, fills: fills)
+            surfaceView.layoutIfNeeded()
+            MediaStreamPlayer.activatePlaybackAudioSession()
+        }
+
+        private func handlePictureInPictureEvent(_ event: PictureInPictureLifecycleEvent) {
+            switch event {
+            case .willStart, .didStart:
+                apply(surfaceState.handle(.pictureInPictureDidStart, hasPlayer: currentPlayer != nil))
+            case .didStop, .failedToStart:
+                apply(surfaceState.handle(.pictureInPictureDidStop, hasPlayer: currentPlayer != nil))
+            case .willStop:
+                break
+            }
+        }
+
+        private func apply(_ action: VideoSurfaceAction) {
+            switch action {
+            case .none:
+                break
+            case .detachPlayer:
+                surfaceView.playerLayer.player = nil
+            case .attachPlayer:
+                guard let currentPlayer else {
+                    return
+                }
+                surfaceView.attachPlayer(currentPlayer, fills: fills)
+                surfaceView.layoutIfNeeded()
+                MediaStreamPlayer.activatePlaybackAudioSession()
+            case .attachPlayerAndRefreshPictureInPicture:
+                guard let currentPlayer else {
+                    return
+                }
+                surfaceView.attachPlayer(currentPlayer, fills: fills)
+                surfaceView.layoutIfNeeded()
+                MediaStreamPlayer.activatePlaybackAudioSession()
+                pictureInPicture.attach(to: surfaceView.playerLayer, player: currentPlayer)
+            }
+        }
+    }
+
+    /// 뷰어와 작은 화면이 함께 쓰는 단일 동영상 표면 호스트를 환경으로 전달하는 키입니다.
+    private struct VideoPlaybackHostKey: EnvironmentKey {
+        static var defaultValue: VideoPlaybackHost? { nil }
+    }
+
+    extension EnvironmentValues {
+        /// 루트 화면이 만들어 넣는 단일 동영상 표면·PiP 호스트입니다.
+        /// 없으면(미리보기·화면 시험) `VideoPlayerView`가 자기 호스트를 하나 만들어 씁니다.
+        var videoPlaybackHost: VideoPlaybackHost? {
+            get { self[VideoPlaybackHostKey.self] }
+            set { self[VideoPlaybackHostKey.self] = newValue }
         }
     }
 #endif

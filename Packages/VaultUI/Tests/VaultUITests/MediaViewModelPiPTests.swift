@@ -1,6 +1,6 @@
 import Foundation
 import VaultCore
-import VaultUI
+@testable import VaultUI
 import XCTest
 
 // swiftlint:disable type_body_length
@@ -342,6 +342,133 @@ final class MediaViewModelPiPTests: XCTestCase {
         let items = galleryItems()
         viewModel.open(item: items[1], in: items)
         XCTAssertFalse(viewModel.isMuted)
+    }
+
+    // MARK: - 단일 플레이어 소유와 한 페이지 갤러리
+
+    // swiftlint:disable:next function_body_length
+    func testFiveMiniAndExpandCyclesKeepSameEnginePlayerItemAndTimeline() async throws {
+        let viewModel = MediaViewModel(actions: streamingActions())
+        let items = galleryItems()
+        // 이웃에 다른 영상 둘과 사진이 있는 목록에서 가운데 영상을 엽니다.
+        viewModel.open(item: items[1], in: items)
+        await viewModel.loadCurrentContent()
+        let token = try XCTUnwrap(viewModel.playbackToken)
+        viewModel.reportDuration(40, token: token)
+        viewModel.togglePlay()
+        // 뷰어 화면이 나타나 같은 주소로 준비를 요청합니다.
+        let engineID = ObjectIdentifier(viewModel.streamPlayer)
+        let url = try XCTUnwrap(viewModel.currentStreamURL)
+        let teardownBaseline = viewModel.streamPlayer.teardownCount
+        #if !canImport(AVKit)
+            // Linux 스텁에서는 실제 AVPlayer 대신 같은 주소면 같은 객체 ID를 유지하는 가상 플레이어로
+            // 뷰어·작은 화면이 나타날 때의 준비 요청을 그대로 흉내 냅니다.
+            viewModel.streamPlayer.schedulePrepare(
+                url: viewModel.currentStreamURL,
+                viewModel: viewModel,
+                allowsFallback: true
+            )
+            let playerID = try XCTUnwrap(viewModel.streamPlayer.playerObjectID)
+        #endif
+
+        for cycle in 0 ..< 5 {
+            let position = 3 + Double(cycle) * 2
+            viewModel.syncPlaybackPosition(position, token: token)
+            viewModel.minimize()
+            // 작은 화면이 나타나며 같은 주소로 준비를 다시 요청합니다.
+            #if !canImport(AVKit)
+                viewModel.streamPlayer.schedulePrepare(
+                    url: viewModel.currentStreamURL,
+                    viewModel: viewModel,
+                    allowsFallback: true
+                )
+            #endif
+            XCTAssertEqual(viewModel.currentItem?.id, "videoA", "cycle \(cycle)")
+            XCTAssertEqual(ObjectIdentifier(viewModel.streamPlayer), engineID, "cycle \(cycle)")
+            XCTAssertEqual(viewModel.streamPlayer.teardownCount, teardownBaseline, "cycle \(cycle) mini")
+            XCTAssertEqual(viewModel.playbackToken, token, "cycle \(cycle) mini")
+            XCTAssertEqual(viewModel.currentStreamURL, url, "cycle \(cycle) mini")
+            XCTAssertEqual(viewModel.position, position, accuracy: 0.001, "cycle \(cycle) mini")
+            XCTAssertEqual(viewModel.duration, 40, accuracy: 0.001, "cycle \(cycle) mini")
+            XCTAssertTrue(viewModel.isPlaying, "cycle \(cycle) mini")
+
+            viewModel.expand()
+            // 다시 열린 뷰어도 같은 주소로 준비를 요청하지만 플레이어를 새로 만들지 않습니다.
+            #if !canImport(AVKit)
+                viewModel.streamPlayer.schedulePrepare(
+                    url: viewModel.currentStreamURL,
+                    viewModel: viewModel,
+                    allowsFallback: true
+                )
+            #endif
+            XCTAssertEqual(viewModel.currentItem?.id, "videoA", "cycle \(cycle) expand")
+            XCTAssertEqual(ObjectIdentifier(viewModel.streamPlayer), engineID, "cycle \(cycle) expand")
+            XCTAssertEqual(viewModel.streamPlayer.teardownCount, teardownBaseline, "cycle \(cycle) expand")
+            XCTAssertEqual(viewModel.playbackToken, token, "cycle \(cycle) expand")
+            XCTAssertEqual(viewModel.position, position, accuracy: 0.001, "cycle \(cycle) expand")
+            XCTAssertTrue(viewModel.isPlaying, "cycle \(cycle) expand")
+            #if !canImport(AVKit)
+                XCTAssertEqual(viewModel.streamPlayer.playerObjectID, playerID, "cycle \(cycle) expand")
+            #endif
+        }
+
+        // 다른 영상으로 넘어가면 그때만 지난 플레이어를 정리하고 새 주소를 받습니다.
+        viewModel.goTo(itemID: "videoB")
+        XCTAssertGreaterThan(viewModel.streamPlayer.teardownCount, teardownBaseline)
+        #if !canImport(AVKit)
+            await viewModel.loadCurrentContent()
+            viewModel.streamPlayer.schedulePrepare(
+                url: viewModel.currentStreamURL,
+                viewModel: viewModel,
+                allowsFallback: true
+            )
+            XCTAssertEqual(viewModel.currentItem?.id, "videoB")
+            XCTAssertNotNil(viewModel.streamPlayer.playerObjectID)
+            XCTAssertNotEqual(viewModel.streamPlayer.playerObjectID, playerID)
+        #endif
+    }
+
+    func testSwipeGalleryMovesOnlyToAdjacentNeighborAndNeverWhileMini() {
+        let viewModel = MediaViewModel(actions: streamingActions())
+        let items = galleryItems()
+        viewModel.open(item: items[1], in: items)
+        XCTAssertEqual(viewModel.currentItem?.id, "videoA")
+
+        // 작은 화면으로 내려 둔 동안에는 가로 쓸기로 항목을 바꾸지 않습니다.
+        viewModel.minimize()
+        XCTAssertFalse(viewModel.swipeGallery(.next))
+        XCTAssertFalse(viewModel.swipeGallery(.previous))
+        XCTAssertEqual(viewModel.currentItem?.id, "videoA")
+        viewModel.expand()
+
+        // 사용자가 쓴 방향의 바로 이웃 한 페이지만 옮겨 갑니다.
+        XCTAssertTrue(viewModel.swipeGallery(.previous))
+        XCTAssertEqual(viewModel.currentItem?.id, "photo")
+        XCTAssertFalse(viewModel.swipeGallery(.previous))
+        XCTAssertEqual(viewModel.currentItem?.id, "photo")
+        XCTAssertTrue(viewModel.swipeGallery(.next))
+        XCTAssertEqual(viewModel.currentItem?.id, "videoA")
+        XCTAssertTrue(viewModel.swipeGallery(.next))
+        XCTAssertEqual(viewModel.currentItem?.id, "videoB")
+        XCTAssertTrue(viewModel.swipeGallery(.next))
+        XCTAssertEqual(viewModel.currentItem?.id, "videoC")
+        XCTAssertFalse(viewModel.swipeGallery(.next))
+        XCTAssertEqual(viewModel.currentItem?.id, "videoC")
+    }
+
+    func testSwipeGallerySkipsItemsThatAreNotGalleryPages() {
+        let items = [
+            item(id: "videoA", name: "IMG_9730.MOV"),
+            item(id: "song", name: "노래.mp3"),
+            item(id: "videoB", name: "IMG_9731.MOV"),
+        ]
+        let viewModel = MediaViewModel(actions: streamingActions())
+        viewModel.open(item: items[0], in: items)
+        // 갤러리 페이지가 아닌 오디오 파일을 건너뛰고 다음 동영상으로 옮겨 갑니다.
+        XCTAssertTrue(viewModel.swipeGallery(.next))
+        XCTAssertEqual(viewModel.currentItem?.id, "videoB")
+        XCTAssertTrue(viewModel.swipeGallery(.previous))
+        XCTAssertEqual(viewModel.currentItem?.id, "videoA")
     }
 }
 

@@ -159,6 +159,10 @@ public struct MediaViewerView: View {
                 }
             }
             .task(id: viewModel.currentItem?.id) {
+                // 작은 화면이 떠 있는 동안에는 뷰어가 내용이나 이웃을 불러오지 않습니다.
+                guard !viewModel.isMiniPlayer else {
+                    return
+                }
                 shareURL = nil
                 await viewModel.loadCurrentContent()
                 shareURL = await viewModel.localFileURL()

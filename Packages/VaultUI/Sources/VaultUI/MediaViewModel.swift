@@ -125,6 +125,11 @@ public final class MediaViewModel {
     var qualitiesLoadedItemID: String?
     /// 음악은 뷰어를 닫아도 계속 재생하도록 따로 둡니다.
     public let music: MusicPlayer
+    /// 현재 동영상·오디오를 재생하는 하나뿐인 플레이어 엔진입니다.
+    ///
+    /// 뷰어 화면과 작은 화면이 각자 만들지 않고 이 하나를 함께 씁니다. 화면을 오갈 때
+    /// `AVPlayer`를 새로 만들지 않아 재버퍼링·검은 화면·타임라인 0 초기화가 없습니다.
+    let streamPlayer: MediaStreamPlayer
     /// 진행 중인 사진 앱 저장 작업입니다. 취소할 때 씁니다.
     @ObservationIgnored
     var saveTask: Task<Void, Never>?
@@ -153,6 +158,7 @@ public final class MediaViewModel {
         defaults: UserDefaults? = nil
     ) {
         self.actions = actions
+        streamPlayer = MediaStreamPlayer()
         music = MusicPlayer(actions: actions)
         self.preferences = preferences
         self.resumeStore = resumeStore
@@ -314,7 +320,32 @@ public final class MediaViewModel {
         return true
     }
 
+    /// 갤러리 페이지를 사용자가 손가락으로 가로로 쓸었을 때 부릅니다.
+    ///
+    /// 지금 페이지의 바로 이웃(방향에 맞는 쪽)으로만 옮기고, 작은 화면에서는 아무 일도 하지 않습니다.
+    /// `PhotoGalleryView`는 현재 페이지 하나만 마운트하므로 항목을 바꾸는 길은 이 함수와
+    /// 이전/다음 단추·끝에서 다음 영상 재생뿐입니다.
+    @discardableResult
+    public func swipeGallery(_ direction: GallerySwipeDirection) -> Bool {
+        guard !isMiniPlayer, let currentID = gallery.currentID else {
+            return false
+        }
+        let pageIDs = galleryPageIDs
+        guard let currentIndex = pageIDs.firstIndex(of: currentID) else {
+            return false
+        }
+        let targetIndex = direction == .next ? currentIndex + 1 : currentIndex - 1
+        guard pageIDs.indices.contains(targetIndex) else {
+            return false
+        }
+        goTo(itemID: pageIDs[targetIndex])
+        return true
+    }
+
     /// 페이지 넘김 스크롤 뷰에서 손가락으로 페이지를 쓴 방향을 받아 문을 엽니다.
+    ///
+    /// 1.0.16부터 갤러리는 `TabView(.page)`를 쓰지 않고 `swipeGallery(_:)`로 직접 옮기므로,
+    /// 이 문은 선택 값을 받아들이는 예전 경로와 그 시험을 위해 남겨 둡니다.
     public func armGallerySwipe(_ direction: GallerySwipeDirection, now: Date = Date()) {
         guard !isMiniPlayer, isPhotoOrVideoGallery else {
             return
@@ -356,6 +387,10 @@ public final class MediaViewModel {
     }
 
     private func resetPlaybackState() {
+        // 항목을 바꾸거나 뷰어를 닫으면 이전 영상의 플레이어를 즉시 멈추고 놓습니다.
+        // 같은 항목을 화면만 옮길 때(작은 화면↔뷰어)는 이 함수를 부르지 않으므로
+        // 플레이어가 그대로 이어져 타임라인이 유지됩니다.
+        streamPlayer.teardown()
         isRateBoosted = false
         isChromePinned = false
         isInfoSheetPresented = false

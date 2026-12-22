@@ -16,6 +16,8 @@ public enum GallerySwipeDirection: Equatable, Sendable {
 /// 선택 값을 이웃 페이지로 되돌려 쓰는 일이 있습니다(1.0.14 실기기: 작은 화면으로 내리자
 /// 다른 영상으로 바뀜). 그래서 선택 값 변화를 그대로 믿지 않고, 실제 가로 쓸기가 있었고
 /// 그 방향의 이웃 페이지일 때만 항목 전환으로 받아들입니다(`GallerySwipeGate`).
+/// 1.0.16부터 갤러리는 `TabView(.page)`를 쓰지 않고 현재 페이지 하나만 마운트하며,
+/// 가로 쓸기를 직접 받아 `MediaViewModel.swipeGallery(_:)`로 이웃 페이지에만 옮깁니다.
 public enum GallerySwipeDetector {
     /// 가로 쓸기로 인정하는 최소 이동 거리(페이지 폭 대비 비율)입니다.
     public static let minimumTranslationFraction: Double = 0.2
@@ -23,6 +25,20 @@ public enum GallerySwipeDetector {
     public static let minimumFlingSpeed: Double = 450
     /// 가로 이동이 세로 이동보다 이 배수 이상 커야 페이지 쓸기로 봅니다.
     public static let horizontalDominance: Double = 1.5
+
+    /// 손가락이 움직이기 시작할 때 페이지 넘김 인식기를 시작할 만한 가로 쓸기인지 판정합니다.
+    ///
+    /// 세로 쓸기(동영상 닫기·위쪽 막대 꺼내기)와 확대한 사진 옮기기를 방해하지 않도록
+    /// 가로 이동이 세로 이동보다 큰 경우에만 시작합니다. 최종 페이지 넘김 여부와 방향은
+    /// 손을 뗀 뒤 `direction(translation:velocity:pageWidth:)`로 다시 판정합니다.
+    public static func shouldBegin(
+        translation: ViewerChromeSwipePoint,
+        velocity: ViewerChromeSwipePoint = ViewerChromeSwipePoint(x: 0, y: 0)
+    ) -> Bool {
+        let horizontalDrag = abs(translation.x) >= 6 && abs(translation.x) > abs(translation.y)
+        let horizontalFling = abs(velocity.x) >= 120 && abs(velocity.x) > abs(velocity.y)
+        return horizontalDrag || horizontalFling
+    }
 
     /// 손가락 이동과 속도에서 페이지 넘김 방향을 정합니다. 페이지 쓸기가 아니면 `nil`입니다.
     ///

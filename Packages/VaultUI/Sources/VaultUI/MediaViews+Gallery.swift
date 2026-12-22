@@ -3,25 +3,45 @@ import SwiftUI
 import UIKit
 import VaultCore
 
-/// 사진과 동영상을 함께 넘겨 보는 갤러리입니다.
+/// 사진과 동영상을 넘겨 보는 갤러리입니다.
+///
+/// `TabView(.page)`를 쓰지 않습니다. `TabView(.page)`는 화면이 열리거나 다시 나타날 때
+/// 사용자가 넘기지 않았는데도 선택 값을 첫 페이지나 이웃 페이지로 되돌려 써, 다른 영상이
+/// 한 프레임 번쩍이거나 페이지가 제멋대로 옮겨 다녔습니다(1.0.15 실기기 녹화). 그래서
+/// 이 갤러리는 **지금 항목 한 페이지 만을** 마운트하고, 좌우 쓸기는 `GallerySwipeArea`가
+/// 직접 받아 이웃 항목으로만 옮깁니다. 뷰어를 다시 열어도 `currentID` 페이지만 즉시 그려지고
+/// 이웃 페이지의 `onAppear`·내용 불러오기는 실행되지 않습니다.
 struct PhotoGalleryView: View {
     @Bindable var viewModel: MediaViewModel
     @Environment(\.fallbackVideoPlayer) private var fallbackVideoPlayer
 
-    private var pages: [VaultBrowserItem] {
-        viewModel.items.filter { $0.kind == .image || $0.kind == .video }
-    }
-
     var body: some View {
-        TabView(selection: selection) {
-            ForEach(pages) { item in
+        ZStack {
+            Color.black
+            if !viewModel.isMiniPlayer, let item = currentGalleryItem {
                 page(item)
-                    .tag(item.id)
+                    .id(item.id)
             }
         }
-        .tabViewStyle(.page(indexDisplayMode: .never))
+        .background(
+            GallerySwipeArea(
+                // 작은 화면일 때와 사진을 확대한 동안에는 페이지 넘김을 받지 않습니다.
+                isEnabled: !viewModel.isMiniPlayer && !viewModel.isPhotoZoomed,
+                onSwipe: { direction in
+                    viewModel.swipeGallery(direction)
+                }
+            )
+        )
         .ignoresSafeArea()
         .background(Color.black.ignoresSafeArea())
+    }
+
+    /// 지금 보고 있는 사진·동영상 항목입니다. 다른 종류의 항목은 갤러리 페이지가 아닙니다.
+    private var currentGalleryItem: VaultBrowserItem? {
+        guard let item = viewModel.currentItem, item.kind == .image || item.kind == .video else {
+            return nil
+        }
+        return item
     }
 
     /// 동영상은 준비될 때까지 대표 장면이 보이도록 그 위에 플레이어를 얹습니다.
@@ -33,7 +53,7 @@ struct PhotoGalleryView: View {
                 withAnimation { viewModel.hidesChrome.toggle() }
             }
             .ignoresSafeArea()
-            if item.kind == .video, item.id == viewModel.gallery.currentID {
+            if item.kind == .video {
                 // 옆에 자막 파일이 있거나 시스템 플레이어가 영상 트랙을 그리지 못하는 동영상은
                 // 바깥 자막과 모든 코덱을 읽을 수 있는 VLC 화면으로 엽니다.
                 if fallbackVideoPlayer.handles(item, viewModel: viewModel) || !viewModel.externalSubtitles(for: item).isEmpty {
@@ -45,33 +65,18 @@ struct PhotoGalleryView: View {
                 }
             }
         }
-        .background(PagerSwipeObserver(onSwipe: { direction in
-            viewModel.armGallerySwipe(direction)
-        }))
-    }
-
-    /// `TabView(.page)`의 선택 값입니다.
-    ///
-    /// `TabView`는 화면이 사라지거나 크기가 바뀌는 순간 사용자가 넘기지 않았는데도
-    /// 선택 값을 이웃 페이지로 되돌려 쓸 수 있습니다(작은 화면으로 내릴 때 다른 영상으로
-    /// 바뀌던 원인). 그래서 선택 값 변화를 그대로 받지 않고, 페이지 넘김 스크롤 뷰에서
-    /// 실제 손가락 쓸기가 끝난 방향과 맞는 이웃 페이지일 때만 `gallerySelectionChanged`가 적용합니다.
-    private var selection: Binding<String> {
-        Binding(
-            get: { viewModel.gallery.currentID ?? pages.first?.id ?? "" },
-            set: { newValue in
-                _ = viewModel.gallerySelectionChanged(to: newValue)
-            }
-        )
     }
 }
 
-/// 페이지 넘김 스크롤 뷰에 붙어 실제 손가락 페이지 쓸기를 살펴봅니다.
+/// 갤러리 본문 위에서 손가락 가로 쓸기를 받아 이전·다음 페이지로 넘기는 UIKit 인식기입니다.
 ///
-/// 각 페이지 뒤에 놓여, 자신을 감싼 페이지 넘김 스크롤 뷰를 찾아 그 팬 인식기에 감시자를
-/// 붙입니다. 손가락으로 페이지를 쓴 방향만 알려 주고, 페이지를 넘기지 않습니다.
-private struct PagerSwipeObserver: UIViewRepresentable {
-    /// 페이지 넘김 손가락 쓸기가 끝났을 때 그 방향을 알립니다.
+/// `ZoomingImageScrollView`·`AVPlayerLayer`처럼 UIKit으로 그려지는 본문 위의 손길도 받아야 하므로
+/// 뷰어를 담은 컨테이너 뷰에 팬 인식기를 직접 답니다. 세로 쓸기(동영상 닫기·위쪽 막대 꺼내기)와
+/// 확대한 사진 옮기기는 다른 인식기에 맡기고, 가로로 뚜렷하게 움직인 손길만 페이지 넘김으로 봅니다.
+private struct GallerySwipeArea: UIViewRepresentable {
+    /// 지금 페이지 넘김을 받을지 여부입니다(작은 화면·확대 중에는 끕니다).
+    let isEnabled: Bool
+    /// 페이지 넘김 방향이 정해졌을 때 부릅니다.
     let onSwipe: (GallerySwipeDirection) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -80,56 +85,58 @@ private struct PagerSwipeObserver: UIViewRepresentable {
 
     func makeUIView(context: Context) -> ProbeView {
         let view = ProbeView()
+        view.isUserInteractionEnabled = false
         view.coordinator = context.coordinator
-        context.coordinator.onSwipe = onSwipe
         return view
     }
 
     func updateUIView(_: ProbeView, context: Context) {
+        context.coordinator.isEnabled = isEnabled
         context.coordinator.onSwipe = onSwipe
     }
 
     static func dismantleUIView(_ view: ProbeView, coordinator: Coordinator) {
         view.coordinator = nil
-        coordinator.detach()
+        coordinator.attach(to: nil)
     }
 
     @MainActor
-    final class Coordinator: NSObject {
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var isEnabled = true {
+            didSet {
+                recognizer.isEnabled = isEnabled
+            }
+        }
+
         var onSwipe: ((GallerySwipeDirection) -> Void)?
-        private weak var panRecognizer: UIPanGestureRecognizer?
-        private weak var scrollView: UIScrollView?
 
-        /// 페이지 넘김 스크롤 뷰의 팬 인식기에 이 감시자를 붙입니다.
-        /// 같은 스크롤 뷰면 다시 붙이지 않고, 다른 뷰면 이전 감시를 떼고 새로 붙입니다.
-        func attach(to scrollView: UIScrollView) {
-            guard self.scrollView !== scrollView else {
-                return
-            }
-            detach()
-            self.scrollView = scrollView
-            let pan = scrollView.panGestureRecognizer
-            panRecognizer = pan
-            pan.addTarget(self, action: #selector(handlePan(_:)))
+        private let recognizer = UIPanGestureRecognizer()
+
+        override init() {
+            super.init()
+            recognizer.addTarget(self, action: #selector(didPan))
+            recognizer.maximumNumberOfTouches = 1
+            // 단추 누르기와 손가락을 막지 않습니다.
+            recognizer.cancelsTouchesInView = false
+            recognizer.delegate = self
         }
 
-        /// 붙였던 감시를 뗍니다.
-        func detach() {
-            if let panRecognizer {
-                panRecognizer.removeTarget(self, action: #selector(handlePan(_:)))
-            }
-            panRecognizer = nil
-            scrollView = nil
-        }
-
-        /// 페이지 넘김 손가락 쓸기가 끝났을 때만 방향을 판정해 알립니다.
-        @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
-            guard recognizer.state == .ended else {
+        /// 손길을 받을 뷰어 컨테이너에 인식기를 답니다. `nil`이면 뗍니다.
+        func attach(to container: UIView?) {
+            guard recognizer.view !== container else {
                 return
             }
-            let translation = recognizer.translation(in: recognizer.view)
-            let velocity = recognizer.velocity(in: recognizer.view)
-            let pageWidth = Double(recognizer.view?.bounds.width ?? 0)
+            recognizer.view?.removeGestureRecognizer(recognizer)
+            container?.addGestureRecognizer(recognizer)
+        }
+
+        @objc private func didPan(_ pan: UIPanGestureRecognizer) {
+            guard pan.state == .ended, isEnabled else {
+                return
+            }
+            let translation = pan.translation(in: pan.view)
+            let velocity = pan.velocity(in: pan.view)
+            let pageWidth = Double(pan.view?.bounds.width ?? 0)
             guard let direction = GallerySwipeDetector.direction(
                 translation: ViewerChromeSwipePoint(x: Double(translation.x), y: Double(translation.y)),
                 velocity: ViewerChromeSwipePoint(x: Double(velocity.x), y: Double(velocity.y)),
@@ -139,9 +146,42 @@ private struct PagerSwipeObserver: UIViewRepresentable {
             }
             onSwipe?(direction)
         }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard isEnabled, let pan = gestureRecognizer as? UIPanGestureRecognizer else {
+                return false
+            }
+            let translation = pan.translation(in: nil)
+            let velocity = pan.velocity(in: nil)
+            return GallerySwipeDetector.shouldBegin(
+                translation: ViewerChromeSwipePoint(x: Double(translation.x), y: Double(translation.y)),
+                velocity: ViewerChromeSwipePoint(x: Double(velocity.x), y: Double(velocity.y))
+            )
+        }
+
+        func gestureRecognizer(
+            _: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer
+        ) -> Bool {
+            // 사진 확대 스크롤 뷰·동영상 쓸어 닫기·위쪽 막대 쓸기와 함께 인식합니다.
+            // 세로·확대 동작은 각 인식기의 판정이 맡고, 이 인식기는 가로 페이지 넘김만 합니다.
+            true
+        }
+
+        /// 재생 단추·막대 같은 UIKit 컨트롤 위에서 시작한 손길은 페이지 넘김으로 받지 않습니다.
+        func gestureRecognizer(_: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            var view = touch.view
+            while let current = view {
+                if current is UIControl {
+                    return false
+                }
+                view = current.superview
+            }
+            return true
+        }
     }
 
-    /// 페이지가 담긴 페이지 넘김 스크롤 뷰를 찾아 안전 영역 여백 보정을 끄고 쓸기 감시를 붙입니다.
+    /// 자신이 화면에 붙으면 뷰어 컨테이너를 찾아 인식기를 답니다.
     final class ProbeView: UIView {
         weak var coordinator: Coordinator? {
             didSet {
@@ -154,23 +194,28 @@ private struct PagerSwipeObserver: UIViewRepresentable {
             attachIfPossible()
         }
 
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            attachIfPossible()
+        }
+
+        /// 창 바로 아래의 가장 바깥 조상(이 뷰어를 담은 화면 컨테이너)에 인식기를 답니다.
+        /// 화면에서 빠지면 뗍니다. 창 전체에는 달지 않습니다.
         func attachIfPossible() {
             guard let coordinator else {
                 return
             }
             guard window != nil else {
-                coordinator.detach()
+                coordinator.attach(to: nil)
                 return
             }
-            var ancestor = superview
-            while let view = ancestor, !(view is UIScrollView) {
-                ancestor = view.superview
+            var container: UIView?
+            var current = superview
+            while let view = current, !(view is UIWindow) {
+                container = view
+                current = view.superview
             }
-            guard let scrollView = ancestor as? UIScrollView else {
-                return
-            }
-            scrollView.contentInsetAdjustmentBehavior = .never
-            coordinator.attach(to: scrollView)
+            coordinator.attach(to: container)
         }
     }
 }

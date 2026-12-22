@@ -9,6 +9,8 @@ public struct VaultBrowserRootView: View {
     @State private var trashViewModel: TrashViewModel
     @State private var transferViewModel: TransferViewModel
     @State private var mediaViewModel: MediaViewModel
+    /// 뷰어 화면과 작은 화면이 함께 쓰는 단일 동영상 표면·PiP 호스트입니다.
+    @State private var playbackHost = VideoPlaybackHost()
     @State private var safetyViewModel: SafetyViewModel
     @State private var selectedTab: BrowserTab = .vault
     @State private var showsMusic = false
@@ -140,6 +142,8 @@ public struct VaultBrowserRootView: View {
         .task {
             transferViewModel.startPolling()
         }
+        // 뷰어·작은 화면·전체 화면 전환이 모두 이 환경을 이어 받아 같은 영상 표면 하나를 씁니다.
+        .environment(\.videoPlaybackHost, playbackHost)
     }
 
     private var vaultView: some View {
