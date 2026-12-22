@@ -144,7 +144,7 @@ struct PlaybackOptionsSheet: View {
                     Label("앱을 나가면 PiP로 보기", systemImage: "pip")
                 }
             } footer: {
-                Text("끄면 재생 중에 앱을 나가도 PiP 창이 뜨지 않고 소리만 이어져요. MKV처럼 다른 재생기로 여는 영상은 PiP를 쓸 수 없어요.")
+                Text("끄면 재생 중에 앱을 나가도 PiP 창이 뜨지 않고 소리만 이어져요. 이때는 PiP 단추도 보이지 않아요. MKV처럼 다른 재생기로 여는 영상은 PiP를 쓸 수 없어요.")
             }
             Section {
                 // 동영상을 아래로 쓸어내린 것과 같습니다.

@@ -73,8 +73,9 @@
   `AVPlayerViewController.canStartPictureInPictureAutomaticallyFromInline`에 전합니다. PiP 안전 모드는 없습니다.
 - 1.0.22부터: 앱을 나갈 때 저절로 뜬 PiP 창은 앱으로 돌아오면 닫고 원래 화면에서 잇습니다. PiP 단추로 직접 띄운 창은 그대로 둡니다.
   시스템 플레이어 화면에는 PiP를 끝내는 함수가 없어 `allowsPictureInPicturePlayback`을 잠깐 껐다 켭니다(`PictureInPictureDelegate`).
-- 1.0.23부터: 화면을 채운 영상은 `canStart…FromInline`이 꺼져 있어도 시스템이 PiP를 띄웁니다(1.0.22 아이폰에서 확인). 그래서 설정을 끄면
-  앱을 나가는 순간(`willResignActive`)에만 `allowsPictureInPicturePlayback`을 끄고 돌아오면 켭니다. 이미 떠 있는 창은 건드리지 않습니다.
+- 1.0.24부터: 화면을 채운 영상은 `canStart…FromInline`이 꺼져 있어도 시스템이 PiP를 띄웁니다(1.0.22 아이폰에서 확인). 그래서 설정을 끄면
+  `allowsPictureInPicturePlayback`도 끕니다. 앱 안의 PiP 단추도 함께 사라집니다. 1.0.23처럼 앱을 나가는 순간(`willResignActive`)에만 끄면
+  이미 시작된 PiP가 빈 창으로 남습니다(아이폰에서 확인). 되풀이하지 마세요.
 
 ### 시험
 - `VaultCoreTests/PlaybackSessionCoreTests`
@@ -89,7 +90,7 @@
 - [ ] 앱으로 돌아오면 화면이 검게 남지 않고 재생이 보입니다.
 - [ ] 자동 PiP가 켜진 상태에서 홈으로 나가면 PiP 창이 뜨고 레이어가 끊기지 않습니다.
 - [ ] 재생 설정에서 "앱을 나가면 PiP로 보기"를 끄면 홈으로 나가도 PiP 창이 뜨지 않고 소리만 이어지며,
-      다시 켜면 PiP 창이 뜹니다(1.0.21·1.0.22는 꺼도 떴음, 1.0.23에서 고침, 기기 확인 전).
+      다시 켜면 PiP 창이 뜹니다(1.0.21~1.0.23은 꺼도 떴음, 1.0.24에서 고침, 기기 확인 전).
 - [ ] 저절로 뜬 PiP 창은 앱 아이콘으로 돌아오면 닫히고, 같은 위치에서 재생이 이어집니다. 멈춰 둔 영상은 멈춘 채입니다(1.0.22 아이폰 확인).
 - [ ] PiP 단추로 띄운 창은 앱을 나갔다 돌아와도 그대로 있습니다(1.0.22 아이폰 확인).
 
