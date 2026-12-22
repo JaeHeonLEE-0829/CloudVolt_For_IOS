@@ -30,6 +30,9 @@ public struct MediaViewerView: View {
         Group {
             if let item = viewModel.currentItem {
                 content(for: item)
+                    .sheet(isPresented: $viewModel.isChromePinned) {
+                        PlaybackOptionsSheet(viewModel: viewModel)
+                    }
             } else {
                 ContentUnavailableView {
                     Label("열린 항목 없음", systemImage: "photo.on.rectangle.angled")

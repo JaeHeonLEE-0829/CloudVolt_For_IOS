@@ -40,8 +40,11 @@ struct QualityMenu: View {
 /// 창이 떠 있는 동안(`isChromePinned`)에는 막대와 재생 단추를 숨기지 않습니다.
 ///
 /// 시스템 플레이어와 VLC 플레이어가 같은 설정을 씁니다.
+///
+/// 단추는 시스템 막대와 직접 그린 막대에 하나씩 있으므로 창은 뷰어가 한 번만 띄웁니다(`PlaybackOptionsSheet`).
+/// 단추마다 창을 달면 둘이 같은 상태로 띄우려다 열린 창이 저절로 닫혔습니다(1.0.18, 기기에서 확인).
 struct PlaybackOptionsMenu: View {
-    @Bindable var viewModel: MediaViewModel
+    let viewModel: MediaViewModel
 
     var body: some View {
         Button {
@@ -50,11 +53,17 @@ struct PlaybackOptionsMenu: View {
             Label("재생 설정", systemImage: "slider.horizontal.3")
         }
         .accessibilityLabel("재생 설정")
-        .sheet(isPresented: $viewModel.isChromePinned) {
-            options
-                .presentationDetents(detents)
-                .presentationDragIndicator(.visible)
-        }
+    }
+}
+
+/// `PlaybackOptionsMenu`를 누르면 뷰어 아래에서 올라오는 재생 설정 창입니다.
+struct PlaybackOptionsSheet: View {
+    @Bindable var viewModel: MediaViewModel
+
+    var body: some View {
+        options
+            .presentationDetents(detents)
+            .presentationDragIndicator(.visible)
     }
 
     private var detents: Set<PresentationDetent> {
