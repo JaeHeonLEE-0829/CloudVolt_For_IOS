@@ -205,6 +205,7 @@ final class VLCVideoEngine {
     /// 플레이어의 지금 값을 읽어 뷰 모델에 반영합니다.
     func tick(viewModel: MediaViewModel) {
         guard let player else {
+            viewModel.setBuffering(false)
             return
         }
         let duration = player.media.map { Self.seconds($0.length) } ?? 0
@@ -220,7 +221,8 @@ final class VLCVideoEngine {
             time: Self.seconds(player.time),
             duration: duration
         )
-        switch tracker.event(for: sample, now: ProcessInfo.processInfo.systemUptime) {
+        let now = ProcessInfo.processInfo.systemUptime
+        switch tracker.event(for: sample, now: now) {
         case .none:
             break
         case .started:
@@ -235,6 +237,7 @@ final class VLCVideoEngine {
             viewModel.reportPlaybackFailure(errorDomain: "VLCMediaPlayer", errorCode: 1)
             return
         }
+        viewModel.setBuffering(tracker.isBuffering(time: sample.time, isPlaying: viewModel.isPlaying, now: now))
         refreshTracks(of: player)
         applySavedChoices(to: player)
         let size = player.videoSize

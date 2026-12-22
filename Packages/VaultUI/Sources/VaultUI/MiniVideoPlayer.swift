@@ -37,6 +37,12 @@ struct MiniVideoPlayer: View {
             } else {
                 VideoPlayerView(viewModel: viewModel, allowsFallback: fallbackVideoPlayer.isAvailable, isMini: true)
             }
+            if viewModel.isWaitingForContent {
+                ProgressView()
+                    .tint(.white)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityLabel("불러오는 중")
+            }
             // 플레이어 대신 손길을 받아, 누르면 키우고 끌면 옮깁니다.
             Color.clear
                 .contentShape(Rectangle())

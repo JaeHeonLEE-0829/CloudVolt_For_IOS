@@ -1,5 +1,6 @@
 import AVFoundation
 import AVKit
+import Combine
 import SwiftUI
 import UIKit
 import VaultCore
@@ -24,6 +25,8 @@ final class MediaStreamPlayer {
     private var timeObserver: Any?
     @ObservationIgnored
     private var rateObserver: (any NSObjectProtocol)?
+    @ObservationIgnored
+    private var bufferingObserver: AnyCancellable?
     @ObservationIgnored
     private var failureObserver: (any NSObjectProtocol)?
     @ObservationIgnored
@@ -85,12 +88,17 @@ final class MediaStreamPlayer {
         openedURL = url
         boundViewModel = viewModel
         viewModel.startPlaybackOnce()
+        viewModel.setBuffering(true)
         let currentGeneration = generation
         prepareTask = Task { [weak self, weak viewModel] in
             guard let self, let viewModel else {
                 return
             }
             await prepare(url: url, viewModel: viewModel, allowsFallback: allowsFallback, generation: currentGeneration)
+            // 열지 못했거나 대체 재생기로 넘겼으면 더 기다리지 않습니다.
+            if currentGeneration == generation, bufferingObserver == nil {
+                viewModel.setBuffering(false)
+            }
         }
     }
 
@@ -130,6 +138,7 @@ final class MediaStreamPlayer {
             newPlayer.play()
             newPlayer.rate = Float(viewModel.effectiveRate)
         }
+        observeBuffering(newPlayer)
     }
 
     private func observe(_ newPlayer: AVPlayer, generation currentGeneration: Int) {
@@ -263,6 +272,7 @@ final class MediaStreamPlayer {
             NotificationCenter.default.removeObserver(failureObserver)
         }
         failureObserver = nil
+        bufferingObserver = nil
         stallTask?.cancel()
         stallTask = nil
         player?.pause()
@@ -344,6 +354,15 @@ private extension MediaStreamPlayer {
 
 /// 재생 도중 스트림이 끊겼을 때의 처리입니다.
 private extension MediaStreamPlayer {
+    /// 데이터를 기다리느라 멈춘 동안을 화면에 알립니다.
+    func observeBuffering(_ newPlayer: AVPlayer) {
+        bufferingObserver = newPlayer.publisher(for: \.timeControlStatus)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] status in
+                self?.boundViewModel?.setBuffering(status == .waitingToPlayAtSpecifiedRate)
+            }
+    }
+
     /// 시스템이 알리는 실패와, 알리지 않고 멈춰만 있는 경우를 함께 봅니다.
     func watchForBreaks(_ newPlayer: AVPlayer, generation currentGeneration: Int) {
         failureObserver = NotificationCenter.default.addObserver(

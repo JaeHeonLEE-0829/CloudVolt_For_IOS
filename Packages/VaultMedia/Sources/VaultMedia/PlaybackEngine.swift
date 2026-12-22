@@ -60,6 +60,8 @@ public struct FallbackPlaybackTracker: Sendable {
     static let unknownDurationGrace: TimeInterval = 2
     /// 시크 직후에는 플레이어가 잠시 이전 위치를 알려 줍니다.
     static let seekSettleTime: TimeInterval = 1
+    /// 위치가 이만큼(초) 그대로면 버퍼링으로 봅니다. 0.5초마다 읽으므로 한 번 같은 값은 넘깁니다.
+    static let bufferingDelay: TimeInterval = 0.9
 
     private var hasStarted = false
     /// 움짤처럼 짧은 파일은 "시작"으로 치기 전에 끝날 수 있습니다.
@@ -68,12 +70,24 @@ public struct FallbackPlaybackTracker: Sendable {
     /// 마지막으로 알려 준(또는 옮겨 간) 위치와 그때의 길이입니다.
     private var lastTime: TimeInterval = 0
     private var lastDuration: TimeInterval = 0
+    /// 위치가 마지막으로 움직인 때와 그 위치입니다.
+    private var movedAt: TimeInterval = 0
+    private var movedTime: TimeInterval = 0
 
     public init() {}
 
     public mutating func noteSeek(to time: TimeInterval, now: TimeInterval) {
         lastTime = time
         ignoresTimeUntil = now + Self.seekSettleTime
+    }
+
+    /// 영상을 여는 중이거나, 재생 중인데 위치가 움직이지 않는지 여부입니다. VLC의 버퍼링 상태는 재생 중에도 켜져 있어 믿지 않습니다.
+    public mutating func isBuffering(time: TimeInterval, isPlaying: Bool, now: TimeInterval) -> Bool {
+        if !isPlaying || time != movedTime {
+            movedTime = time
+            movedAt = now
+        }
+        return !hasProgressed || now - movedAt >= Self.bufferingDelay
     }
 
     /// VLC는 스트림이 끊겨도 오류 없이 "끝남"으로 알려 줍니다. 끝이 아직 멀면 끊긴 것으로 봅니다.

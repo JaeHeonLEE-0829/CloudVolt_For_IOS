@@ -249,6 +249,8 @@ struct ZoomablePhotoView: View {
                 .multilineTextAlignment(.center)
         }
         .padding(24)
+        // 아이콘 밖의 빈 곳을 눌러도 숨은 위쪽 막대가 나오게 합니다.
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
         .onTapGesture(perform: onTap)
     }

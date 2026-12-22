@@ -61,6 +61,23 @@ final class FallbackPlaybackTrackerTests: XCTestCase {
         XCTAssertEqual(tracker.event(for: active(60), now: 11), .advanced(to: 60))
     }
 
+    func testBufferingUntilFirstFrameAndWhileTimeStandsStill() {
+        var tracker = FallbackPlaybackTracker()
+        func isBuffering(at time: TimeInterval, isPlaying: Bool = true, now: TimeInterval) -> Bool {
+            _ = tracker.event(for: active(time), now: now)
+            return tracker.isBuffering(time: time, isPlaying: isPlaying, now: now)
+        }
+        XCTAssertTrue(isBuffering(at: 0, now: 0))
+        XCTAssertFalse(isBuffering(at: 0.4, now: 0.5))
+        // 한 번 같은 값은 넘기고, 계속 멈춰 있으면 버퍼링입니다.
+        XCTAssertFalse(isBuffering(at: 0.4, now: 1))
+        XCTAssertTrue(isBuffering(at: 0.4, now: 1.5))
+        XCTAssertFalse(isBuffering(at: 0.8, now: 2))
+        // 사용자가 멈춘 것은 버퍼링이 아닙니다.
+        XCTAssertFalse(isBuffering(at: 0.8, isPlaying: false, now: 5))
+        XCTAssertFalse(isBuffering(at: 0.8, now: 5.5))
+    }
+
     func testShortClipEndingBeforeStartIsNotFailure() {
         var tracker = FallbackPlaybackTracker()
         XCTAssertEqual(tracker.event(for: active(0.8, of: 0), now: 0), .none)

@@ -298,7 +298,7 @@ extension MediaViewerView {
 
     /// 화면 위쪽의 진행 안내 문구입니다. 사진 앱 저장은 진행률·취소 단추가 따로 있어 빼 둡니다.
     var progressMessage: String? {
-        if viewModel.isLoading {
+        if viewModel.isWaitingForContent {
             "불러오는 중…"
         } else if viewModel.isPreparingShare {
             "공유할 파일을 준비하는 중… \(Int(viewModel.shareProgress * 100))%"
@@ -314,10 +314,7 @@ extension MediaViewerView {
             saveProgressBanner
                 .padding(.top, progressTopPadding)
         } else if let progressMessage {
-            ProgressView(progressMessage)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(.regularMaterial, in: Capsule())
+            LoadingBadge(message: progressMessage)
                 .padding(.top, progressTopPadding)
         }
     }
@@ -451,6 +448,26 @@ struct ViewerNoticeAlerts: ViewModifier {
                 Button("확인", role: .cancel) {}
             } message: {
                 Text("저장 위치: \(downloadLocation)\n전송 탭에서 진행 상황을 보고 폴더를 열 수 있어요.")
+            }
+    }
+}
+
+/// "불러오는 중…"처럼 기다림을 알리는 안내입니다. 금방 끝나는 일에는 깜빡이지 않도록 조금 늦게 나타납니다.
+private struct LoadingBadge: View {
+    let message: String
+
+    @State private var isShown = false
+
+    var body: some View {
+        ProgressView(message)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(.regularMaterial, in: Capsule())
+            .opacity(isShown ? 1 : 0)
+            .allowsHitTesting(false)
+            .task {
+                try? await Task.sleep(for: .milliseconds(300))
+                isShown = true
             }
     }
 }

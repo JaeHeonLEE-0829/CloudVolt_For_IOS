@@ -33,6 +33,7 @@ struct BrowserContentView: View {
     static let topAnchorID = "browser-top"
 
     @State var searchText = ""
+    @State private var isSearching = false
     @State var newFolderName = ""
     @State var showsCreateFolder = false
     @State var inspectorRequest: BrowserInspectorRequest?
@@ -97,6 +98,8 @@ struct BrowserContentView: View {
         .onChange(of: viewModel.currentPath) {
             kindFilter = nil
             searchText = ""
+            // 찾은 폴더를 열면 키보드가 새 목록을 가리지 않게 내립니다.
+            isSearching = false
         }
         .task(id: viewModel.currentPath) {
             viewModel.cancelThumbnailPrefetches()
@@ -104,6 +107,7 @@ struct BrowserContentView: View {
         }
         .searchable(
             text: $searchText,
+            isPresented: $isSearching,
             placement: .navigationBarDrawer(displayMode: .automatic),
             prompt: "현재 폴더에서 찾기"
         )

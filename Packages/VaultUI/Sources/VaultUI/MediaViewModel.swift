@@ -56,6 +56,10 @@ public final class MediaViewModel {
     public internal(set) var errorMessage: String?
     /// 현재 항목 내용을 불러오는 중인지 여부입니다.
     public private(set) var isLoading = false
+    /// 재생기가 영상을 여는 중이거나 이어 볼 데이터를 기다리는 중인지 여부입니다. 재생기가 `setBuffering`으로 알립니다.
+    public private(set) var isBuffering = false
+    /// 원본을 받는 중인 사진·움짤의 항목 ID입니다.
+    private var originalLoadingItemID: String?
     /// 사진 앱에 저장하는 중인지 여부입니다. 큰 동영상은 몇 분이 걸릴 수 있습니다.
     public internal(set) var isSavingToPhotos = false
     /// 저장 취소를 눌러 받던 조각이 끝나기를 기다리는 중인지 여부입니다. 몇 초 걸릴 수 있습니다.
@@ -333,6 +337,7 @@ public final class MediaViewModel {
             hidesChrome = false
         }
         isPlaying = false
+        isBuffering = false
         position = 0
         duration = 0
         textContent = nil
@@ -445,7 +450,28 @@ public final class MediaViewModel {
 
     /// 사진 원본을 불러옵니다. 실패하면 이미 보이는 미리보기를 그대로 둡니다.
     func originalImageData(for item: VaultBrowserItem) async -> Data? {
-        try? await actions.originalImageData?(item)
+        originalLoadingItemID = item.id
+        defer {
+            if originalLoadingItemID == item.id {
+                originalLoadingItemID = nil
+            }
+        }
+        return try? await actions.originalImageData?(item)
+    }
+
+    /// 화면에 "불러오는 중"을 띄울지 여부입니다. 주소 받기, 영상 열기·버퍼링, 움짤 원본 받기를 모두 봅니다.
+    public var isWaitingForContent: Bool {
+        guard let currentItem else {
+            return false
+        }
+        return isLoading || (isPlayable && isBuffering) || originalLoadingItemID == currentItem.id
+    }
+
+    /// 재생기가 데이터를 기다리는지 알립니다. 자주 불리므로 바뀔 때만 화면을 다시 그리게 합니다.
+    public func setBuffering(_ isBuffering: Bool) {
+        if self.isBuffering != isBuffering {
+            self.isBuffering = isBuffering
+        }
     }
 
     /// 공유 시트와 QuickLook에 쓸 로컬 파일 URL을 불러옵니다.
@@ -644,6 +670,7 @@ public final class MediaViewModel {
             return
         }
         isPlaying = false
+        isBuffering = false
         errorMessage = "이 파일을 재생하지 못했어요. 형식이 지원되지 않거나 연결이 끊겼을 수 있어요."
         actions.playbackDidFail(item, errorDomain, errorCode)
     }
