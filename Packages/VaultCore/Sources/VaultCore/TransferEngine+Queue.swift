@@ -92,9 +92,13 @@ public extension TransferEngine {
         )
     }
 
+    /// 지금 상태가 저장될 때까지 기다립니다.
     internal func persist() async {
         enqueueSave()
-        await saveChain?.value
+        let revision = saveRevision
+        while savedRevision < revision, let saveChain {
+            await saveChain.value
+        }
     }
 
     internal func persistSoon() {
@@ -106,11 +110,40 @@ public extension TransferEngine {
             return
         }
         refreshBatchStates()
-        let snapshot = makeSnapshot()
+        saveRevision += 1
+        let revision = saveRevision
         let previous = saveChain
-        saveChain = Task {
+        saveChain = Task { [self] in
             await previous?.value
-            try? await store.save(snapshot)
+            // 기다리는 사이 새 저장이 예약됐으면 그쪽에서 한 번만 씁니다.
+            guard revision == saveRevision else {
+                return
+            }
+            try? await store.save(makeStoredSnapshot())
+            savedRevision = revision
         }
+    }
+
+    /// 전체나 묶음을 멈추며 함께 멈춘 항목은 `waiting`으로 저장합니다.
+    /// `paused`로 남기면 앱을 다시 연 뒤 "모두 재개"가 되살릴 항목을 알 수 없습니다.
+    private func makeStoredSnapshot() -> TransferQueueSnapshot {
+        var snapshot = makeSnapshot()
+        guard !autoPausedItemIDs.isEmpty else {
+            return snapshot
+        }
+        for batchIndex in snapshot.batches.indices {
+            // 전체와 묶음을 모두 멈췄으면 묶음 쪽 멈춤이 남도록 그대로 둡니다.
+            if isPaused, pausedBatchIDs.contains(snapshot.batches[batchIndex].id) {
+                continue
+            }
+            snapshot.batches[batchIndex].items = snapshot.batches[batchIndex].items.map { item in
+                var item = item
+                if item.state == .paused, autoPausedItemIDs.contains(item.id) {
+                    item.state = .waiting
+                }
+                return item
+            }
+        }
+        return snapshot
     }
 }

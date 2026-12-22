@@ -95,6 +95,18 @@ public final class MediaViewModel {
     /// 이 항목의 사본 목록을 이미 찾았는지 기억하는 항목 ID입니다.
     @ObservationIgnored
     var qualitiesLoadedItemID: String?
+    /// 뷰어와 작은 화면이 함께 쓰는 하나뿐인 시스템 플레이어입니다.
+    @ObservationIgnored
+    let streamPlayer = MediaStreamPlayer()
+    /// 손가락으로 페이지를 넘기는 중인지 지켜봅니다.
+    @ObservationIgnored
+    let pagerSwipes = PagerSwipeMonitor()
+    /// 열자마자 한 번 저절로 재생한 항목입니다. 화면이나 화질을 바꿀 때 멈춘 영상을 다시 틀지 않는 데 씁니다.
+    @ObservationIgnored
+    private var autoPlayedItemID: String?
+    /// 작은 화면으로 내린 뷰어가 아직 닫히는 중인지 여부입니다.
+    @ObservationIgnored
+    private var isViewerClosing = false
     /// 음악은 뷰어를 닫아도 계속 재생하도록 따로 둡니다.
     public let music: MusicPlayer
     /// 끝났을 때 할 일과 화면 크기를 기억해 둘 곳입니다. 없으면 기억하지 않습니다.
@@ -251,10 +263,36 @@ public final class MediaViewModel {
         restoreResumePosition()
     }
 
+    /// 갤러리의 `TabView`가 알려 온 선택입니다. 손가락으로 이웃 장으로 넘겼을 때만 옮깁니다.
+    ///
+    /// 뷰어가 닫히거나 열리거나 크기가 바뀔 때 `TabView`가 손댄 적 없는 이웃 장을 고르는 일이 있습니다.
+    /// 옮겼으면 `true`입니다.
+    @discardableResult
+    func pagerDidSelect(itemID: String, isUserSwipe: Bool) -> Bool {
+        let pages = items.filter { $0.kind == .image || $0.kind == .video }.map(\.id)
+        guard isUserSwipe, !isMiniPlayer, !isViewerClosing,
+              let current = pages.firstIndex(where: { $0 == gallery.currentID }),
+              let target = pages.firstIndex(of: itemID), abs(target - current) == 1
+        else {
+            return false
+        }
+        goTo(itemID: itemID)
+        return true
+    }
+
+    /// 뷰어 화면이 다 닫힌 뒤 부릅니다. 작은 화면으로 내린 것이면 재생을 남기고, 아니면 상태를 비웁니다.
+    public func viewerDidDismiss() {
+        isViewerClosing = false
+        if !isMiniPlayer {
+            close()
+        }
+    }
+
     /// 뷰어를 닫고 상태를 비웁니다. 이어보기 위치는 먼저 저장합니다.
     public func close() {
         saveResume()
         isMiniPlayer = false
+        isViewerClosing = false
         items = []
         gallery = GalleryNavigationState(itemIDs: [])
         resetPlaybackState()
@@ -272,6 +310,10 @@ public final class MediaViewModel {
     }
 
     private func resetPlaybackState() {
+        // 이전 플레이어의 늦은 시간 알림이 새 항목의 위치를 덮어쓰지 않도록 화면 갱신을 기다리지 않고 바로 정리합니다.
+        streamPlayer.teardown()
+        pagerSwipes.reset()
+        autoPlayedItemID = nil
         isRateBoosted = false
         isChromePinned = false
         isInfoSheetPresented = false
@@ -309,8 +351,11 @@ public final class MediaViewModel {
     // MARK: - 내용 불러오기
 
     /// 현재 항목 종류에 맞는 내용을 액션 경계로 불러옵니다.
-    public func loadCurrentContent() async {
-        guard let item = currentItem else {
+    ///
+    /// `reopensStream`이 `false`면 이미 연 동영상 주소를 그대로 둡니다. 주소를 다시 받으면
+    /// 재생 중인 서버가 닫혀, 작은 화면에서 돌아올 때 영상이 끊깁니다.
+    public func loadCurrentContent(reopensStream: Bool = true) async {
+        guard let item = currentItem, reopensStream || currentStreamURL == nil else {
             return
         }
         isLoading = true
@@ -444,13 +489,14 @@ public final class MediaViewModel {
             saveResume()
             isChromePinned = false
             isMiniPlayer = true
+            isViewerClosing = true
         }
         closeRequestCount += 1
     }
 
-    /// 작은 화면을 다시 뷰어로 키웁니다.
+    /// 작은 화면을 다시 뷰어로 키웁니다. 이전 뷰어가 다 닫히기 전에는 새로 열 수 없어 받지 않습니다.
     public func expand() {
-        guard isMiniPlayer else {
+        guard isMiniPlayer, !isViewerClosing else {
             return
         }
         isMiniPlayer = false
@@ -477,6 +523,28 @@ public final class MediaViewModel {
                 position = 0
             }
             isPlaying = true
+        }
+    }
+
+    /// 연 항목을 한 번만 저절로 재생합니다. 플레이어가 준비를 시작할 때 부릅니다.
+    public func startPlaybackOnce() {
+        guard let itemID = currentItem?.id, autoPlayedItemID != itemID else {
+            return
+        }
+        autoPlayedItemID = itemID
+        if !isPlaying {
+            togglePlay()
+        }
+    }
+
+    /// 시스템 재생 단추나 PiP 창에서 멈추거나 다시 재생한 것을 반영합니다.
+    func syncPlaying(_ playing: Bool) {
+        guard isPlayable, isPlaying != playing else {
+            return
+        }
+        isPlaying = playing
+        if !playing {
+            saveResume()
         }
     }
 
@@ -526,12 +594,14 @@ public final class MediaViewModel {
     }
 
     /// 끝까지 재생했을 때 설정에 따라 멈추거나, 되풀이하거나, 폴더의 다음 동영상으로 넘어갑니다.
+    ///
+    /// 작은 화면이나 PiP로 보는 동안에는 보던 영상이 바뀌지 않도록 다음 동영상으로 넘어가지 않고 멈춥니다.
     private func playbackDidEnd() {
         let behavior = currentItem?.kind == .video ? preferences.endBehavior : .stop
         let nextVideoID = items.dropFirst(gallery.index + 1).first { $0.kind == .video }?.id
         if behavior == .repeatOne {
             seek(to: 0)
-        } else if behavior == .playNext, let nextVideoID {
+        } else if behavior == .playNext, let nextVideoID, !isMiniPlayer, !streamPlayer.isPictureInPictureActive {
             goTo(itemID: nextVideoID)
         } else {
             isPlaying = false

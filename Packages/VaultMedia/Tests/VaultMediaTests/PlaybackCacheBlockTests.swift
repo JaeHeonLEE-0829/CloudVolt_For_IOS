@@ -118,6 +118,39 @@ final class PlaybackCacheBlockTests: XCTestCase {
         XCTAssertEqual(kept2, Data(repeating: 3, count: 100))
     }
 
+    /// 다시 찾지 않은 블록도 다음 실행의 첫 저장 때 만료 기준으로 지워집니다.
+    func testExpiredBlocksArePrunedOnNextLaunch() async throws {
+        let settings = PlaybackCacheSettings(capacity: .gigabytes10, expiry: .day)
+        try await makeStore(settings: settings).storeBlock(
+            data: Data(repeating: 1, count: 100), itemID: "old", blockIndex: 0, now: t0
+        )
+        let relaunched = makeStore(settings: settings)
+        try await relaunched.storeBlock(
+            data: Data(repeating: 2, count: 50), itemID: "new", blockIndex: 0,
+            now: t0.addingTimeInterval(2 * 86_400)
+        )
+        let used = try await relaunched.usedByteCount()
+        XCTAssertEqual(used, 50)
+    }
+
+    /// 상한이 찬 뒤 블록마다 폴더 전체를 훑지 않도록 5%쯤 여유를 두고 지웁니다.
+    func testFullCacheEvictsWithHeadroom() async throws {
+        let mib = 1_024 * 1_024
+        let store = makeStore(capacityByteCountOverride: Int64(20 * mib))
+        for index in 0 ..< 21 {
+            try await store.storeBlock(
+                data: Data(repeating: 1, count: mib), itemID: "a", blockIndex: index,
+                now: t0.addingTimeInterval(Double(index))
+            )
+        }
+        let used = try await store.usedByteCount()
+        XCTAssertEqual(used, Int64(19 * mib))
+        let newest = await store.cachedBlock(
+            itemID: "a", blockIndex: 20, now: t0.addingTimeInterval(21)
+        )
+        XCTAssertNotNil(newest)
+    }
+
     func testBlockTooLargeForCapacityIsNotStored() async throws {
         let store = makeStore(capacityByteCountOverride: 10)
         do {

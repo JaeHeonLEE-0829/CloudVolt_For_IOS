@@ -110,8 +110,9 @@ public extension TransferViewModel {
         direction: TransferDirection,
         megabytesPerSecond: Double?
     ) async {
-        if let megabytesPerSecond, !(megabytesPerSecond > 0) {
-            errorMessage = "속도 제한은 0보다 큰 숫자로 입력해 주세요."
+        // 1바이트가 안 되면 "제한 없음"이 되고, 너무 크면 정수로 바꾸다 앱이 꺼집니다.
+        if let megabytesPerSecond, !(megabytesPerSecond * 1_048_576 >= 1 && megabytesPerSecond <= 1_000_000) {
+            errorMessage = "속도 제한은 0보다 크고 1,000,000 이하인 숫자로 입력해 주세요."
             return
         }
         errorMessage = nil

@@ -104,6 +104,11 @@ final class MediaViewModelPlaybackTests: XCTestCase {
         XCTAssertEqual(viewModel.closeRequestCount, 1)
         XCTAssertEqual(viewModel.currentItem?.id, "a")
 
+        // 이전 뷰어가 다 닫히기 전에는 새로 열 수 없어 받지 않습니다.
+        viewModel.expand()
+        XCTAssertTrue(viewModel.isMiniPlayer)
+        viewModel.viewerDidDismiss()
+        XCTAssertEqual(viewModel.currentItem?.id, "a")
         viewModel.expand()
         XCTAssertFalse(viewModel.isMiniPlayer)
         XCTAssertEqual(viewModel.expandRequestCount, 1)

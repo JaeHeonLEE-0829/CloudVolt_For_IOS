@@ -33,6 +33,9 @@ public actor TransferEngine {
     var batchConditions: [String: TransferBatchState] = [:]
     var etaEstimator = TransferETAEstimator()
     var saveChain: Task<Void, Never>?
+    /// 마지막으로 예약한 저장과 끝난 저장의 번호입니다.
+    var saveRevision = 0
+    var savedRevision = 0
     var lastProgressPersist: Date?
 
     let uploadGate: TransferRateLimitGate

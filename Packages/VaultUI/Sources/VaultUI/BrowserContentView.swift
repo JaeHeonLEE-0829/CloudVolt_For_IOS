@@ -151,12 +151,7 @@ struct BrowserContentView: View {
                 mediaViewModel.music.pause()
             }
         }
-        .fullScreenCover(isPresented: $showsMediaViewer, onDismiss: {
-            // 작은 화면으로 내린 것이면 재생 상태를 남깁니다.
-            if !mediaViewModel.isMiniPlayer {
-                mediaViewModel.close()
-            }
-        }, content: {
+        .fullScreenCover(isPresented: $showsMediaViewer, onDismiss: { mediaViewModel.viewerDidDismiss() }, content: {
             NavigationStack {
                 MediaViewerView(viewModel: mediaViewModel) {
                     showsMediaViewer = false
@@ -200,7 +195,7 @@ struct BrowserContentView: View {
                 viewModel.cancelPendingDelete()
             }
         } message: {
-            Text("휴지통으로 옮겨요. 잠시 동안은 실행 취소할 수 있어요.")
+            Text("휴지통으로 옮겨요. \(viewModel.deleteUndoDuration.koreanTitle) 안에는 실행 취소할 수 있어요.")
         }
         .alert("문제가 생겼어요", isPresented: errorPresented) {
             Button("확인") { viewModel.dismissError() }

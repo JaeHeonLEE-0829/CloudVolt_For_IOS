@@ -1,4 +1,5 @@
 import CryptoKit
+import DriveClient
 import Foundation
 import VaultCore
 
@@ -196,11 +197,21 @@ actor AppThumbnailCache {
             }
             return data
         } catch {
-            // 화면에서 사라져 취소된 요청은 실패로 치지 않습니다.
-            if !Task.isCancelled {
+            // 화면에서 사라져 취소됐거나 연결이 끊긴 것은 파일 탓이 아니므로 실패로 치지 않습니다.
+            if !Task.isCancelled, !Self.isConnectionProblem(error) {
                 failedAt[key] = Date()
             }
             throw error
+        }
+    }
+
+    /// 연결이 돌아오면 바로 다시 만들 수 있는 오류인지 여부입니다.
+    private static func isConnectionProblem(_ error: Error) -> Bool {
+        switch error as? DriveError {
+        case .networkUnavailable?, .connectionInterrupted?, .transportFailed?:
+            true
+        default:
+            false
         }
     }
 
@@ -211,6 +222,9 @@ actor AppThumbnailCache {
 
     /// 메모리와 디스크의 썸네일을 모두 지웁니다(로그아웃 시).
     func removeAll() {
+        // 만들던 것이 지운 뒤에 다시 저장되지 않게 멈춥니다.
+        inFlight.values.forEach { $0.task.cancel() }
+        inFlight.removeAll()
         memory.removeAllObjects()
         failedAt.removeAll()
         try? FileManager.default.removeItem(at: directory)

@@ -65,6 +65,15 @@ extension SafetyView {
             } label: {
                 Label("알림 자동 닫힘", systemImage: "bell.badge")
             }
+            if let browserViewModel {
+                Picker(selection: deleteUndoBinding(browserViewModel)) {
+                    ForEach(DeleteUndoDuration.allCases, id: \.self) { duration in
+                        Text(duration.koreanTitle).tag(duration)
+                    }
+                } label: {
+                    Label("지운 뒤 되돌릴 수 있는 시간", systemImage: "arrow.uturn.backward")
+                }
+            }
         }
     }
 
@@ -92,6 +101,13 @@ extension SafetyView {
             set: { newValue in
                 Task { await viewModel.setNoteAutoHideSeconds(newValue) }
             }
+        )
+    }
+
+    func deleteUndoBinding(_ browserViewModel: BrowserViewModel) -> Binding<DeleteUndoDuration> {
+        Binding(
+            get: { browserViewModel.deleteUndoDuration },
+            set: { browserViewModel.deleteUndoDuration = $0 }
         )
     }
 

@@ -76,6 +76,15 @@ public extension BrowserViewModel {
         selection = BrowserSelection()
         history = BrowserNavigationHistory()
         errorMessage = nil
+        // 이전 계정의 삭제·이동이 다음 계정에서 이어지거나 파일 이름이 배너에 남지 않게 합니다.
+        expiryTask?.cancel()
+        expiryTask = nil
+        pendingDeletions = PendingDeletionManager()
+        deleteConfirmationItems = []
+        pendingMoveConflict = nil
+        moveJob = nil
+        downloadRecords = [:]
+        downloadNotice = nil
         integrity?.reset()
     }
 
@@ -229,25 +238,58 @@ public extension BrowserViewModel {
     func processExpiredDeletions() async {
         let expired = pendingDeletions.collectExpired(now: clock.now())
         for deletion in expired {
+            // Drive가 답할 때까지 지운 항목이 목록에 다시 나타나지 않게 먼저 뺍니다.
+            let removed = removeSubtrees(of: deletion.items)
             do {
                 try await actions.trash(deletion.items)
-                let ids = Set(deletion.items.map(\.id))
-                allItems.removeAll { ids.contains($0.id) }
+                removeSubtrees(of: deletion.items)
             } catch {
+                // 그사이 로그아웃해 목록을 비웠으면 이전 계정의 항목을 되살리지 않습니다.
+                if !actions.isLiveDataSource || !allItems.isEmpty {
+                    let existingIDs = Set(allItems.map(\.id))
+                    allItems.append(contentsOf: removed.filter { !existingIDs.contains($0.id) })
+                }
                 presentError(error)
+                // 여러 개 중 일부만 옮겨졌을 수 있어 실제 목록에 맞춥니다.
+                if actions.isLiveDataSource {
+                    await refreshItems()
+                }
             }
         }
     }
 
+    /// 항목과, 폴더면 그 안의 항목까지 목록에서 뺍니다. 뺀 항목을 돌려줍니다.
+    @discardableResult
+    private func removeSubtrees(of items: [VaultBrowserItem]) -> [VaultBrowserItem] {
+        let ids = Set(items.map(\.id))
+        let prefixes = items.filter(\.isDirectory).map { $0.path + "/" }
+        let removed = allItems.filter { item in
+            ids.contains(item.id) || prefixes.contains { item.path.hasPrefix($0) }
+        }
+        let removedIDs = Set(removed.map(\.id))
+        allItems.removeAll { removedIDs.contains($0.id) }
+        return removed
+    }
+
+    /// 가장 먼저 끝나는 유예에 맞춰 실제 삭제를 예약합니다.
     func scheduleExpiryCheck() {
         expiryTask?.cancel()
-        let seconds = deleteUndoDuration.seconds
+        expiryTask = nil
+        let now = clock.now()
+        guard let seconds = pendingDeletions.pending.map({ $0.remainingSeconds(now: now) }).min() else {
+            return
+        }
         expiryTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
-            guard !Task.isCancelled else {
+            guard !Task.isCancelled, let self else {
                 return
             }
-            await self?.processExpiredDeletions()
+            // 여기서부터는 새 삭제 요청이 와도 보내던 요청이 취소되지 않아야 합니다.
+            expiryTask = nil
+            await processExpiredDeletions()
+            if expiryTask == nil {
+                scheduleExpiryCheck()
+            }
         }
     }
 
@@ -286,5 +328,22 @@ public extension BrowserViewModel {
 
     func dismissError() {
         errorMessage = nil
+    }
+}
+
+extension DeleteUndoDuration {
+    private static let storageKey = "browser.deleteUndoSeconds"
+
+    func saveToStorage(if enabled: Bool) {
+        if enabled {
+            UserDefaults.standard.set(rawValue, forKey: Self.storageKey)
+        }
+    }
+
+    static func restoredFromStorage(if enabled: Bool) -> DeleteUndoDuration {
+        guard enabled else {
+            return .default
+        }
+        return DeleteUndoDuration(rawValue: UserDefaults.standard.integer(forKey: storageKey)) ?? .default
     }
 }

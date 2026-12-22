@@ -230,7 +230,11 @@ public final class BrowserViewModel {
     public internal(set) var favoritesErrorMessage: String?
 
     public internal(set) var pendingDeletions = PendingDeletionManager()
-    public var deleteUndoDuration: DeleteUndoDuration = .default
+    /// 삭제를 되돌릴 수 있는 시간입니다. 설정에서 바꾸면 기기에 저장합니다.
+    public var deleteUndoDuration: DeleteUndoDuration = .default {
+        didSet { deleteUndoDuration.saveToStorage(if: persistsPreferences) }
+    }
+
     public internal(set) var errorMessage: String?
     /// 내려받기를 시작했다는 안내 문구입니다.
     public internal(set) var downloadNotice: String?
@@ -298,7 +302,7 @@ public final class BrowserViewModel {
         items: [VaultBrowserItem] = BrowserViewModel.mockItems,
         preferences: BrowserDisplayPreferences? = nil,
         favorites: FavoritesEngine? = nil,
-        deleteUndoDuration: DeleteUndoDuration = .default,
+        deleteUndoDuration: DeleteUndoDuration? = nil,
         indexAsOf: Date? = nil,
         downloadRecords: [RecentDownloadRecord] = [],
         actions: BrowserActions = .mock,
@@ -310,15 +314,13 @@ public final class BrowserViewModel {
         self.persistsPreferences = persistsPreferences
         // 명시 값이 없으면 저장된 설정을 복원합니다(이슈 #27).
         self.preferences = preferences ?? .restoredFromStorage(if: persistsPreferences)
-        selection = BrowserSelection()
         let stored = FavoritesEngine.restoredFromStorage(if: persistsPreferences)
         self.favorites = favorites ?? stored.value ?? FavoritesEngine()
         recoveryNotice = stored.wasDamaged ? "저장된 즐겨찾기가 깨져 있어 마지막으로 잘 열렸던 상태로 되돌렸어요." : nil
         favoritePreferences = .restoredFromStorage(if: persistsPreferences, key: Self.favoritePreferencesKey)
         searchPreferences = .restoredFromStorage(if: persistsPreferences, key: Self.searchPreferencesKey)
         pendingDeletions = PendingDeletionManager()
-        self.deleteUndoDuration = deleteUndoDuration
-        errorMessage = nil
+        self.deleteUndoDuration = deleteUndoDuration ?? .restoredFromStorage(if: persistsPreferences)
         self.indexAsOf = indexAsOf
         self.downloadRecords = Dictionary(
             downloadRecords.map { ($0.itemID, $0) },

@@ -342,19 +342,30 @@ public final class TransferViewModel {
         let newSnapshot = await actions.snapshot()
         let now = Date()
         let transferred = newSnapshot.batches.reduce(Int64(0)) { $0 + $1.transferredBytes }
-        if let lastTransferredBytes, let lastRefreshDate {
-            let elapsed = now.timeIntervalSince(lastRefreshDate)
-            if elapsed > 0.05, transferred >= lastTransferredBytes {
-                update(\.measuredBytesPerSecond, to: Double(transferred - lastTransferredBytes) / elapsed)
-            }
-        }
-        lastTransferredBytes = transferred
-        lastRefreshDate = now
+        measureSpeed(transferred: transferred, at: now, isRunning: newSnapshot.batches.contains { $0.state == .running })
         update(\.snapshot, to: newSnapshot)
         onRefresh?(newSnapshot)
         await update(\.statistics, to: actions.statistics())
         await update(\.etaSeconds, to: actions.etaSeconds())
         updateConflictPresentation()
+    }
+
+    /// 바이트는 조각 하나가 끝날 때마다 늘어나므로, 새로고침 간격이 아니라 늘어난 간격으로 속도를 잽니다.
+    private func measureSpeed(transferred: Int64, at now: Date, isRunning: Bool) {
+        guard isRunning, let lastBytes = lastTransferredBytes, let lastDate = lastRefreshDate, transferred >= lastBytes else {
+            update(\.measuredBytesPerSecond, to: nil)
+            lastTransferredBytes = transferred
+            lastRefreshDate = now
+            return
+        }
+        let elapsed = now.timeIntervalSince(lastDate)
+        // 30초 동안 그대로면 멈춘 것이므로 옛 속도를 계속 보여 주지 않습니다.
+        guard elapsed >= 1, transferred > lastBytes || elapsed > 30 else {
+            return
+        }
+        update(\.measuredBytesPerSecond, to: Double(transferred - lastBytes) / elapsed)
+        lastTransferredBytes = transferred
+        lastRefreshDate = now
     }
 
     /// 값이 바뀔 때만 대입합니다. 폴링이 0.5초마다 돌아, 같은 값을 다시 넣으면

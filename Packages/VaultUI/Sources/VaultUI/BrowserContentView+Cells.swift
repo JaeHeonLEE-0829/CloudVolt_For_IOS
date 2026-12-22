@@ -72,7 +72,11 @@ extension BrowserContentView {
             }
         }
         .accessibilityLabel("\(item.name), \(item.kind.koreanTitle)")
-        .accessibilityHint(item.isDirectory ? "두 번 탭하면 폴더가 열려요" : "두 번 탭하면 선택돼요")
+        .accessibilityHint(
+            viewModel.selection.isSelectionMode
+                ? "두 번 탭하면 선택하거나 선택을 해제해요"
+                : item.isDirectory ? "두 번 탭하면 폴더가 열려요" : "두 번 탭하면 파일이 열려요"
+        )
         .accessibilityAddTraits(viewModel.selection.isSelected(item.id) ? .isSelected : [])
     }
 

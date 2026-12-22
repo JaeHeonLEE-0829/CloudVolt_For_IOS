@@ -13,7 +13,6 @@ extension FileProviderExtension {
         completionHandler: @escaping (NSFileProviderItem?, NSFileProviderItemFields, Bool, Error?) -> Void
     ) -> Progress {
         _ = fields
-        _ = options
         _ = request
         let progress = Progress(totalUnitCount: 1)
         guard let provider else {
@@ -24,6 +23,7 @@ extension FileProviderExtension {
         let parentID = Self.parentID(from: itemTemplate.parentItemIdentifier)
         let name = itemTemplate.filename.precomposedStringWithCanonicalMapping
         let isDirectory = itemTemplate.contentType == .folder
+        let mayAlreadyExist = options.contains(.mayAlreadyExist)
         let taskBox = CancellableTaskBox()
         progress.cancellationHandler = {
             taskBox.cancel()
@@ -48,9 +48,11 @@ extension FileProviderExtension {
                     return
                 }
                 let data = try FileProviderExtension.readContents(at: url)
+                // 올리기는 같은 이름의 파일을 교체하므로, 새 파일이면 겹치지 않는 이름을 씁니다.
+                let siblings = try await mayAlreadyExist ? [] : provider.children(of: parentID)
                 let model = try await provider.uploadData(
                     data,
-                    name: name,
+                    name: MoveConflictPlanner.uniqueName(for: name, existingNames: siblings.map(\.name)),
                     parentID: parentID
                 )
                 completionBox.value(VaultFileProviderItem(model: model), [], false, nil)

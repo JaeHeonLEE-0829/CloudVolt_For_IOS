@@ -18,7 +18,7 @@ public enum PlaybackQuality: String, CaseIterable, Codable, Equatable, Hashable,
     /// 화질 메뉴에 보여 줄 설명입니다.
     public var menuTitle: String {
         switch self {
-        case .original: "원본 (4K/1080p 그대로)"
+        case .original: "원본 — 화질 그대로"
         case .p720: "720p — 더 선명하게"
         case .p480: "480p — 가볍게"
         }

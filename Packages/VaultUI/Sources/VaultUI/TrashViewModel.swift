@@ -92,6 +92,8 @@ public final class TrashViewModel {
     public var selectedIDs: Set<String> = []
     public var restorePolicy: TrashRestorePolicy = .failOnConflict
     public private(set) var isLoading = false
+    /// 복원·삭제·비우기를 하는 중입니다. 같은 작업이 두 번 돌지 않게 합니다.
+    public private(set) var isWorking = false
     public private(set) var errorMessage: String?
     public private(set) var noticeMessage: String?
     public var showsEmptyConfirmation = false
@@ -146,7 +148,6 @@ public final class TrashViewModel {
             isTruncated = listing.isTruncated
             undecryptableCount = listing.undecryptableCount
             selectedIDs = selectedIDs.intersection(Set(items.map(\.id)))
-            errorMessage = nil
         } catch {
             errorMessage = Self.koreanMessage(for: error)
         }
@@ -162,9 +163,11 @@ public final class TrashViewModel {
 
     public func restoreSelected() async {
         let targets = selectedItems
-        guard !targets.isEmpty else {
+        guard !targets.isEmpty, !isWorking else {
             return
         }
+        isWorking = true
+        defer { isWorking = false }
         let result = await actions.restore(targets, restorePolicy)
         apply(result, successVerb: "복원")
         for id in result.succeededIDs {
@@ -185,9 +188,11 @@ public final class TrashViewModel {
     public func confirmDeleteSelected() async {
         showsDeleteConfirmation = false
         let targets = selectedItems
-        guard !targets.isEmpty else {
+        guard !targets.isEmpty, !isWorking else {
             return
         }
+        isWorking = true
+        defer { isWorking = false }
         let result = await actions.deletePermanently(targets)
         apply(result, successVerb: "영구 삭제")
         await load()
@@ -199,14 +204,32 @@ public final class TrashViewModel {
 
     public func confirmEmptyTrash() async {
         showsEmptyConfirmation = false
+        guard !isWorking else {
+            return
+        }
+        isWorking = true
+        defer { isWorking = false }
         do {
             try await actions.emptyTrash()
             noticeMessage = "휴지통을 비웠어요."
             errorMessage = nil
         } catch {
+            noticeMessage = nil
             errorMessage = Self.koreanMessage(for: error)
         }
         await load()
+    }
+
+    /// 로그아웃하면 이전 계정의 파일 이름을 화면에 남기지 않습니다.
+    public func reset() {
+        items = []
+        totalCount = 0
+        isTruncated = false
+        undecryptableCount = 0
+        selectedIDs = []
+        restoredMarkers = []
+        noticeMessage = nil
+        errorMessage = nil
     }
 
     public func dismissError() {

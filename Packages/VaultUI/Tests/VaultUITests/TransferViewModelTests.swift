@@ -102,8 +102,12 @@ final class TransferViewModelTests: XCTestCase {
         await viewModel.setRateLimit(direction: .upload, megabytesPerSecond: nil)
         XCTAssertNil(viewModel.uploadLimitMegabytesPerSecond)
 
-        await viewModel.setRateLimit(direction: .download, megabytesPerSecond: 0)
-        XCTAssertNotNil(viewModel.errorMessage)
+        for value in [0, 1e-7, 1e30] {
+            viewModel.dismissError()
+            await viewModel.setRateLimit(direction: .download, megabytesPerSecond: value)
+            XCTAssertNotNil(viewModel.errorMessage)
+            XCTAssertNil(viewModel.downloadLimitMegabytesPerSecond)
+        }
     }
 
     func testEtaTextFormatting() {

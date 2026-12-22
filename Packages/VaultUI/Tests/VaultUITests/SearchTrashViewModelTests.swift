@@ -28,6 +28,26 @@ final class SearchViewModelTests: XCTestCase {
         XCTAssertNil(viewModel.consumeJump())
     }
 
+    /// 색인을 만들지 못하고 끝나면 "만드는 중"에 머물지 않고 다시 시도할 수 있어야 합니다.
+    func testUnfinishedIndexSyncShowsFailure() async {
+        let actions = SearchActions(
+            search: { _, _ in [] },
+            indexStatus: { NameIndexStatus.none },
+            rebuildIndex: {}
+        )
+        let viewModel = SearchViewModel(actions: actions)
+        await viewModel.load()
+        XCTAssertEqual(viewModel.indexStatus, .failed)
+    }
+
+    /// 다른 폴더에서 검색을 열면 칩에 없는 옛 폴더 범위를 쓰지 않습니다.
+    func testScopeResetsWhenCurrentFolderChanges() async {
+        let viewModel = SearchViewModel(currentFolderPath: "/사진")
+        await viewModel.selectScope(.folder(path: "/사진"))
+        viewModel.currentFolderPath = "/문서"
+        XCTAssertEqual(viewModel.scope, .entireVault)
+    }
+
     func testRecentQueryManagement() async {
         let viewModel = SearchViewModel()
         viewModel.query = "메모"
@@ -89,6 +109,20 @@ final class TrashViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.items.count, 2)
         XCTAssertNotNil(viewModel.noticeMessage)
         XCTAssertFalse(viewModel.hasSelection)
+    }
+
+    /// 실패 이유는 이어서 목록을 다시 불러와도 남아 있어야 합니다.
+    func testFailureMessageSurvivesReload() async throws {
+        var actions = TrashActions.mock
+        actions.restore = { items, _ in
+            TrashOperationResult(failures: items.map { .init(itemID: $0.id, message: "복원하지 못했어요.") })
+        }
+        let viewModel = TrashViewModel(actions: actions)
+        await viewModel.load()
+        try viewModel.toggleSelection(XCTUnwrap(viewModel.items.first))
+        await viewModel.restoreSelected()
+        XCTAssertEqual(viewModel.errorMessage, "복원하지 못했어요.")
+        XCTAssertFalse(viewModel.isWorking)
     }
 
     func testDeleteAndEmptyConfirmationFlow() async throws {

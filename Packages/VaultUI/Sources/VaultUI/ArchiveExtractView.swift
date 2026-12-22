@@ -4,6 +4,7 @@ import VaultCore
 /// 보관함의 압축 파일 하나를 푸는 시트입니다(이슈 #37).
 struct ArchiveExtractView: View {
     @State private var viewModel: ArchiveExtractViewModel
+    @State private var loadAttempt = 0
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
 
@@ -29,7 +30,8 @@ struct ArchiveExtractView: View {
             }
         }
         .interactiveDismissDisabled(viewModel.isExtracting)
-        .task(id: viewModel.encoding) { await viewModel.loadEntries() }
+        // 다시 시도도 이 작업으로 돌려, 화면을 닫으면 받기가 함께 멈춥니다.
+        .task(id: "\(viewModel.encoding.rawValue)-\(loadAttempt)") { await viewModel.loadEntries() }
         .onDisappear { viewModel.close() }
         .alert("문제가 생겼어요", isPresented: errorPresented) {
             Button("확인") { viewModel.dismissError() }
@@ -66,7 +68,7 @@ struct ArchiveExtractView: View {
                     .foregroundStyle(CloudVaultDesignTokens.warning(for: colorScheme))
                 if viewModel.entries.isEmpty {
                     Button("다시 시도") {
-                        Task { await viewModel.loadEntries() }
+                        loadAttempt += 1
                     }
                 }
             }

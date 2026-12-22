@@ -68,7 +68,11 @@ final class BrowserSelectionSafetyTests: XCTestCase {
         XCTAssertFalse(BrowserViewModel().isFavorite(item))
 
         // 로그아웃하면 파일 이름이 기기에 남지 않게 지웁니다.
+        _ = first.requestDelete(items: [item])
         first.clearItems()
+        XCTAssertTrue(first.pendingDeletions.pending.isEmpty)
+        await first.processExpiredDeletions()
+        XCTAssertTrue(first.allItems.isEmpty)
         XCTAssertFalse(BrowserViewModel(persistsPreferences: true).isFavorite(item))
     }
 }

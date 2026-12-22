@@ -139,14 +139,13 @@ public enum TransferPerfLevel: String, Codable, CaseIterable, Sendable {
         }
     }
 
-    /// 한 번에 읽고 쓰는 청크 크기(바이트)입니다. Drive resumable 단위(256KiB)의 배수입니다.
+    /// Drive와 한 번에 주고받는 크기(바이트)입니다. Drive resumable 단위(256KiB)의 배수입니다.
+    /// 요청마다 응답을 기다리므로 작을수록 느리고, 동시 전송 수만큼 메모리를 씁니다.
     public var chunkByteCount: Int {
         switch self {
         case .normal:
-            256 * 1_024
-        case .fast:
-            1_024 * 1_024
-        case .max:
+            2 * 1_024 * 1_024
+        case .fast, .max:
             4 * 1_024 * 1_024
         }
     }
@@ -457,12 +456,42 @@ public enum TransferFailure: Error, Equatable, Sendable, LocalizedError {
     }
 }
 
+/// 전송을 시작할 때 엔진이 실행기에 넘기는 속도 설정입니다.
+public struct TransferPace: Sendable {
+    public var rateGate: TransferRateLimitGate?
+    public var chunkByteCount: Int
+
+    public init(
+        rateGate: TransferRateLimitGate? = nil,
+        chunkByteCount: Int = TransferPerfLevel.normal.chunkByteCount
+    ) {
+        self.rateGate = rateGate
+        self.chunkByteCount = chunkByteCount
+    }
+}
+
 /// 항목 하나를 실제로 전송하는 실행기입니다.
 ///
 /// `progress`에는 평문 기준 누적 전송 바이트를 전달합니다.
 /// 일시정지/취소는 Task 취소로 전파되므로 `CancellationError`를 그대로 던져야 합니다.
 public protocol TransferExecuting: Sendable {
     func transfer(item: TransferItem, progress: @escaping @Sendable (Int64) async -> Void) async throws
+    /// 성능 단계와 속도 제한을 지키며 전송합니다.
+    func transfer(
+        item: TransferItem,
+        pace: TransferPace,
+        progress: @escaping @Sendable (Int64) async -> Void
+    ) async throws
+}
+
+public extension TransferExecuting {
+    func transfer(
+        item: TransferItem,
+        pace _: TransferPace,
+        progress: @escaping @Sendable (Int64) async -> Void
+    ) async throws {
+        try await transfer(item: item, progress: progress)
+    }
 }
 
 /// 전송 큐 스냅샷 영속 저장소입니다.

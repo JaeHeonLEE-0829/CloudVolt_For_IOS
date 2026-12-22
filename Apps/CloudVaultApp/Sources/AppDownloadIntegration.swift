@@ -44,11 +44,12 @@ extension AppServiceIntegration {
         }
         let device = UIDevice.current.model
         let location = VaultDownloadPlanner.location(of: folder.path, documentsPath: documents.path, deviceName: device)
+        let reserved = await reservedDownloadPaths()
         var plan = VaultDownloadPlanner.plan(
             roots: roots,
             candidates: candidates,
             destination: folder,
-            exists: { FileManager.default.fileExists(atPath: $0) }
+            exists: { reserved.contains($0) || FileManager.default.fileExists(atPath: $0) }
         )
         let required = plan.totalBytes + Self.downloadFreeSpaceMargin
         if let available = Self.availableTemporaryByteCount(), available < required {
@@ -65,6 +66,21 @@ extension AppServiceIntegration {
         try await transferEngineBox().enqueue(plan.batch)
         AppActivityLog.log(category: .transfer, message: "내려받기 시작 (파일 \(plan.batch.items.count)개)")
         return location.display
+    }
+
+    /// 큐에 남은 내려받기가 쓸 파일과 폴더의 경로입니다. 아직 만들지 않은 파일도 겹치면
+    /// 두 전송이 같은 파일에 쓰게 되므로 새 이름을 고를 때 피합니다.
+    private func reservedDownloadPaths() async -> Set<String> {
+        let items = await transferEngineBox().makeActions().snapshot().batches.flatMap(\.items)
+        var paths: Set<String> = []
+        for item in items where item.direction == .download && item.state != .done {
+            var url = URL(fileURLWithPath: item.destinationReference)
+            for _ in item.relativePath.split(separator: "/") {
+                paths.insert(url.path)
+                url.deleteLastPathComponent()
+            }
+        }
+        return paths
     }
 
     /// 내려받은 폴더를 파일 앱에서 엽니다.

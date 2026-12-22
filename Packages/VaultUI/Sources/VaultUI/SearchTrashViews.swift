@@ -96,7 +96,7 @@ struct VaultSearchView: View {
                             .font(.headline)
                         Text(
                             viewModel.indexStatus == .failed
-                                ? "다시 만들면 보관함 전체를 빠르게 검색할 수 있어요."
+                                ? "보관함의 이름을 다 모으지 못해 일부만 검색돼요. 연결을 확인하고 다시 시도해 주세요."
                                 : "처음 한 번만 보관함의 이름을 모아요. 그동안에는 지금까지 모은 이름에서 찾아요."
                         )
                         .font(.footnote)
@@ -104,7 +104,7 @@ struct VaultSearchView: View {
                     }
                     Spacer()
                     if viewModel.indexStatus == .failed {
-                        Button("다시 만들기") {
+                        Button("다시 시도") {
                             Task { await viewModel.rebuildIndex() }
                         }
                         .accessibilityLabel("검색 색인 다시 만들기")
@@ -254,7 +254,11 @@ struct VaultSearchView: View {
                 }
             } header: {
                 if group.title.isEmpty {
-                    Text("검색 결과 \(viewModel.results.count.formatted())개")
+                    Text(
+                        viewModel.results.count >= VaultNameIndex.maximumSearchResults
+                            ? "검색 결과 · 앞의 \(viewModel.results.count.formatted())개만 보여요"
+                            : "검색 결과 \(viewModel.results.count.formatted())개"
+                    )
                 } else {
                     BrowserGroupHeader(group: group) {
                         browserViewModel.searchPreferences.toggleGroupCollapsed(group.id)
@@ -367,7 +371,9 @@ struct VaultTrashView: View {
                     }
                 }
             } footer: {
-                if let notice = viewModel.noticeMessage {
+                if viewModel.isWorking {
+                    Text("휴지통 항목을 처리하는 중이에요…")
+                } else if let notice = viewModel.noticeMessage {
                     Text(notice)
                 }
             }
@@ -431,21 +437,21 @@ struct VaultTrashView: View {
             } label: {
                 Label("선택 복원", systemImage: "arrow.uturn.backward")
             }
-            .disabled(!viewModel.hasSelection)
+            .disabled(!viewModel.hasSelection || viewModel.isWorking)
             .accessibilityLabel("선택한 항목 복원")
             Button(role: .destructive) {
                 viewModel.requestDeleteSelected()
             } label: {
                 Label("선택 삭제", systemImage: "trash")
             }
-            .disabled(!viewModel.hasSelection)
+            .disabled(!viewModel.hasSelection || viewModel.isWorking)
             .accessibilityLabel("선택한 항목 영구 삭제")
             Button(role: .destructive) {
                 viewModel.requestEmptyTrash()
             } label: {
                 Label("휴지통 비우기", systemImage: "trash.slash")
             }
-            .disabled(viewModel.items.isEmpty)
+            .disabled(viewModel.items.isEmpty || viewModel.isWorking)
             .accessibilityLabel("휴지통 비우기")
         }
     }
@@ -578,7 +584,8 @@ struct VaultMoreView: View {
                     viewModel: safetyViewModel,
                     page: .settings,
                     playbackCacheActions: playbackCacheActions,
-                    mediaViewModel: mediaViewModel
+                    mediaViewModel: mediaViewModel,
+                    browserViewModel: browserViewModel
                 )
             case .connection:
                 SafetyView(viewModel: safetyViewModel, page: .connection)

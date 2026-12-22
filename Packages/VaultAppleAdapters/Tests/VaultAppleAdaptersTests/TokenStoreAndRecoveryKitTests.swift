@@ -1,3 +1,4 @@
+import DriveClient
 import Foundation
 import VaultAppleAdapters
 import VaultCore
@@ -72,6 +73,30 @@ final class KeychainOAuthTokenStoreTests: XCTestCase {
         let stored = try await store.storedTokenSet()
         XCTAssertEqual(stored?.accessToken, "access-2")
         XCTAssertEqual(stored?.refreshToken, "refresh-1")
+    }
+
+    func testRefreshFailuresBecomeDriveErrors() async throws {
+        let cases: [(GoogleOAuthError, DriveError)] = [
+            (.networkFailed(URLError.Code.notConnectedToInternet.rawValue), .networkUnavailable),
+            (.networkFailed(URLError.Code.timedOut.rawValue), .connectionInterrupted),
+            (.tokenRequestFailed(statusCode: 503, errorCode: nil), .serverError(statusCode: 503, retryAfterSeconds: nil)),
+            (.tokenRequestFailed(statusCode: 400, errorCode: "invalid_grant"), .unauthorized),
+        ]
+        for (failure, expected) in cases {
+            let store = KeychainOAuthTokenStore(
+                secretStore: InMemorySecretStore(),
+                refreshHandler: { _ in throw failure }
+            )
+            try await store.save(
+                OAuthTokenSet(accessToken: "access-1", refreshToken: "refresh-1", expiresAt: .distantPast, scope: nil)
+            )
+            do {
+                _ = try await store.accessToken()
+                XCTFail("갱신에 실패하면 오류가 필요합니다")
+            } catch {
+                XCTAssertEqual(error as? DriveError, expected)
+            }
+        }
     }
 
     func testClearRemovesToken() async throws {

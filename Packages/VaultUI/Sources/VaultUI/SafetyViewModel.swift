@@ -533,7 +533,9 @@ public final class SafetyViewModel {
         if decryptedBackupPlan == nil {
             await loadDecryptedBackupPlan()
         }
-        guard let plan = decryptedBackupPlan, !plan.isEmpty else {
+        // 계획을 불러오지 못했으면 그 이유를 이미 알렸습니다.
+        guard let plan = decryptedBackupPlan else { return }
+        guard !plan.isEmpty else {
             errorMessage = "백업할 항목이 없어요."
             return
         }
@@ -552,15 +554,20 @@ public final class SafetyViewModel {
                     self?.decryptedBackupProgress = progress
                 }
                 decryptedBackupResult = result
-                statusMessage = result.wasCancelled
-                    ? "전체 복호화 백업을 취소했어요."
-                    : "전체 복호화 백업을 시작했어요."
+                if result.wasCancelled {
+                    statusMessage = "전체 복호화 백업을 취소했어요."
+                } else if result.failureCount > 0 {
+                    statusMessage = nil
+                    errorMessage = "파일 \(result.failureCount)개를 백업하지 못했어요. 다시 시작해 주세요."
+                } else {
+                    statusMessage = "전체 복호화 백업을 마쳤어요."
+                }
             } else {
                 try await actions.startDecryptedBackup()
                 statusMessage = "전체 복호화 백업을 시작했어요."
             }
         } catch {
-            errorMessage = Self.koreanMessage(for: error, fallback: "복호화 백업을 시작하지 못했어요.")
+            errorMessage = Self.koreanMessage(for: error, fallback: "복호화 백업을 끝내지 못했어요.")
         }
     }
 

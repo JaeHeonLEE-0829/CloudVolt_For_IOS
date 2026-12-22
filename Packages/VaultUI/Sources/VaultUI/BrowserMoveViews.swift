@@ -47,6 +47,9 @@ struct MoveDestinationPickerView: View {
                 }
                 if viewModel.folderLoadStates[path] == .loading {
                     ProgressView("불러오는 중…")
+                } else if viewModel.folderLoadStates[path] == .failed {
+                    Text("이 폴더를 불러오지 못했어요. 연결을 확인하고 다시 열어 주세요.")
+                        .foregroundStyle(.secondary)
                 } else if folders.isEmpty {
                     Text("안에 폴더가 없어요.")
                         .foregroundStyle(.secondary)

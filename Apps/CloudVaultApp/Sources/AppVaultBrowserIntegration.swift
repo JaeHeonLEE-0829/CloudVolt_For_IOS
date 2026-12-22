@@ -209,7 +209,9 @@ extension AppServiceIntegration {
                 operation: { try await search(query, scope) }
             )
         }
-        return SearchViewModel(actions: actions, recentStore: recentStore)
+        let viewModel = SearchViewModel(actions: actions, recentStore: recentStore)
+        searchViewModel = viewModel
+        return viewModel
     }
 
     /// 휴지통 뷰 모델입니다. 실제 Drive 휴지통 엔진에 연결됩니다.
@@ -240,7 +242,9 @@ extension AppServiceIntegration {
                 try await service.trashEngine().emptyTrash()
             }
         )
-        return TrashViewModel(actions: actions)
+        let viewModel = TrashViewModel(actions: actions)
+        trashViewModel = viewModel
+        return viewModel
     }
 
     private nonisolated static func trashFailureResult(

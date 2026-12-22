@@ -50,6 +50,28 @@ private actor GatedMediaDataProvider: MediaDataProvider {
     }
 }
 
+/// 실제 네트워크처럼 취소하면 멈추는 가짜 공급자입니다. `stopHanging` 뒤의 읽기는 바로 끝납니다.
+private actor CancellableMediaDataProvider: MediaDataProvider {
+    private var hangs = true
+    private(set) var hasStarted = false
+
+    func stopHanging() {
+        hangs = false
+    }
+
+    func plainSize(itemID _: String) async throws -> Int64 {
+        10 * 1_024 * 1_024
+    }
+
+    func readPlainRange(itemID _: String, range: Range<Int64>) async throws -> Data {
+        hasStarted = true
+        if hangs {
+            try await Task.sleep(for: .seconds(60))
+        }
+        return Data(repeating: 7, count: range.count)
+    }
+}
+
 /// 캐시를 비우는 순간 원본을 읽던 요청이 끝나도 캐시가 다시 채워지지 않는지 확인합니다.
 final class BlockCacheClearRaceTests: XCTestCase {
     func testRemoveAllCachedBlocksDoesNotLetInflightFetchRewriteCache() async throws {
@@ -82,5 +104,23 @@ final class BlockCacheClearRaceTests: XCTestCase {
         XCTAssertNil(diskBlock)
         let cachedBytes = await provider.cachedByteCount
         XCTAssertEqual(cachedBytes, 0)
+    }
+
+    /// 재생 중에 캐시를 비워도 읽던 요청은 실패하지 않고 원본에서 다시 받아야 합니다.
+    func testClearingCacheDoesNotFailReadWaitingOnPrefetch() async throws {
+        let base = CancellableMediaDataProvider()
+        let provider = BlockCachingMediaDataProvider(base: base)
+        let readTask = Task {
+            try await provider.readPlainRange(itemID: "item", range: 0 ..< 1_024)
+        }
+        while await !base.hasStarted {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        await base.stopHanging()
+        await provider.removeAllCachedBlocks()
+
+        let data = try await readTask.value
+        XCTAssertEqual(data.count, 1_024)
     }
 }

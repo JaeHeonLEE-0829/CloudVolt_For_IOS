@@ -3,13 +3,16 @@ import VaultCrypto
 
 /// 이름 색인 검색입니다. 본체 타입 길이를 줄이기 위해 분리했습니다.
 public extension VaultNameIndex {
+    /// 한 번에 보여 주는 검색 결과 수입니다.
+    static let maximumSearchResults = 200
+
     // MARK: - 검색
 
     /// 이름 부분 검색입니다. 폴더 범위 칩은 `scope`로 표현합니다.
     func search(
         query: String,
         scope: VaultSearchScope = .entireVault,
-        limit: Int = 200
+        limit: Int = VaultNameIndex.maximumSearchResults
     ) throws -> [VaultSearchResult] {
         let terms = SearchTextTokenizer.queryTerms(query)
         guard !terms.isEmpty else {

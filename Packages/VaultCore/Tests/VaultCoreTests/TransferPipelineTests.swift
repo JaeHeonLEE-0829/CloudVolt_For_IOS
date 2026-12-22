@@ -186,10 +186,13 @@ private final class MockDriveTransport: DriveHTTPTransport, @unchecked Sendable 
     private let lock = NSLock()
     private var uploaded = Data()
     private var putCount = 0
+    private var postCount = 0
     private var ranges: [String] = []
     var downloadData = Data()
     /// 첫 PUT에서 절반만 받았다고 응답할지 여부입니다.
     var shortFirstPut = false
+    /// 첫 PUT에서 연결이 끊길지 여부입니다.
+    var breaksFirstPut = false
 
     var uploadedData: Data {
         lock.withLock { uploaded }
@@ -199,6 +202,10 @@ private final class MockDriveTransport: DriveHTTPTransport, @unchecked Sendable 
         lock.withLock { putCount }
     }
 
+    var recordedPostCount: Int {
+        lock.withLock { postCount }
+    }
+
     var recordedRanges: [String] {
         lock.withLock { ranges }
     }
@@ -206,17 +213,33 @@ private final class MockDriveTransport: DriveHTTPTransport, @unchecked Sendable 
     func send(_ request: DriveHTTPRequest) async throws -> DriveHTTPResponse {
         switch request.method {
         case "POST":
-            DriveHTTPResponse(
+            lock.withLock { postCount += 1 }
+            return DriveHTTPResponse(
                 statusCode: 200,
                 headers: ["Location": "https://upload.example/session"]
             )
         case "PUT":
-            handlePut(request)
+            if breaksFirstPut, recordedPutCount < 2 {
+                return try breakFirstPut()
+            }
+            return handlePut(request)
         case "GET":
-            handleGet(request)
+            return handleGet(request)
         default:
             throw DriveError.invalidRequest
         }
+    }
+
+    /// 첫 요청은 끊고, 이어지는 상태 조회에는 받은 것이 없다고 답합니다.
+    private func breakFirstPut() throws -> DriveHTTPResponse {
+        let count = lock.withLock {
+            putCount += 1
+            return putCount
+        }
+        if count == 1 {
+            throw DriveError.connectionInterrupted
+        }
+        return DriveHTTPResponse(statusCode: 308)
     }
 
     private func handlePut(_ request: DriveHTTPRequest) -> DriveHTTPResponse {
@@ -318,8 +341,64 @@ final class VaultTransferExecutorTests: XCTestCase {
         )
         try await executor.transfer(item: item) { _ in }
         XCTAssertEqual(try Data(contentsOf: destinationURL), plaintext)
-        // 헤더를 읽은 뒤 두 번째 암호 청크(오프셋 65584)부터 이어받아야 합니다.
-        XCTAssertTrue(transport.recordedRanges.contains("bytes=65584-131135"))
+        // 헤더를 읽은 뒤 두 번째 암호 청크(오프셋 65584)부터 끝까지 요청 하나로 이어받아야 합니다.
+        XCTAssertEqual(transport.recordedRanges, ["bytes=0-31", "bytes=65584-\(cipher.count - 1)"])
+    }
+
+    func testPaceSetsRequestSizeAndRateLimit() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let plaintext = makePlaintext(byteCount: 200_000)
+        let cipher = try sharedTransferCrypt.encrypt(plaintext)
+        let destinationURL = directory.appendingPathComponent("받은 파일.bin")
+        let transport = MockDriveTransport()
+        transport.downloadData = cipher
+        let client = DriveClient(tokenProvider: StubTokenProvider(), transport: transport)
+        let executor = VaultTransferExecutor(client: client, crypt: sharedTransferCrypt)
+        let item = TransferItem(
+            batchID: "b",
+            direction: .download,
+            name: "받은 파일.bin",
+            sourceReference: "drive-file",
+            destinationReference: destinationURL.path,
+            totalBytes: Int64(plaintext.count),
+            cipherBytes: Int64(cipher.count)
+        )
+        let waits = SleepRecorder()
+        let gate = TransferRateLimitGate(bytesPerSecond: 100_000) { await waits.record($0) }
+        let pace = TransferPace(rateGate: gate, chunkByteCount: 2 * VaultCryptoModule.cipherChunkByteCount)
+        try await executor.transfer(item: item, pace: pace) { _ in }
+        XCTAssertEqual(try Data(contentsOf: destinationURL), plaintext)
+        XCTAssertEqual(
+            transport.recordedRanges,
+            ["bytes=0-31", "bytes=32-131135", "bytes=131136-\(cipher.count - 1)"]
+        )
+        let delays = await waits.delays
+        XCTAssertFalse(delays.isEmpty)
+    }
+
+    func testUploadContinuesAfterConnectionBreaks() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let plaintext = makePlaintext(byteCount: 100_000)
+        let sourceURL = directory.appendingPathComponent("문서.bin")
+        try plaintext.write(to: sourceURL)
+        let transport = MockDriveTransport()
+        transport.breaksFirstPut = true
+        let client = DriveClient(tokenProvider: StubTokenProvider(), transport: transport)
+        let item = TransferItem(
+            batchID: "b",
+            direction: .upload,
+            name: "문서.bin",
+            sourceReference: sourceURL.path,
+            destinationParentID: "parent-folder",
+            totalBytes: Int64(plaintext.count)
+        )
+        try await VaultTransferExecutor(client: client, crypt: sharedTransferCrypt).transfer(item: item) { _ in }
+        // 끊긴 조각, 받은 지점 조회, 다시 보낸 조각입니다. 새 세션은 열지 않습니다.
+        XCTAssertEqual(transport.recordedPutCount, 3)
+        XCTAssertEqual(transport.recordedPostCount, 1)
+        XCTAssertEqual(try sharedTransferCrypt.decrypt(transport.uploadedData), plaintext)
     }
 
     func testDownloadFolderCreatesLocalDirectory() async throws {

@@ -95,14 +95,16 @@ public struct VaultBrowserRootView: View {
             MiniVideoPlayer(viewModel: mediaViewModel, bottomInset: usesTabs ? 124 : 24)
         }
         .animation(.easeInOut(duration: 0.2), value: mediaViewModel.isMiniPlayer)
+        .onChange(of: mediaViewModel.music.isPlaying) { _, isPlaying in
+            // 작은 화면으로 동영상을 보다가 음악을 틀면 두 소리가 겹치지 않게 동영상을 멈춥니다.
+            if isPlaying, mediaViewModel.isPlaying {
+                mediaViewModel.togglePlay()
+            }
+        }
         .onChange(of: mediaViewModel.expandRequestCount) { _, _ in
             showsExpandedViewer = true
         }
-        .fullScreenCover(isPresented: $showsExpandedViewer, onDismiss: {
-            if !mediaViewModel.isMiniPlayer {
-                mediaViewModel.close()
-            }
-        }, content: {
+        .fullScreenCover(isPresented: $showsExpandedViewer, onDismiss: { mediaViewModel.viewerDidDismiss() }, content: {
             NavigationStack {
                 MediaViewerView(viewModel: mediaViewModel) {
                     showsExpandedViewer = false

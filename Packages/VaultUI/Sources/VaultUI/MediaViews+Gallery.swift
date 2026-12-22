@@ -7,6 +7,8 @@ import VaultCore
 struct PhotoGalleryView: View {
     @Bindable var viewModel: MediaViewModel
     @Environment(\.fallbackVideoPlayer) private var fallbackVideoPlayer
+    /// 받아들이지 않은 선택 뒤에 `TabView`를 지금 항목으로 다시 맞출 때 올립니다.
+    @State private var pagerRevision = 0
 
     private var pages: [VaultBrowserItem] {
         viewModel.items.filter { $0.kind == .image || $0.kind == .video }
@@ -20,6 +22,7 @@ struct PhotoGalleryView: View {
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
+        .id(pagerRevision)
         .ignoresSafeArea()
         .background(Color.black.ignoresSafeArea())
     }
@@ -45,13 +48,25 @@ struct PhotoGalleryView: View {
                 }
             }
         }
-        .background(PagerInsetFix())
+        .background(PagerInsetFix(swipes: viewModel.pagerSwipes))
     }
 
     private var selection: Binding<String> {
         Binding(
             get: { viewModel.gallery.currentID ?? pages.first?.id ?? "" },
-            set: { viewModel.goTo(itemID: $0) }
+            set: { itemID in
+                guard itemID != viewModel.gallery.currentID else {
+                    return
+                }
+                // VoiceOver의 세 손가락 쓸기는 팬 인식기를 거치지 않습니다.
+                let isUserSwipe = viewModel.pagerSwipes.isRecent || UIAccessibility.isVoiceOverRunning
+                guard !viewModel.pagerDidSelect(itemID: itemID, isUserSwipe: isUserSwipe) else {
+                    return
+                }
+                if !viewModel.isMiniPlayer, viewModel.pagerSwipes.shouldRealign() {
+                    pagerRevision += 1
+                }
+            }
         )
     }
 }
@@ -60,22 +75,69 @@ struct PhotoGalleryView: View {
 ///
 /// 그대로 두면 재생 막대가 홈 막대와 겹치고, 폰을 돌렸다 세우면 화면이 위로 어긋난 채 남습니다.
 private struct PagerInsetFix: UIViewRepresentable {
+    let swipes: PagerSwipeMonitor
+
     final class ProbeView: UIView {
+        var swipes: PagerSwipeMonitor?
+
         override func didMoveToWindow() {
             super.didMoveToWindow()
             var ancestor = superview
             while let view = ancestor, !(view is UIScrollView) {
                 ancestor = view.superview
             }
-            (ancestor as? UIScrollView)?.contentInsetAdjustmentBehavior = .never
+            guard let pager = ancestor as? UIScrollView else {
+                return
+            }
+            pager.contentInsetAdjustmentBehavior = .never
+            swipes?.watch(pager.panGestureRecognizer)
         }
     }
 
     func makeUIView(context _: Context) -> ProbeView {
-        ProbeView()
+        let view = ProbeView()
+        view.swipes = swipes
+        return view
     }
 
     func updateUIView(_: ProbeView, context _: Context) {}
+}
+
+/// 갤러리를 손가락으로 옆으로 넘긴 때를 기억합니다. 손대지 않은 페이지 바뀜을 가려내는 데 씁니다.
+@MainActor
+final class PagerSwipeMonitor: NSObject {
+    /// 손을 뗀 뒤 페이지가 자리를 잡고 선택이 바뀔 때까지의 넉넉한 시간(초)입니다.
+    private static let settleSeconds: TimeInterval = 2
+    private var lastSwipe = Date.distantPast
+    private var lastRealign = Date.distantPast
+
+    var isRecent: Bool {
+        Date().timeIntervalSince(lastSwipe) < Self.settleSeconds
+    }
+
+    func watch(_ pan: UIPanGestureRecognizer) {
+        pan.addTarget(self, action: #selector(didPan))
+    }
+
+    func reset() {
+        lastSwipe = .distantPast
+    }
+
+    /// 다시 맞추기가 끝없이 되풀이되지 않도록 1초에 한 번만 허락합니다.
+    func shouldRealign() -> Bool {
+        guard Date().timeIntervalSince(lastRealign) > 1 else {
+            return false
+        }
+        lastRealign = Date()
+        return true
+    }
+
+    @objc private func didPan(_ pan: UIPanGestureRecognizer) {
+        let translation = pan.translation(in: nil)
+        if abs(translation.x) > abs(translation.y) {
+            lastSwipe = Date()
+        }
+    }
 }
 
 /// 사진 한 장입니다. 동영상은 재생하기 전까지 대표 장면을 보여 줍니다.

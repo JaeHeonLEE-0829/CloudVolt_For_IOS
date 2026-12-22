@@ -309,7 +309,7 @@ public actor DriveResumableChunkSink: TransferChunkSink {
             guard attempts <= 100 else {
                 throw TransferPipelineError.incompleteTransfer
             }
-            switch try await client.uploadChunk(session: activeSession, data: pending, offset: pendingOffset) {
+            switch try await sendOrCheck(session: activeSession, data: pending, offset: pendingOffset) {
             case let .completed(file):
                 completedFile = file
                 nextOffset = totalBytes
@@ -320,11 +320,35 @@ public actor DriveResumableChunkSink: TransferChunkSink {
                     nextOffset = max(nextOffset, receivedBytes)
                     return
                 }
+                // 앞서 보낸 부분까지 서버에 없으면 이 세션으로는 이어 보낼 수 없습니다.
+                guard receivedBytes >= offset else {
+                    throw DriveError.connectionInterrupted
+                }
                 // 서버가 덜 받았으면 받은 지점부터 남은 부분을 다시 보냅니다.
-                let resendStart = max(receivedBytes, offset)
-                pending = chunk.subdata(in: Int(resendStart - offset) ..< chunk.count)
-                pendingOffset = resendStart
+                pending = chunk.subdata(in: Int(receivedBytes - offset) ..< chunk.count)
+                pendingOffset = receivedBytes
             }
+        }
+    }
+
+    /// 조각을 보냅니다. 끊기면 서버가 받은 지점을 물어, 큰 파일을 처음부터 다시 올리지 않게 합니다.
+    private func sendOrCheck(
+        session: DriveResumableUploadSession,
+        data: Data,
+        offset: Int64
+    ) async throws -> DriveUploadChunkResult {
+        do {
+            return try await client.uploadChunk(session: session, data: data, offset: offset)
+        } catch let sendError as DriveError where sendError.isRetryable {
+            for seconds in [1, 2, 4, 8, 16] {
+                try await Task.sleep(for: .seconds(seconds))
+                do {
+                    return try await client.queryUploadStatus(session: session)
+                } catch let error as DriveError where error.isRetryable {
+                    continue
+                }
+            }
+            throw sendError
         }
     }
 

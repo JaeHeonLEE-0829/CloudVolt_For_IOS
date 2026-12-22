@@ -18,6 +18,8 @@ public struct SafetyView: View {
     var playbackCacheActions: PlaybackCacheSettingsActions?
     /// 동영상 화질 정책 설정 화면이 보여 줄 파일별 기억·폴더별 정책입니다.
     var mediaViewModel: MediaViewModel?
+    /// 삭제를 되돌릴 수 있는 시간 설정을 바꿀 탐색기 뷰 모델입니다.
+    var browserViewModel: BrowserViewModel?
     @State private var showsLogoutConfirmation = false
     @Environment(\.colorScheme) var colorScheme
 
@@ -25,12 +27,14 @@ public struct SafetyView: View {
         viewModel: SafetyViewModel = SafetyViewModel(),
         page: Page,
         playbackCacheActions: PlaybackCacheSettingsActions? = nil,
-        mediaViewModel: MediaViewModel? = nil
+        mediaViewModel: MediaViewModel? = nil,
+        browserViewModel: BrowserViewModel? = nil
     ) {
         self.viewModel = viewModel
         self.page = page
         self.playbackCacheActions = playbackCacheActions
         self.mediaViewModel = mediaViewModel
+        self.browserViewModel = browserViewModel
     }
 
     public var body: some View {
@@ -64,6 +68,13 @@ public struct SafetyView: View {
         }
         .refreshable {
             await viewModel.load()
+        }
+        .task(id: viewModel.statusMessage) {
+            guard viewModel.statusMessage != nil else { return }
+            try? await Task.sleep(for: .seconds(viewModel.settings.noteAutoHideSeconds))
+            if !Task.isCancelled {
+                viewModel.dismissStatus()
+            }
         }
         .confirmationDialog(
             "로그아웃할까요?",
@@ -186,7 +197,7 @@ public struct SafetyView: View {
         } header: {
             Text("로컬 백업 스냅샷")
         } footer: {
-            Text("설정·즐겨찾기·전송 큐 같은 핵심 상태를 기기 안에만 백업해요. 최신 14개까지 보관합니다.")
+            Text("앱 잠금과 화면 설정을 기기 안에만 백업해요. 최신 14개까지 보관하고, 앱에서 되돌리는 기능은 아직 없어요.")
         }
     }
 

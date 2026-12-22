@@ -12,7 +12,11 @@ extension TransferEngine {
                 return
             }
             do {
-                try await executor.transfer(item: item) { [self] bytes in
+                let pace = TransferPace(
+                    rateGate: rateLimitGate(for: item.direction),
+                    chunkByteCount: perfLevel.chunkByteCount
+                )
+                try await executor.transfer(item: item, pace: pace) { [self] bytes in
                     await recordProgress(itemID: itemID, generation: generation, bytes: bytes)
                 }
                 if isCurrent(itemID: itemID, generation: generation) {
@@ -65,9 +69,6 @@ extension TransferEngine {
     /// 실패를 분류합니다. 재시도 대기를 마치고 다시 시도해야 하면 `true`입니다.
     func handleFailure(itemID: String, generation: UUID, error: Error) async -> Bool {
         guard isCurrent(itemID: itemID, generation: generation), !Task.isCancelled else {
-            return false
-        }
-        if error is CancellationError {
             return false
         }
         let failure = classify(error)
@@ -143,6 +144,10 @@ extension TransferEngine {
         if let driveError = error as? DriveError {
             return TransferFailure(driveError: driveError)
         }
+        // 멈추거나 취소한 전송은 여기까지 오지 않습니다. 시스템이 끊은 요청이므로 다시 시도합니다.
+        if error is CancellationError {
+            return TransferFailure(driveError: .connectionInterrupted)
+        }
         // 알 수 없는 오류의 원문은 경로 등 민감정보가 섞일 수 있어 노출하지 않습니다.
         return .fatal(message: "전송 중 문제가 발생했습니다. 다시 시도해 주세요.")
     }
@@ -171,6 +176,10 @@ extension TransferEngine {
             return
         }
         updateItem(itemID) { item in
+            // 이어받아 나아간 다운로드는 시도 횟수를 새로 셉니다. 큰 파일이 드문드문 끊겨도 실패하지 않습니다.
+            if item.direction == .download, bytes > item.transferredBytes {
+                item.attemptCount = 1
+            }
             item.transferredBytes = item.totalBytes > 0
                 ? min(max(0, bytes), item.totalBytes)
                 : max(0, bytes)

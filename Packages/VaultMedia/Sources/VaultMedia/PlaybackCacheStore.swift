@@ -35,6 +35,8 @@ public actor PlaybackCacheStore {
     private static let entryPrefix = "entry-"
     private static let settingsFileName = "settings.json"
     private static let blockFileExtension = "blk"
+    /// 블록을 저장할 때 남겨 둘 기기 여유 공간입니다(압축 풀기와 같은 200MB).
+    private static let freeSpaceMarginByteCount: Int64 = 200 * 1_024 * 1_024
 
     private let directoryURL: URL
     private let locationDescription: String?
@@ -95,11 +97,14 @@ public actor PlaybackCacheStore {
         settings: PlaybackCacheSettings? = nil
     ) -> PlaybackCacheStore {
         let (url, description) = defaultDirectory()
-        return PlaybackCacheStore(
+        let store = PlaybackCacheStore(
             directoryURL: url,
             settings: settings,
             locationDescription: description
         )
+        // 다시 재생하지 않은 블록은 조회로 지워지지 않으므로, 앱을 켤 때 만료된 것을 치웁니다.
+        Task(priority: .utility) { _ = try? await store.prune() }
+        return store
     }
 
     /// 기본 캐시 폴더와 표시용 위치 설명입니다.
@@ -310,11 +315,13 @@ public actor PlaybackCacheStore {
         if let capacity = effectiveCapacityByteCount, byteCount > capacity {
             throw PlaybackCacheError.entryTooLarge
         }
+        // 상한이 기기 여유 공간보다 커도(무제한 포함) 기기를 가득 채우지 않습니다.
+        if let free = volumeSpace().free, free - byteCount < Self.freeSpaceMarginByteCount {
+            throw PlaybackCacheError.insufficientFreeSpace
+        }
         try ensureDirectory()
         if estimatedUsedByteCount == nil {
-            estimatedUsedByteCount = try? scanEntries().reduce(Int64(0)) {
-                $0 + $1.byteCount
-            }
+            _ = try? prune(now: now)
         }
         let destination = blockEntryURL(itemID: itemID, blockIndex: blockIndex)
         var previousByteCount: Int64 = 0
@@ -336,8 +343,9 @@ public actor PlaybackCacheStore {
             estimatedUsedByteCount = max(0, used - previousByteCount + byteCount)
         }
         if let capacity = effectiveCapacityByteCount, capacity < (estimatedUsedByteCount ?? 0) {
-            let result = try prune(now: now)
-            estimatedUsedByteCount = result.remainingByteCount
+            // 상한에 딱 맞추면 다음 블록마다 폴더 전체를 다시 훑으므로 5%쯤 여유를 두고 지웁니다.
+            let blockByteCount = VideoBlockCachePlanner.blockByteCount
+            _ = try prune(now: now, headroom: capacity / 20 / blockByteCount * blockByteCount)
         }
     }
 
@@ -430,6 +438,11 @@ public actor PlaybackCacheStore {
     /// 만료된 항목 먼저, 그다음 용량 초과분을 오래된 순으로 지웁니다.
     @discardableResult
     public func prune(now: Date = Date()) throws -> PlaybackCachePruneResult {
+        try prune(now: now, headroom: 0)
+    }
+
+    /// 상한을 넘었으면 상한보다 `headroom`만큼 적게 남을 때까지 지웁니다.
+    private func prune(now: Date, headroom: Int64) throws -> PlaybackCachePruneResult {
         let entries = try scanEntries()
         // 심볼릭 링크는 실제 캐시 파일이 아니므로 항상 제거합니다.
         var remaining: [StoredEntry] = []
@@ -457,7 +470,7 @@ public actor PlaybackCacheStore {
             }
         }
 
-        let eviction = try evictOverCapacity(survivors)
+        let eviction = try evictOverCapacity(survivors, headroom: headroom)
         survivors = eviction.survivors
         removedCount += eviction.result.removedEntryCount
         freed += eviction.result.freedByteCount
@@ -797,7 +810,8 @@ private extension PlaybackCacheStore {
 
     /// 용량 상한을 넘는 만큼 오래된 순(LRU)으로 지웁니다.
     private func evictOverCapacity(
-        _ survivors: [StoredEntry]
+        _ survivors: [StoredEntry],
+        headroom: Int64
     ) throws -> (survivors: [StoredEntry], result: PlaybackCachePruneResult) {
         guard let capacity = effectiveCapacityByteCount else {
             let result = PlaybackCachePruneResult(
@@ -808,6 +822,7 @@ private extension PlaybackCacheStore {
             return (survivors, result)
         }
         var total = survivors.reduce(Int64(0)) { $0 + $1.byteCount }
+        let target = total > capacity ? capacity - headroom : capacity
         let lruOrder = survivors.sorted {
             if $0.lastAccessAt != $1.lastAccessAt {
                 return $0.lastAccessAt < $1.lastAccessAt
@@ -816,7 +831,7 @@ private extension PlaybackCacheStore {
         }
         var evictedKeys = Set<String>()
         var freed: Int64 = 0
-        for entry in lruOrder where total > capacity {
+        for entry in lruOrder where total > target {
             try removeEntryFile(entry)
             evictedKeys.insert(entry.key)
             freed += entry.byteCount

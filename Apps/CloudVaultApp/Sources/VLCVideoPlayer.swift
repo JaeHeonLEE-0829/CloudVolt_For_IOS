@@ -134,10 +134,8 @@ struct VLCVideoPlayerView: View {
             return
         }
         engine.start(url: url)
-        // 기본 앱처럼 열면 바로 재생합니다.
-        if !viewModel.isPlaying {
-            viewModel.togglePlay()
-        }
+        // 기본 앱처럼 열면 바로 재생합니다. 작은 화면으로 옮긴 멈춘 영상은 멈춘 채로 둡니다.
+        viewModel.startPlaybackOnce()
         while !Task.isCancelled {
             engine.tick(viewModel: viewModel)
             engine.refreshLayout()

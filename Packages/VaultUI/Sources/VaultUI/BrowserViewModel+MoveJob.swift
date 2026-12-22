@@ -21,6 +21,11 @@ public extension BrowserViewModel {
         to destinationPath: String,
         operation: VaultJobOperation
     ) {
+        // 새 작업으로 바꾸면 남은 항목이 말없이 빠지므로 먼저 끝내게 합니다.
+        guard moveJob?.state.isActive != true else {
+            errorMessage = "아직 끝나지 않은 이동·복사가 있어요. 끝나거나 취소한 뒤 다시 시도해 주세요."
+            return
+        }
         let destination = VaultPath.normalized(destinationPath)
         let targets = validatedTargets(items, destinationPath: destination, operation: operation)
         guard !targets.isEmpty else {
@@ -29,10 +34,18 @@ public extension BrowserViewModel {
         // 아직 열지 않은 폴더면 먼저 불러와야 겹치는 이름을 빠짐없이 알 수 있습니다.
         if actions.loadFolderItems != nil, folderLoadStates[destination] != .loaded {
             Task {
-                await loadFolderDirectly(path: destination)
-                if folderLoadStates[destination] == .loaded {
-                    requestMoveOrCopy(items: items, to: destination, operation: operation)
+                while folderLoadStates[destination] == .loading {
+                    try? await Task.sleep(for: .milliseconds(100))
                 }
+                if folderLoadStates[destination] != .loaded {
+                    await loadFolderDirectly(path: destination)
+                }
+                guard folderLoadStates[destination] == .loaded else {
+                    errorMessage = "\(operation.koreanTitle)할 폴더를 확인하지 못해 시작하지 않았어요. "
+                        + "연결을 확인하고 다시 시도해 주세요."
+                    return
+                }
+                requestMoveOrCopy(items: items, to: destination, operation: operation)
             }
             return
         }
@@ -227,9 +240,10 @@ public extension BrowserViewModel {
             return
         }
         moveJob = job
+        let jobID = job.id
         selection.clear()
         while true {
-            guard var current = moveJob, current.state == .running,
+            guard var current = moveJob, current.id == jobID, current.state == .running,
                   let entry = current.beginNextEntry(now: clock.now())
             else {
                 break
@@ -243,10 +257,10 @@ public extension BrowserViewModel {
                     try await actions.copy([entry.item], current.destinationPath, current.policy)
                 }
                 applyJobEntryLocally(entry, operation: current.operation, destinationPath: current.destinationPath)
-                mutateMoveJob { $0.markDone(itemID: entry.id, now: clock.now()) }
+                mutateMoveJob(id: jobID) { $0.markDone(itemID: entry.id, now: clock.now()) }
                 errorMessage = nil
             } catch {
-                mutateMoveJob {
+                mutateMoveJob(id: jobID) {
                     $0.markFailed(
                         itemID: entry.id,
                         message: failureMessage(for: error),
@@ -257,13 +271,14 @@ public extension BrowserViewModel {
         }
         // 실제 보관함에서는 복사본의 임시 ID 등을 서버 목록으로
         // 확정합니다. 멈춘 작업은 재개 후 끝날 때 다시 맞춥니다.
-        if actions.isLiveDataSource, moveJob?.state.isActive != true {
+        if actions.isLiveDataSource, let job = moveJob, job.id == jobID, !job.state.isActive {
             await refreshItems()
         }
     }
 
-    private func mutateMoveJob(_ mutate: (inout VaultJob) -> Void) {
-        guard var job = moveJob else {
+    /// 취소하고 새로 시작한 작업에 앞 작업의 늦은 결과를 적지 않습니다.
+    private func mutateMoveJob(id: String, _ mutate: (inout VaultJob) -> Void) {
+        guard var job = moveJob, job.id == id else {
             return
         }
         mutate(&job)

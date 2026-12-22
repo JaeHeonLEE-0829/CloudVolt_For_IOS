@@ -1,4 +1,5 @@
 @testable import CloudVaultApp
+import DriveClient
 import XCTest
 
 /// 썸네일 캐시가 같은 요청을 합치는지 확인합니다(이슈 #12).
@@ -39,6 +40,23 @@ final class AppThumbnailCacheTests: XCTestCase {
         XCTAssertEqual(results, Array(repeating: expected, count: 5))
         let buildCount = await counter.value
         XCTAssertEqual(buildCount, 1)
+    }
+
+    /// 연결이 끊겨 못 만든 썸네일은 바로 다시 만들고, 파일 탓인 실패만 잠시 미룹니다.
+    func testConnectionFailureIsRetriedImmediately() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = AppThumbnailCache(directory: directory)
+        let failures: [(key: String, error: DriveError, retried: Data?)] = [
+            ("offline", .networkUnavailable, Data([1])),
+            ("missing", .notFound, nil),
+        ]
+        for (key, error, retried) in failures {
+            _ = try? await cache.thumbnail(forKey: key) { throw error }
+            let result = try await cache.thumbnail(forKey: key) { Data([1]) }
+            XCTAssertEqual(result, retried)
+        }
     }
 
     /// 느린 동영상이 자리를 다 차지해도 작은 사진은 바로 만들고, 한꺼번에 몰리면 속도를 늦춥니다.

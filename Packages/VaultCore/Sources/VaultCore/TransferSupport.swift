@@ -53,16 +53,16 @@ public struct TransferETAEstimator: Sendable {
     }
 
     /// 누적 전송 바이트를 기록합니다.
+    ///
+    /// 여러 파일이 조각을 잇따라 끝내면 순간 속도가 튀므로 1초 넘게 모아서 잽니다.
     public mutating func record(transferredBytes: Int64, at date: Date) {
-        defer {
-            lastBytes = transferredBytes
-            lastDate = date
-        }
-        guard let lastBytes, let lastDate else {
+        let elapsed = lastDate.map { date.timeIntervalSince($0) } ?? 1
+        guard elapsed >= 1 || elapsed < 0 else {
             return
         }
-        let elapsed = date.timeIntervalSince(lastDate)
-        let delta = transferredBytes - lastBytes
+        let delta = transferredBytes - (lastBytes ?? transferredBytes)
+        lastBytes = transferredBytes
+        lastDate = date
         guard elapsed > 0, delta > 0 else {
             return
         }

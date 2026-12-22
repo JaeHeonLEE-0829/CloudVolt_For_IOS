@@ -58,7 +58,8 @@ public struct SearchActions: Sendable {
                 await index.status
             },
             rebuildIndex: {
-                try await synchronizer.sync(rebuild: true)
+                // 만들다 멈췄으면 모은 곳부터 잇고, 색인이 실패 상태면 저절로 처음부터 만듭니다.
+                try await synchronizer.sync()
             }
         )
         actions.syncIndex = { try? await synchronizer.sync() }
@@ -73,7 +74,15 @@ public final class SearchViewModel {
     public var query: String = ""
     public var scope: VaultSearchScope = .entireVault
     /// 범위 칩에 표시할 현재 폴더 경로입니다.
-    public var currentFolderPath: String = VaultPath.root
+    public var currentFolderPath: String = VaultPath.root {
+        didSet {
+            // 칩에 없는 옛 폴더로 검색 범위가 묶여 있지 않게 합니다.
+            if !scopeOptions.contains(scope) {
+                scope = .entireVault
+            }
+        }
+    }
+
     public private(set) var results: [VaultSearchResult] = []
     public private(set) var recentQueries: [String] = []
     public private(set) var recentSearchEnabled = true
@@ -92,6 +101,8 @@ public final class SearchViewModel {
     private let actions: SearchActions
     @ObservationIgnored
     private let recentStore: RecentSearchStore
+    @ObservationIgnored
+    private var isSyncingIndex = false
 
     public init(
         currentFolderPath initialFolderPath: String = VaultPath.root,
@@ -114,17 +125,33 @@ public final class SearchViewModel {
         indexStatus = await actions.indexStatus()
         recentQueries = await recentStore.queries
         recentSearchEnabled = await recentStore.isEnabled
-        let sync = Task { [actions] in await actions.syncIndex() }
+        let wasReady = indexStatus == .ready
+        isSyncingIndex = true
+        let sync = Task { [weak self, actions] in
+            await actions.syncIndex()
+            self?.isSyncingIndex = false
+        }
         // 처음 만드는 동안에도 상태가 바뀌면 화면에 반영합니다. 화면을 닫으면 멈춥니다.
-        while indexStatus != .ready, !Task.isCancelled {
+        while isSyncingIndex, indexStatus != .ready, !Task.isCancelled {
             try? await Task.sleep(for: .seconds(2))
             indexStatus = await actions.indexStatus()
-            if indexStatus == .failed {
-                break
-            }
         }
         await sync.value
-        indexStatus = await actions.indexStatus()
+        // 맞추기가 끝났는데 준비되지 않았으면 실패한 것입니다. 만드는 중으로 두면 다시 시도할 수 없습니다.
+        indexStatus = await actions.indexStatus() == .ready ? .ready : .failed
+        // 색인을 만드는 동안 찾은 결과는 일부뿐이므로 다시 찾습니다.
+        if !wasReady, indexStatus == .ready, !Task.isCancelled {
+            await search(recordRecent: false)
+        }
+    }
+
+    /// 로그아웃하면 이전 계정의 검색어와 파일 이름을 남기지 않습니다.
+    public func reset() async {
+        query = ""
+        results = []
+        scope = .entireVault
+        errorMessage = nil
+        await clearRecentQueries()
     }
 
     public func selectScope(_ newScope: VaultSearchScope) async {

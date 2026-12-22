@@ -9,6 +9,7 @@ private final class MockTrashService: TrashDriveServicing, @unchecked Sendable {
     private let lock = NSLock()
     var trashedFiles: [DriveFile] = []
     var childrenByParent: [String: [DriveFile]] = [:]
+    var metadataError: DriveError?
     private(set) var restoredIDs: [String] = []
     private(set) var renamedNames: [String: String] = [:]
     private(set) var deletedIDs: [String] = []
@@ -22,6 +23,9 @@ private final class MockTrashService: TrashDriveServicing, @unchecked Sendable {
     }
 
     func fileMetadata(id: String) async throws -> DriveFile {
+        if let metadataError {
+            throw metadataError
+        }
         let file = lock.withLock {
             trashedFiles.first { $0.id == id }
                 ?? childrenByParent.values.flatMap(\.self).first { $0.id == id }
@@ -33,7 +37,12 @@ private final class MockTrashService: TrashDriveServicing, @unchecked Sendable {
     }
 
     func restoreFromTrash(fileID: String) async throws {
-        lock.withLock { restoredIDs.append(fileID) }
+        lock.withLock {
+            restoredIDs.append(fileID)
+            for index in trashedFiles.indices where trashedFiles[index].id == fileID {
+                trashedFiles[index].trashed = false
+            }
+        }
     }
 
     func rename(fileID: String, encryptedName: String) async throws {
@@ -273,6 +282,8 @@ final class TrashEngineTests: XCTestCase {
         let listing = try await engine.loadListing()
         XCTAssertEqual(Set(listing.items.map(\.id)), ["file-1", "file-2"])
         XCTAssertEqual(listing.totalCount, 2)
+        // 살아 있는 폴더에서 지운 항목도 원래 위치를 보여 줍니다.
+        XCTAssertEqual(listing.items.first { $0.id == "file-2" }?.originalPath, "/사진/여행.jpg")
 
         // 비우기도 보관함 항목만 지웁니다.
         try await engine.emptyTrash()
@@ -309,5 +320,46 @@ final class TrashEngineTests: XCTestCase {
         XCTAssertEqual(marker.kind, .deleted)
         XCTAssertTrue(marker.isRecent(now: now))
         XCTAssertFalse(marker.isRecent(now: now.addingTimeInterval(25 * 3_600)))
+    }
+}
+
+extension TrashEngineTests {
+    /// 상위 폴더를 확인하다 연결이 끊기면 "빈 휴지통"이나 "비웠어요"로 보이면 안 됩니다.
+    func testConnectionFailureIsNotReportedAsEmptyTrash() async throws {
+        let service = MockTrashService()
+        service.trashedFiles = try [encryptedFile(id: "file-1", name: "메모.txt", parentID: "live-folder")]
+        service.metadataError = .networkUnavailable
+        let engine = VaultTrashEngine(service: service, crypt: crypt, vaultRootID: vaultRootID)
+        do {
+            try await engine.emptyTrash()
+            XCTFail("연결 오류를 알려야 합니다")
+        } catch {
+            XCTAssertEqual(error as? DriveError, .networkUnavailable)
+        }
+        XCTAssertTrue(service.deletedIDs.isEmpty)
+    }
+
+    /// 휴지통에 있는 폴더와 그 안의 항목을 함께 다룰 때의 순서입니다.
+    func testFolderAndChildRestoreAndDeleteOrder() async throws {
+        let service = MockTrashService()
+        service.trashedFiles = try [
+            encryptedFile(id: "file-1", name: "여행.jpg", parentID: "folder-1"),
+            encryptedFile(id: "folder-1", name: "사진", folder: true, parentID: vaultRootID),
+        ]
+        let engine = VaultTrashEngine(service: service, crypt: crypt, vaultRootID: vaultRootID)
+        let items = try await engine.loadListing().items
+
+        // 폴더가 휴지통에 있으면 안의 항목만 되살릴 수 없습니다.
+        let childOnly = await engine.restore(items: items.filter { $0.id == "file-1" })
+        XCTAssertEqual(childOnly.failures.count, 1)
+        XCTAssertTrue(service.restoredIDs.isEmpty)
+
+        let deleted = await engine.deletePermanently(items: items.reversed())
+        XCTAssertTrue(deleted.isFullySuccessful)
+        XCTAssertEqual(service.deletedIDs, ["file-1", "folder-1"])
+
+        let both = await engine.restore(items: items)
+        XCTAssertTrue(both.isFullySuccessful)
+        XCTAssertEqual(service.restoredIDs, ["folder-1", "file-1"])
     }
 }

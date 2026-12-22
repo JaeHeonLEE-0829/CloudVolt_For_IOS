@@ -171,7 +171,7 @@ public struct MediaViewerView: View {
             }
             .task(id: viewModel.currentItem?.id) {
                 shareURL = nil
-                await viewModel.loadCurrentContent()
+                await viewModel.loadCurrentContent(reopensStream: false)
                 shareURL = await viewModel.localFileURL()
                 await viewModel.preloadNeighbors()
             }
@@ -273,7 +273,13 @@ public struct MediaViewerView: View {
     }
 
     /// 상태는 닫힌 뒤에 여는 쪽이 비웁니다. 먼저 비우면 돌아갈 썸네일을 찾지 못합니다.
+    ///
+    /// PiP 창이 떠 있으면 보던 영상이 꺼지지 않도록 작은 화면으로 내립니다.
     func closeViewer() {
+        if viewModel.streamPlayer.isPictureInPictureActive, !viewModel.isMiniPlayer {
+            viewModel.minimize()
+            return
+        }
         if let onClose {
             onClose()
         } else {

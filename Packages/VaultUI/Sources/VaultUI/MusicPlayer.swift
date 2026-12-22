@@ -33,6 +33,9 @@ public final class MusicPlayer {
     private var loadTask: Task<Void, Never>?
     @ObservationIgnored
     private var pausedAt: Date?
+    /// 사용자가 재생을 바라는지입니다. 불러오는 중에 멈췄거나, 멈춰 둔 채 통화가 끝났을 때 저절로 재생하지 않게 합니다.
+    @ObservationIgnored
+    private(set) var wantsPlayback = false
     @ObservationIgnored
     private var observers: Set<AnyCancellable> = []
     /// 불러오기가 이보다 오래 걸리면 멈춘 것으로 보고 다시 시도할 수 있게 오류로 바꿉니다.
@@ -77,11 +80,18 @@ public final class MusicPlayer {
     }
 
     func pause() {
+        wantsPlayback = false
+        pausedAt = Date()
         player.pause()
     }
 
     func resume() {
-        guard currentItem != nil, !isLoading else {
+        guard currentItem != nil else {
+            return
+        }
+        wantsPlayback = true
+        guard !isLoading else {
+            player.play()
             return
         }
         let isStale = pausedAt.map { Date().timeIntervalSince($0) > Self.streamLifetime } ?? false
@@ -129,6 +139,7 @@ public final class MusicPlayer {
     /// 재생을 끝내고 작은 재생 막대도 없앱니다.
     func stop() {
         loadTask?.cancel()
+        pause()
         player.replaceCurrentItem(with: nil)
         currentItem = nil
         queue = nil
@@ -154,6 +165,7 @@ public final class MusicPlayer {
         }
         currentItem = item
         position = start
+        wantsPlayback = true
         pausedAt = nil
         errorMessage = nil
         isLoading = true
@@ -172,7 +184,7 @@ public final class MusicPlayer {
                     await player.seek(to: CMTime(seconds: start, preferredTimescale: 600))
                 }
                 try Task.checkCancellation()
-                player.play()
+                if wantsPlayback { player.play() }
                 let length = try await asset.load(.duration)
                 try Task.checkCancellation()
                 duration = length.isNumeric ? length.seconds : 0
@@ -282,9 +294,12 @@ private extension MusicPlayer {
         center.publisher(for: AVAudioSession.interruptionNotification)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] notification in
+                guard let self, wantsPlayback else {
+                    return
+                }
                 let options = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
                 if AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume) {
-                    self?.resume()
+                    resume()
                 }
             }
             .store(in: &observers)
@@ -332,7 +347,7 @@ private extension MusicPlayer {
         if queue?.advance(automatic: true) == true {
             loadCurrent()
         } else {
-            player.pause()
+            pause()
             seek(to: 0)
         }
     }
@@ -367,6 +382,10 @@ private extension MusicPlayer {
     }
 
     func updateNowPlaying() {
+        // 재생을 끝낸 뒤 늦게 온 상태 알림이 잠금 화면에 끝난 곡을 되살리지 않게 합니다.
+        guard currentItem != nil else {
+            return
+        }
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: title,
             MPMediaItemPropertyPlaybackDuration: duration,

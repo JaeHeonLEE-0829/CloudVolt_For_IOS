@@ -1,3 +1,4 @@
+import AVFoundation
 import VaultCore
 @testable import VaultUI
 import XCTest
@@ -31,6 +32,31 @@ final class MusicPlayerTests: XCTestCase {
         XCTAssertFalse(player.isLoading)
         XCTAssertNotNil(player.errorMessage)
         player.stop()
+    }
+
+    /// 불러오는 중에 멈춘 곡은 통화가 끝나도 저절로 재생하지 않습니다.
+    @MainActor
+    func testPauseWhileLoadingIsKept() async throws {
+        let song = VaultBrowserItem(id: "a", name: "a.mp3", isDirectory: false, size: 1, path: "/a.mp3")
+        let player = MusicPlayer(actions: MediaActions(streamURL: { _ in
+            try await Task.sleep(for: .seconds(60))
+            return nil
+        }))
+        player.play(song, in: [song])
+        XCTAssertTrue(player.wantsPlayback)
+        player.pause()
+        NotificationCenter.default.post(
+            name: AVAudioSession.interruptionNotification,
+            object: nil,
+            userInfo: [AVAudioSessionInterruptionOptionKey: AVAudioSession.InterruptionOptions.shouldResume.rawValue]
+        )
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(player.isLoading)
+        XCTAssertFalse(player.wantsPlayback)
+        player.resume()
+        XCTAssertTrue(player.wantsPlayback)
+        player.stop()
+        XCTAssertFalse(player.wantsPlayback)
     }
 
     func testRepairsKoreanTagsReadAsLatin1() {

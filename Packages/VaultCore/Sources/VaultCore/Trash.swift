@@ -213,7 +213,7 @@ public struct VaultTrashEngine: Sendable {
         var metadataCache: [String: DriveFile?] = [:]
         var files: [DriveFile] = []
         for file in allFiles {
-            let inVault = await isInVault(
+            let inVault = try await isInVault(
                 parentID: file.parents?.first,
                 knownByID: allByID,
                 metadataCache: &metadataCache
@@ -227,13 +227,18 @@ public struct VaultTrashEngine: Sendable {
         }
         let totalCount = sorted.count
         let page = Array(sorted.prefix(maximumItemCount))
-        return makeListing(page: page, totalCount: totalCount)
+        // 보관함 안인지 확인하며 읽은 살아 있는 상위 폴더도 원래 경로를 보여 주는 데 씁니다.
+        let ancestors = allByID.merging(metadataCache.compactMapValues(\.self)) { trashed, _ in trashed }
+        return makeListing(page: page, totalCount: totalCount, ancestors: ancestors)
     }
 
     /// 정렬·상한 적용이 끝난 페이지로 목록 항목을 만듭니다.
-    private func makeListing(page: [DriveFile], totalCount: Int) -> VaultTrashListing {
-        let byID = Dictionary(uniqueKeysWithValues: page.map { ($0.id, $0) })
-
+    private func makeListing(
+        page: [DriveFile],
+        totalCount: Int,
+        ancestors: [String: DriveFile]
+    ) -> VaultTrashListing {
+        var folderNames: [String: String] = [:]
         var items: [VaultTrashItem] = []
         items.reserveCapacity(page.count)
         var undecryptableCount = 0
@@ -242,7 +247,7 @@ public struct VaultTrashEngine: Sendable {
             if decryptedName == nil {
                 undecryptableCount += 1
             }
-            let ancestry = resolveAncestry(of: file, byID: byID)
+            let ancestry = resolveAncestry(of: file, byID: ancestors, folderNames: &folderNames)
             let originalPath = decryptedName.flatMap { name in
                 ancestry.parentPath.map { VaultPath.appending(name, to: $0) }
             }
@@ -278,7 +283,8 @@ public struct VaultTrashEngine: Sendable {
         var result = TrashOperationResult()
         // 같은 부모에 여러 항목을 복원할 때 예약 이름을 누적합니다.
         var reservedNamesByParent: [String: [String]] = [:]
-        for item in items {
+        // 폴더를 먼저 되살려야 함께 고른 안의 항목이 휴지통에 남지 않습니다.
+        for item in items.sorted(by: { $0.depth < $1.depth }) {
             do {
                 try await restoreOne(
                     item,
@@ -301,9 +307,10 @@ public struct VaultTrashEngine: Sendable {
     public func deletePermanently(items: [VaultTrashItem]) async -> TrashOperationResult {
         var result = TrashOperationResult()
         var metadataCache: [String: DriveFile?] = [:]
-        for item in items {
+        // 폴더를 먼저 지우면 함께 고른 안의 항목이 이미 없어져 실패로 보이므로 안쪽부터 지웁니다.
+        for item in items.sorted(by: { $0.depth > $1.depth }) {
             do {
-                let inVault = await isInVault(
+                let inVault = try await isInVault(
                     parentID: item.parentID,
                     knownByID: [:],
                     metadataCache: &metadataCache
@@ -312,6 +319,9 @@ public struct VaultTrashEngine: Sendable {
                     throw RestoreError.outsideVault
                 }
                 try await service.deletePermanently(fileID: item.id)
+                result.succeededIDs.append(item.id)
+            } catch DriveError.notFound {
+                // 이미 없어진 항목입니다.
                 result.succeededIDs.append(item.id)
             } catch {
                 result.failures.append(
@@ -347,6 +357,7 @@ public struct VaultTrashEngine: Sendable {
         case depthExceeded
         case conflict
         case missingParent
+        case parentTrashed
         case outsideVault
         case emptyTrashIncomplete(count: Int)
 
@@ -358,6 +369,8 @@ public struct VaultTrashEngine: Sendable {
                 "원래 위치에 같은 이름이 있어 복원하지 않았어요."
             case .missingParent:
                 "원래 위치를 찾을 수 없어 복원하지 않았어요."
+            case .parentTrashed:
+                "원래 폴더도 휴지통에 있어요. 그 폴더를 먼저 복원해 주세요."
             case .outsideVault:
                 "보관함 밖 항목이라 처리하지 않았어요."
             case let .emptyTrashIncomplete(count):
@@ -377,7 +390,7 @@ extension VaultTrashEngine {
             throw RestoreError.depthExceeded
         }
         var metadataCache: [String: DriveFile?] = [:]
-        let inVault = await isInVault(
+        let inVault = try await isInVault(
             parentID: item.parentID,
             knownByID: [:],
             metadataCache: &metadataCache
@@ -388,8 +401,11 @@ extension VaultTrashEngine {
         guard let parentID = item.parentID else {
             throw RestoreError.missingParent
         }
+        guard metadataCache[parentID]??.trashed != true else {
+            throw RestoreError.parentTrashed
+        }
         let siblings = try await service.children(ofParentID: parentID)
-            .filter { !$0.trashed }
+            .filter { !$0.trashed && $0.id != item.id }
         let siblingNames = siblings.compactMap { try? crypt.decryptName($0.name) }
         let reserved = reservedNamesByParent[parentID] ?? []
 
@@ -427,13 +443,13 @@ extension VaultTrashEngine {
     /// 부모 체인이 보관함 루트로 이어지는지 확인합니다.
     ///
     /// 휴지통 목록 안의 조상은 목록으로, 살아 있는 조상 폴더는
-    /// 메타데이터 조회(캐시됨)로 따라갑니다. 순환·조회 실패·부모
-    /// 없음은 보관함 밖으로 판정합니다.
+    /// 메타데이터 조회(캐시됨)로 따라갑니다. 순환·없어진 폴더·부모
+    /// 없음은 보관함 밖으로 판정하고, 연결 오류는 그대로 던집니다.
     private func isInVault(
         parentID: String?,
         knownByID: [String: DriveFile],
         metadataCache: inout [String: DriveFile?]
-    ) async -> Bool {
+    ) async throws -> Bool {
         var currentID = parentID
         var visited: Set<String> = []
         while let id = currentID {
@@ -450,7 +466,7 @@ extension VaultTrashEngine {
             } else if let cached = metadataCache[id] {
                 parent = cached
             } else {
-                parent = try? await service.fileMetadata(id: id)
+                parent = try await ancestor(id: id)
                 metadataCache[id] = .some(parent)
             }
             guard let parent else {
@@ -461,20 +477,29 @@ extension VaultTrashEngine {
         return false
     }
 
-    /// 부모 체인을 따라 원래 경로와 깊이를 구합니다.
-    /// 휴지통 목록 안의 조상과 보관함 루트까지만 해석하고,
-    /// 그 밖의 조상은 원래 위치 미상으로 둡니다(추가 API 호출 폭주 방지).
+    /// 없거나 볼 수 없는 폴더면 `nil`입니다. 연결 오류를 "없음"으로 보면 휴지통이 빈 것처럼 보입니다.
+    private func ancestor(id: String) async throws -> DriveFile? {
+        do {
+            return try await service.fileMetadata(id: id)
+        } catch DriveError.notFound, DriveError.forbidden {
+            return nil
+        }
+    }
+
+    /// 부모 체인을 따라 원래 경로와 깊이를 구합니다. 이미 읽은 폴더만 쓰고 Drive를 더 부르지 않습니다.
+    /// 이름을 풀 수 없는 폴더가 끼어 있으면 경로는 `nil`이고 깊이만 셉니다.
     private func resolveAncestry(
         of file: DriveFile,
-        byID: [String: DriveFile]
+        byID: [String: DriveFile],
+        folderNames: inout [String: String]
     ) -> (parentPath: String?, depth: Int) {
-        var segments: [String] = []
+        var segments: [String]? = []
         var depth = 0
         var visited: Set<String> = [file.id]
         var parentID = file.parents?.first
         while let currentParentID = parentID {
             if currentParentID == vaultRootID {
-                return (VaultPath.normalized("/" + segments.reversed().joined(separator: "/")), depth)
+                return (segments.map { VaultPath.normalized("/" + $0.reversed().joined(separator: "/")) }, depth)
             }
             guard depth < maximumDepth + 1,
                   !visited.contains(currentParentID),
@@ -484,10 +509,12 @@ extension VaultTrashEngine {
             }
             visited.insert(currentParentID)
             depth += 1
-            guard let parentName = try? crypt.decryptName(parent.name) else {
-                return (nil, depth)
+            if let name = folderNames[currentParentID] ?? (try? crypt.decryptName(parent.name)) {
+                folderNames[currentParentID] = name
+                segments?.append(name)
+            } else {
+                segments = nil
             }
-            segments.append(parentName)
             parentID = parent.parents?.first
         }
         return (nil, depth)

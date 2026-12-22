@@ -318,7 +318,12 @@ public actor BlockCachingMediaDataProvider: MediaDataProvider {
             return cached
         }
         if let prefetch = prefetches[key] {
-            return try await prefetch.value
+            do {
+                return try await prefetch.value
+            } catch {
+                // 캐시 비우기는 미리 받기만 멈춥니다. 재생 중인 이 요청은 직접 받아 이어 갑니다.
+                guard prefetch.isCancelled, !Task.isCancelled else { throw error }
+            }
         }
         return try await fetchBlock(
             itemID: itemID,

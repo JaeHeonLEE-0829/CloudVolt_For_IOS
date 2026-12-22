@@ -1,241 +1,348 @@
+import AVFoundation
+import AVKit
 import SwiftUI
-#if canImport(AVKit)
-    import AVFoundation
-    import AVKit
-#endif
 
-#if canImport(AVKit)
-    /// 스트리밍 URL로 만든 `AVPlayer`를 `MediaViewModel` 상태에 맞춰 움직입니다.
+/// 스트리밍 URL로 만든 `AVPlayer`와 그것을 그리는 시스템 플레이어 화면을 하나씩만 가집니다.
+///
+/// 뷰 모델이 소유하고 뷰어와 작은 화면이 함께 씁니다. 화면을 오갈 때 플레이어를 새로 만들지
+/// 않으므로 영상·재생 위치·PiP가 끊기지 않습니다. 항목이 바뀌거나 닫힐 때만 뷰 모델이 정리합니다.
+@MainActor
+@Observable
+final class MediaStreamPlayer {
+    /// 현재 플레이어입니다. 스트리밍 URL이 없으면 `nil`입니다.
+    private(set) var player: AVPlayer?
+    /// 화면 속 화면(PiP) 창이 떠 있는지 여부입니다.
+    private(set) var isPictureInPictureActive = false
+
+    @ObservationIgnored
+    private var loadedController: AVPlayerViewController?
+    @ObservationIgnored
+    private var pictureInPictureDelegate: PictureInPictureDelegate?
+    @ObservationIgnored
+    private var timeObserver: Any?
+    @ObservationIgnored
+    private var rateObserver: (any NSObjectProtocol)?
+    @ObservationIgnored
+    private var prepareTask: Task<Void, Never>?
+    /// 지금 열었거나 여는 중인 주소입니다. 같은 주소는 다시 열지 않습니다.
+    @ObservationIgnored
+    private var openedURL: URL?
+    @ObservationIgnored
+    private weak var boundViewModel: MediaViewModel?
+    /// 항목이 바뀐 뒤 늦게 도착한 이전 플레이어의 콜백을 버리는 데 씁니다.
+    @ObservationIgnored
+    private var generation = 0
+
+    /// 뷰어와 작은 화면이 번갈아 품는 단 하나의 시스템 플레이어 화면입니다.
+    var controller: AVPlayerViewController {
+        if let loadedController {
+            return loadedController
+        }
+        let delegate = PictureInPictureDelegate { [weak self] in self?.isPictureInPictureActive = $0 }
+        let controller = AVPlayerViewController()
+        controller.canStartPictureInPictureAutomaticallyFromInline = true
+        controller.delegate = delegate
+        controller.player = player
+        pictureInPictureDelegate = delegate
+        loadedController = controller
+        return controller
+    }
+
+    /// 뷰 모델의 지금 주소를 엽니다. 이미 열었거나 여는 중이면 그대로 이어 씁니다.
     ///
-    /// 동영상·오디오 플레이어 뷰가 함께 씁니다. 재생 위치는 플레이어가 0.5초마다
-    /// 뷰 모델에 알려주고(`syncPlaybackPosition`), 재생·일시정지·속도·시크는
-    /// 뷰 모델 상태가 바뀔 때 뷰가 이 객체의 메서드를 불러 플레이어에 전합니다.
-    @MainActor
-    @Observable
-    final class MediaStreamPlayer {
-        /// 현재 플레이어입니다. 스트리밍 URL이 없으면 `nil`입니다.
-        private(set) var player: AVPlayer?
-
-        @ObservationIgnored
-        private var timeObserver: Any?
-        @ObservationIgnored
-        private weak var boundViewModel: MediaViewModel?
-        /// 항목이 바뀐 뒤 늦게 도착한 이전 플레이어의 콜백을 버리는 데 씁니다.
-        @ObservationIgnored
-        private var generation = 0
-
-        /// 스트리밍 URL로 플레이어를 만들고 길이와 이어보기 위치를 맞춥니다.
-        /// URL이 `nil`이면 이전 플레이어만 정리합니다.
-        ///
-        /// 동영상인데 AVFoundation이 영상 트랙을 그리지 못하면(확장자가 `.mp4`여도
-        /// 안의 코덱이 시스템 디코더에 없는 경우) 소리만 나오고 화면에는 오디오
-        /// 아이콘만 나옵니다. 그때는 플레이어를 만들지 않고 대체 재생기(VLC)로
-        /// 넘기도록 뷰 모델에 기록합니다.
-        func prepare(url: URL?, viewModel: MediaViewModel, allowsFallback: Bool) async {
-            teardown()
-            guard let url else {
+    /// 여는 작업은 뷰가 아니라 이 객체에 묶여 있어, 준비하는 사이에 작은 화면으로 내려도 이어집니다.
+    func open(viewModel: MediaViewModel, allowsFallback: Bool) {
+        guard let url = viewModel.currentStreamURL, url != openedURL else {
+            return
+        }
+        teardown()
+        openedURL = url
+        boundViewModel = viewModel
+        viewModel.startPlaybackOnce()
+        let currentGeneration = generation
+        prepareTask = Task { [weak self, weak viewModel] in
+            guard let self, let viewModel else {
                 return
             }
-            let currentGeneration = generation
-            boundViewModel = viewModel
-            Self.activatePlaybackAudioSession()
-            guard let needsFallback = await recordFallbackIfNeeded(
-                url: url,
-                viewModel: viewModel,
-                allowsFallback: allowsFallback,
-                generation: currentGeneration
-            ), !needsFallback else {
-                return
-            }
-            let newPlayer = AVPlayer(url: url)
-            player = newPlayer
-            timeObserver = newPlayer.addPeriodicTimeObserver(
-                forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
-                queue: .main
-            ) { [weak self] time in
-                let seconds = time.seconds
-                Task { @MainActor [weak self] in
-                    self?.playerDidAdvance(to: seconds, generation: currentGeneration)
-                }
-            }
-            let loaded = await loadDuration(
-                of: newPlayer.currentItem,
-                viewModel: viewModel,
-                generation: currentGeneration
+            await prepare(url: url, viewModel: viewModel, allowsFallback: allowsFallback, generation: currentGeneration)
+        }
+    }
+
+    /// 플레이어를 만들고 길이와 이어보기 위치를 맞춥니다.
+    ///
+    /// 동영상인데 AVFoundation이 영상 트랙을 그리지 못하면(확장자가 `.mp4`여도
+    /// 안의 코덱이 시스템 디코더에 없는 경우) 소리만 나오고 화면에는 오디오
+    /// 아이콘만 나옵니다. 그때는 플레이어를 만들지 않고 대체 재생기(VLC)로
+    /// 넘기도록 뷰 모델에 기록합니다.
+    private func prepare(url: URL, viewModel: MediaViewModel, allowsFallback: Bool, generation currentGeneration: Int) async {
+        Self.activatePlaybackAudioSession()
+        guard let needsFallback = await recordFallbackIfNeeded(
+            url: url,
+            viewModel: viewModel,
+            allowsFallback: allowsFallback,
+            generation: currentGeneration
+        ), !needsFallback else {
+            return
+        }
+        let newPlayer = AVPlayer(url: url)
+        // PiP가 뜨지 않은 채 앱을 나가도 소리는 이어 냅니다.
+        newPlayer.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
+        player = newPlayer
+        loadedController?.player = newPlayer
+        let loaded = await loadDuration(
+            of: newPlayer.currentItem,
+            viewModel: viewModel,
+            generation: currentGeneration
+        )
+        guard loaded else {
+            return
+        }
+        if viewModel.position > 0 {
+            await newPlayer.seek(
+                to: CMTime(seconds: viewModel.position, preferredTimescale: 600),
+                toleranceBefore: .zero,
+                toleranceAfter: .zero
             )
-            guard loaded else {
-                return
-            }
-            if viewModel.position > 0 {
-                await newPlayer.seek(to: CMTime(seconds: viewModel.position, preferredTimescale: 600))
-            }
-            guard currentGeneration == generation else {
-                return
-            }
-            if viewModel.isPlaying {
-                newPlayer.play()
-                newPlayer.rate = Float(viewModel.effectiveRate)
+        }
+        guard currentGeneration == generation else {
+            return
+        }
+        // 이어볼 위치로 옮긴 뒤부터 관찰해, 옮기기 전의 0초가 그 위치를 덮어쓰지 않게 합니다.
+        observe(newPlayer, generation: currentGeneration)
+        if viewModel.isPlaying {
+            newPlayer.play()
+            newPlayer.rate = Float(viewModel.effectiveRate)
+        }
+    }
+
+    private func observe(_ newPlayer: AVPlayer, generation currentGeneration: Int) {
+        timeObserver = newPlayer.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
+            queue: .main
+        ) { [weak self] time in
+            let seconds = time.seconds
+            Task { @MainActor [weak self] in
+                self?.playerDidAdvance(to: seconds, generation: currentGeneration)
             }
         }
-
-        /// 항목에서 길이를 읽어 뷰 모델에 알립니다. 읽지 못하면 오류를 보고합니다.
-        /// 준비하는 사이에 항목이 바뀌거나 취소됐으면 `false`입니다.
-        private func loadDuration(
-            of item: AVPlayerItem?,
-            viewModel: MediaViewModel,
-            generation: Int
-        ) async -> Bool {
-            do {
-                let duration = try await item?.asset.load(.duration)
-                guard generation == self.generation else {
-                    return false
-                }
-                if let duration, duration.isNumeric {
-                    viewModel.duration = duration.seconds
-                }
-                return true
-            } catch {
-                guard generation == self.generation, !(error is CancellationError) else {
-                    return false
-                }
-                let nsError = error as NSError
-                viewModel.reportPlaybackFailure(
-                    errorDomain: nsError.domain,
-                    errorCode: nsError.code
-                )
-                return false
+        rateObserver = NotificationCenter.default.addObserver(
+            forName: AVPlayer.rateDidChangeNotification,
+            object: newPlayer,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                await self?.playerRateDidChange(generation: currentGeneration)
             }
         }
+    }
 
-        /// 뷰 모델의 재생 여부를 플레이어에 전합니다.
-        ///
-        /// 끝까지 재생한 뒤 다시 재생하면 뷰 모델 위치가 0으로 돌아가므로,
-        /// 플레이어 시간과 1초 넘게 다르면 먼저 그 위치로 옮깁니다.
-        func setPlaying(_ isPlaying: Bool, viewModel: MediaViewModel) {
-            guard let player else {
-                return
-            }
-            guard isPlaying else {
-                player.pause()
-                return
-            }
-            let playerSeconds = player.currentTime().seconds
-            if !playerSeconds.isFinite || abs(playerSeconds - viewModel.position) > 1 {
-                player.seek(
-                    to: CMTime(seconds: viewModel.position, preferredTimescale: 600)
-                )
-            }
-            player.play()
-            player.rate = Float(viewModel.effectiveRate)
-        }
-
-        /// 재생 중일 때만 속도를 바로 반영합니다.
-        func setRate(_ rate: Double, isPlaying: Bool) {
-            if isPlaying {
-                player?.rate = Float(rate)
-            }
-        }
-
-        /// 뷰 모델이 옮긴 위치로 플레이어를 옮깁니다. `rate`를 주면 멈춰 있을 때 그 속도로 다시 재생합니다.
-        func seek(to seconds: TimeInterval, resumingAt rate: Double? = nil) {
-            guard let player else {
-                return
-            }
-            player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
-            // 끝에서 멈춘 플레이어는 처음으로 옮겨도 스스로 다시 재생하지 않습니다(한 영상 반복).
-            if let rate, player.rate == 0 {
-                player.play()
-                player.rate = Float(rate)
-            }
-        }
-
-        /// 플레이어를 멈추고 시간 관찰을 해제합니다.
-        func teardown() {
-            generation += 1
-            if let timeObserver, let player {
-                player.removeTimeObserver(timeObserver)
-            }
-            timeObserver = nil
-            player?.pause()
-            player = nil
-            boundViewModel = nil
-        }
-
-        private func playerDidAdvance(to seconds: TimeInterval, generation: Int) {
+    /// 항목에서 길이를 읽어 뷰 모델에 알립니다. 읽지 못하면 오류를 보고합니다.
+    /// 준비하는 사이에 항목이 바뀌거나 취소됐으면 `false`입니다.
+    private func loadDuration(
+        of item: AVPlayerItem?,
+        viewModel: MediaViewModel,
+        generation: Int
+    ) async -> Bool {
+        do {
+            let duration = try await item?.asset.load(.duration)
             guard generation == self.generation else {
-                return
-            }
-            boundViewModel?.syncPlaybackPosition(seconds)
-        }
-
-        /// AVFoundation이 이 주소의 영상 트랙을 그릴 수 없다고 답하면 대체 재생기로
-        /// 넘기도록 뷰 모델에 기록하고 `true`를 돌려줍니다.
-        ///
-        /// 준비하는 사이에 다른 항목으로 넘어갔거나 취소됐으면 `nil`입니다.
-        /// 판단하지 못했거나 시스템 플레이어로 그릴 수 있으면 `false`입니다.
-        private func recordFallbackIfNeeded(
-            url: URL,
-            viewModel: MediaViewModel,
-            allowsFallback: Bool,
-            generation: Int
-        ) async -> Bool? {
-            guard allowsFallback, viewModel.currentItem?.kind == .video else {
                 return false
             }
-            let capability = await SystemVideoProbe.capability(of: url)
-            guard generation == self.generation, !Task.isCancelled else {
-                return nil
+            if let duration, duration.isNumeric {
+                viewModel.duration = duration.seconds
             }
-            guard let capability, !capability.canRenderVideo, let itemID = viewModel.currentItem?.id else {
-                return false
-            }
-            viewModel.useFallbackPlayback(for: itemID)
             return true
+        } catch {
+            guard generation == self.generation, !(error is CancellationError) else {
+                return false
+            }
+            let nsError = error as NSError
+            viewModel.reportPlaybackFailure(
+                errorDomain: nsError.domain,
+                errorCode: nsError.code
+            )
+            return false
         }
+    }
 
-        /// 무음 스위치가 켜져 있어도 소리가 나도록 재생 세션으로 바꿉니다.
-        private static func activatePlaybackAudioSession() {
-            #if os(iOS)
-                let session = AVAudioSession.sharedInstance()
-                try? session.setCategory(.playback, mode: .default)
-                try? session.setActive(true)
-            #endif
+    /// 뷰 모델의 재생 여부를 플레이어에 전합니다.
+    ///
+    /// 끝까지 재생한 뒤 다시 재생하면 뷰 모델 위치가 0으로 돌아가므로,
+    /// 플레이어 시간과 1초 넘게 다르면 먼저 그 위치로 옮깁니다.
+    /// 시스템 단추나 PiP 창에서 이미 재생을 시작했으면 그대로 둡니다.
+    func setPlaying(_ isPlaying: Bool, viewModel: MediaViewModel) {
+        guard let player else {
+            return
+        }
+        guard isPlaying else {
+            player.pause()
+            return
+        }
+        guard player.rate == 0 else {
+            return
+        }
+        let playerSeconds = player.currentTime().seconds
+        if !playerSeconds.isFinite || abs(playerSeconds - viewModel.position) > 1 {
+            player.seek(
+                to: CMTime(seconds: viewModel.position, preferredTimescale: 600)
+            )
+        }
+        player.play()
+        player.rate = Float(viewModel.effectiveRate)
+    }
+
+    /// 재생 중일 때만 속도를 바로 반영합니다.
+    func setRate(_ rate: Double, isPlaying: Bool) {
+        if isPlaying {
+            player?.rate = Float(rate)
         }
     }
 
-    extension View {
-        /// 뷰 모델의 스트리밍 URL·재생 상태 변화를 실제 플레이어에 연결합니다.
-        func mediaStreamPlayback(
-            viewModel: MediaViewModel,
-            streamPlayer: MediaStreamPlayer,
-            allowsFallback: Bool = true
-        ) -> some View {
-            task(id: viewModel.currentStreamURL) {
-                // 기본 앱처럼 열면 바로 재생합니다.
-                if viewModel.currentStreamURL != nil, !viewModel.isPlaying {
-                    viewModel.togglePlay()
-                }
-                await streamPlayer.prepare(
-                    url: viewModel.currentStreamURL,
-                    viewModel: viewModel,
-                    allowsFallback: allowsFallback
-                )
-            }
-            .onChange(of: viewModel.isPlaying) { _, isPlaying in
-                streamPlayer.setPlaying(isPlaying, viewModel: viewModel)
-            }
-            .onChange(of: viewModel.effectiveRate) { _, rate in
-                streamPlayer.setRate(rate, isPlaying: viewModel.isPlaying)
-            }
-            .onChange(of: viewModel.seekCount) { _, _ in
-                streamPlayer.seek(
-                    to: viewModel.position,
-                    resumingAt: viewModel.isPlaying ? viewModel.effectiveRate : nil
-                )
-            }
-            .onDisappear {
-                streamPlayer.teardown()
-            }
+    /// 뷰 모델이 옮긴 위치로 플레이어를 옮깁니다. `rate`를 주면 멈춰 있을 때 그 속도로 다시 재생합니다.
+    func seek(to seconds: TimeInterval, resumingAt rate: Double? = nil) {
+        guard let player else {
+            return
+        }
+        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
+        // 끝에서 멈춘 플레이어는 처음으로 옮겨도 스스로 다시 재생하지 않습니다(한 영상 반복).
+        if let rate, player.rate == 0 {
+            player.play()
+            player.rate = Float(rate)
         }
     }
-#endif
+
+    /// 플레이어를 멈추고 관찰을 해제합니다.
+    func teardown() {
+        generation += 1
+        prepareTask?.cancel()
+        prepareTask = nil
+        openedURL = nil
+        if let timeObserver, let player {
+            player.removeTimeObserver(timeObserver)
+        }
+        timeObserver = nil
+        if let rateObserver {
+            NotificationCenter.default.removeObserver(rateObserver)
+        }
+        rateObserver = nil
+        player?.pause()
+        player = nil
+        loadedController?.player = nil
+        boundViewModel = nil
+    }
+
+    private func playerDidAdvance(to seconds: TimeInterval, generation: Int) {
+        guard generation == self.generation, let viewModel = boundViewModel else {
+            return
+        }
+        let seekCount = viewModel.seekCount
+        viewModel.syncPlaybackPosition(seconds)
+        // 한 영상 반복: PiP로 앱 밖에 있으면 화면 갱신이 멈춰 있으므로 여기서 바로 처음으로 옮깁니다.
+        if viewModel.seekCount != seekCount {
+            seek(to: viewModel.position, resumingAt: viewModel.effectiveRate)
+        }
+    }
+
+    /// 시스템 재생 단추, PiP 창, 전화 등으로 멈추거나 다시 재생한 것을 뷰 모델에 맞춥니다.
+    private func playerRateDidChange(generation: Int) async {
+        guard generation == self.generation, let viewModel = boundViewModel, let player else {
+            return
+        }
+        if player.rate != 0 {
+            viewModel.syncPlaying(true)
+            return
+        }
+        // 재생 막대를 끄는 동안의 짧은 멈춤은 멈춘 것으로 보지 않습니다.
+        try? await Task.sleep(for: .milliseconds(300))
+        guard generation == self.generation, player.rate == 0 else {
+            return
+        }
+        // 끝에 닿아 멈춘 것이면 끝났을 때 할 일(반복·다음 영상)을 먼저 합니다.
+        playerDidAdvance(to: player.currentTime().seconds, generation: generation)
+        if generation == self.generation, player.rate == 0 {
+            viewModel.syncPlaying(false)
+        }
+    }
+
+    /// AVFoundation이 이 주소의 영상 트랙을 그릴 수 없다고 답하면 대체 재생기로
+    /// 넘기도록 뷰 모델에 기록하고 `true`를 돌려줍니다.
+    ///
+    /// 준비하는 사이에 다른 항목으로 넘어갔거나 취소됐으면 `nil`입니다.
+    /// 판단하지 못했거나 시스템 플레이어로 그릴 수 있으면 `false`입니다.
+    private func recordFallbackIfNeeded(
+        url: URL,
+        viewModel: MediaViewModel,
+        allowsFallback: Bool,
+        generation: Int
+    ) async -> Bool? {
+        guard allowsFallback, viewModel.currentItem?.kind == .video else {
+            return false
+        }
+        let capability = await SystemVideoProbe.capability(of: url)
+        guard generation == self.generation, !Task.isCancelled else {
+            return nil
+        }
+        guard let capability, !capability.canRenderVideo, let itemID = viewModel.currentItem?.id else {
+            return false
+        }
+        viewModel.useFallbackPlayback(for: itemID)
+        return true
+    }
+
+    /// 무음 스위치가 켜져 있어도 소리가 나도록 재생 세션으로 바꿉니다.
+    private static func activatePlaybackAudioSession() {
+        #if os(iOS)
+            let session = AVAudioSession.sharedInstance()
+            try? session.setCategory(.playback, mode: .moviePlayback)
+            try? session.setActive(true)
+        #endif
+    }
+}
+
+/// PiP 창이 떴는지와 닫혔는지만 알려 줍니다. 나머지 동작은 시스템에 맡깁니다.
+@MainActor
+private final class PictureInPictureDelegate: NSObject, AVPlayerViewControllerDelegate {
+    private let onChange: @MainActor (Bool) -> Void
+
+    init(onChange: @escaping @MainActor (Bool) -> Void) {
+        self.onChange = onChange
+        super.init()
+    }
+
+    nonisolated func playerViewControllerWillStartPictureInPicture(_: AVPlayerViewController) {
+        MainActor.assumeIsolated { onChange(true) }
+    }
+
+    nonisolated func playerViewController(
+        _: AVPlayerViewController,
+        failedToStartPictureInPictureWithError _: any Error
+    ) {
+        MainActor.assumeIsolated { onChange(false) }
+    }
+
+    nonisolated func playerViewControllerDidStopPictureInPicture(_: AVPlayerViewController) {
+        MainActor.assumeIsolated { onChange(false) }
+    }
+}
+
+extension View {
+    /// 뷰 모델의 스트리밍 URL·재생 상태 변화를 실제 플레이어에 연결합니다.
+    func mediaStreamPlayback(viewModel: MediaViewModel, allowsFallback: Bool = true) -> some View {
+        let streamPlayer = viewModel.streamPlayer
+        return onChange(of: viewModel.currentStreamURL, initial: true) { _, _ in
+            streamPlayer.open(viewModel: viewModel, allowsFallback: allowsFallback)
+        }
+        .onChange(of: viewModel.isPlaying) { _, isPlaying in
+            streamPlayer.setPlaying(isPlaying, viewModel: viewModel)
+        }
+        .onChange(of: viewModel.effectiveRate) { _, rate in
+            streamPlayer.setRate(rate, isPlaying: viewModel.isPlaying)
+        }
+        .onChange(of: viewModel.seekCount) { _, _ in
+            streamPlayer.seek(
+                to: viewModel.position,
+                resumingAt: viewModel.isPlaying ? viewModel.effectiveRate : nil
+            )
+        }
+    }
+}

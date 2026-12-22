@@ -4,10 +4,30 @@
 정한 네 가지 조건을 코드 불변식·시험·회귀 점검 항목과 함께 고정해 둡니다.
 이 네 항목을 모두 지키지 못한 변경은 내보내지 않습니다.
 
-> **현재 코드 기준 안내 (v1.0.17, 2026-12-22)** — v1.0.12~v1.0.16의 `AVPlayerViewController` 교체 시도가
-> 실기기에서 연쇄 회귀를 일으켜 v1.0.17에서 v1.0.11(`8fee067`) 코드로 롤백했습니다. 이 문서는 그 시도에서
-> 정리한 불변식과 회귀 점검을 **다음 재도전을 위해 고정**해 둔 것이며, 표의 “1.0.16 시도 당시 상태”는
-> 현재 v1.0.17 코드에 구현돼 있다는 뜻이 아닙니다. 시도 경과와 교훈은 [docs/KNOWHOW.md](KNOWHOW.md)를 보세요.
+> **현재 코드 기준 안내 (v1.0.18, 2026-12-22)** — v1.0.18은 v1.0.11의 `AVPlayerViewController`를 유지한 채
+> 플레이어와 시스템 화면을 뷰 모델에 하나만 두었습니다. 아래 표와 각 절의 “1.0.15/1.0.16” 설명은 되돌린 시도의
+> 기록이고, 지금 코드의 불변식은 바로 다음 “v1.0.18 구현” 절을 봅니다.
+
+## v1.0.18 구현 — 지금 코드의 불변식
+
+**영상이 바뀌던 원인(설정값은 기기에서, 경로는 코드에서 확인. 연쇄 자체를 기기에서 재현하지는 않음)**: 소유자 폰의 “끝나면” 설정이 `폴더의 다음 영상 이어서 재생`(`playNext`)이었습니다(기기 설정값으로 확인).
+짧은 영상은 작은 화면이나 PiP에서 끝나는 즉시 다음 영상으로 넘어갔고, 그때 아직 살아 있던 이전 플레이어의 시간 알림이
+새 항목의 `position`을 앞 영상의 끝(예: 13초)으로 덮어썼습니다. 새 영상이 6초면 열자마자 끝으로 옮겨져 다시 다음으로
+넘어가는 연쇄가 가능합니다. 1.0.15·1.0.16은 `TabView`와 플레이어 수명만 바꾸고 이 경로를 그대로 두어 증상이 남을 수 있었습니다.
+
+- 작은 화면(`isMiniPlayer`)이나 시스템 PiP(`isPictureInPictureActive`) 중에는 `playNext`여도 넘어가지 않고 멈춥니다(`playbackDidEnd`).
+- 항목이 바뀌면 `resetPlaybackState()`가 화면 갱신을 기다리지 않고 바로 `streamPlayer.teardown()`을 부릅니다.
+- `AVPlayer`와 `AVPlayerViewController`는 `MediaViewModel.streamPlayer`에 하나씩만 있습니다. 뷰어와 작은 화면은
+  `VideoContainerController`로 번갈아 품고, 누구 차례인지는 `isMiniPlayer`가 정합니다. 뷰의 `onDisappear`에서 정리하지 않습니다.
+- 뷰어로 돌아올 때 스트림 주소를 다시 받지 않습니다(`loadCurrentContent(reopensStream: false)`). 다시 받으면 재생 중인 서버가 닫힙니다.
+- 저절로 재생은 항목마다 한 번뿐입니다(`startPlaybackOnce`). 멈춘 영상은 화면이나 화질을 바꿔도 멈춘 채입니다.
+- `TabView`의 선택은 손가락으로 옆으로 쓴 직후의 이웃 장일 때만 받습니다(`pagerDidSelect`, `PagerSwipeMonitor`).
+- 시스템 단추·PiP 창·전화로 멈추거나 재생한 것은 `AVPlayer.rateDidChangeNotification`으로 `isPlaying`에 반영합니다.
+- 시스템 단추와 `ViewerTopBar`의 겹침은 `additionalSafeAreaInsets.top`으로 피합니다.
+- 시험: `VaultUITests/MediaViewModelPiPTests`.
+- 한계: MKV 등 VLC 영상은 시스템 PiP를 쓸 수 없고, 작은 화면으로 옮길 때 같은 위치에서 새로 엽니다.
+
+---
 
 | # | 항목 | 1.0.16 시도 당시 상태 |
 | --- | --- | --- |

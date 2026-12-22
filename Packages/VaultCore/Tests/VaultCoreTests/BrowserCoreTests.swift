@@ -308,3 +308,15 @@ extension BrowserCoreTests {
         )
     }
 }
+
+extension BrowserCoreTests {
+    /// 여러 폴더에서 모은 같은 이름끼리도 겹치지 않게 합니다.
+    func testMovePlanSeparatesSameNamesWithinSelection() {
+        let plan = MoveConflictPlanner.plan(
+            moving: [item("4", "사진.jpg"), item("5", "사진.jpg")],
+            into: [],
+            policy: .keepBoth
+        )
+        XCTAssertEqual(plan.map(\.destinationName), ["사진.jpg", "사진 (1).jpg"])
+    }
+}

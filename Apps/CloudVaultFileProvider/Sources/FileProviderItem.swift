@@ -1,3 +1,4 @@
+import DriveClient
 @preconcurrency import FileProvider
 import Foundation
 import UniformTypeIdentifiers
@@ -63,10 +64,33 @@ enum FileProviderKoreanError {
         if let nsError = error as NSError?, nsError.domain == domain {
             return error
         }
+        // 시스템이 알맞게 다시 시도하거나 안내하도록 원인을 구분합니다.
+        if error is FileProviderTokenError {
+            return NSFileProviderError(.notAuthenticated)
+        }
+        if error is URLError {
+            return NSFileProviderError(.serverUnreachable)
+        }
+        if let driveError = error as? DriveError, let mapped = systemError(for: driveError) {
+            return mapped
+        }
         return make(
             code: 2,
             message: "보관함을 불러오지 못했어요. CloudVault 앱에서 로그인 상태를 확인해 주세요."
         )
+    }
+
+    private static func systemError(for error: DriveError) -> NSFileProviderError? {
+        switch error {
+        case .unauthorized:
+            NSFileProviderError(.notAuthenticated)
+        case .notFound:
+            NSFileProviderError(.noSuchItem)
+        case .storageQuotaExceeded:
+            NSFileProviderError(.insufficientQuota)
+        default:
+            error.isRetryable ? NSFileProviderError(.serverUnreachable) : nil
+        }
     }
 }
 

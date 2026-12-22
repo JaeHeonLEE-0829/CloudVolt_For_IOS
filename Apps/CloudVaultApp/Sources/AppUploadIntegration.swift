@@ -60,12 +60,17 @@ extension AppServiceIntegration {
     /// 전송 큐에 넣습니다. 실패하면 사본을 지웁니다.
     private func enqueueUpload(_ files: [StagedUploadFile], folderPath: String) async throws {
         do {
+            // 아직 Drive에 없는 올리는 중인 파일과도 이름이 겹치지 않게, 목록을 읽기 전에 큐를 봅니다.
+            let queued = await transferEngineBox().makeActions().snapshot().batches.flatMap(\.items)
             let destination = try await browserService().uploadDestination(path: folderPath)
+            let queuedNames = queued
+                .filter { $0.direction == .upload && $0.state != .done && $0.destinationParentID == destination.id }
+                .map(\.name)
             try await transferEngineBox().enqueue(VaultUploadPlanner.batch(
                 files: files,
                 folderPath: folderPath,
                 folderID: destination.id,
-                existingNames: destination.names
+                existingNames: destination.names + queuedNames
             ))
         } catch {
             StagedUploadFile.remove(files, in: AppSharedStorage.uploadStagingDirectory)

@@ -116,6 +116,9 @@ final class AppServiceIntegration {
     var cachedNameIndex: VaultNameIndex?
     var cachedIndexSynchronizer: VaultIndexSynchronizer?
     var cachedTransferEngineBox: TransferEngineBox?
+    /// 로그아웃할 때 이전 계정의 파일 이름을 비울 화면들입니다.
+    var searchViewModel: SearchViewModel?
+    var trashViewModel: TrashViewModel?
     /// 미디어 뷰어가 지금 쓰는 재생 프록시 서버입니다.
     /// 동영상을 열어도 듣던 음악이 끊기지 않도록 종류별로 하나씩 둡니다.
     var cachedStreamServers: [VaultFileKind: LoopbackStreamServer] = [:]
@@ -257,6 +260,8 @@ final class AppServiceIntegration {
         // 색인에는 파일 이름이 들어 있으므로 기기에 남기지 않습니다.
         await cachedIndexSynchronizer?.stop()
         try? await nameIndex()?.clear()
+        await searchViewModel?.reset()
+        trashViewModel?.reset()
         invalidateCaches()
         // 다음에 로그인하는 계정이 이전 보관함의 썸네일·재생 블록을 보지 않도록 지웁니다.
         await AppThumbnailCache.shared.removeAll()

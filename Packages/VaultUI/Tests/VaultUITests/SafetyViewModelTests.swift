@@ -59,7 +59,24 @@ final class SafetyViewModelTests: XCTestCase {
         XCTAssertGreaterThan(viewModel.decryptedBackupPlan?.totalBytes ?? 0, 0)
 
         await viewModel.startDecryptedBackup()
-        XCTAssertEqual(viewModel.statusMessage, "전체 복호화 백업을 시작했어요.")
+        XCTAssertEqual(viewModel.statusMessage, "전체 복호화 백업을 마쳤어요.")
+    }
+
+    func testFailedBackupIsNotReportedAsSuccess() async {
+        var actions = SafetyActions.mock
+        actions.runDecryptedBackup = { _, _ in
+            SafetyDecryptedBackupResult(writtenFileCount: 3, failureCount: 2)
+        }
+        let viewModel = SafetyViewModel(actions: actions)
+        await viewModel.startDecryptedBackup()
+        XCTAssertNil(viewModel.statusMessage)
+        XCTAssertEqual(viewModel.errorMessage, "파일 2개를 백업하지 못했어요. 다시 시작해 주세요.")
+
+        // 계획을 못 불러온 것을 "항목이 없다"고 하지 않습니다.
+        actions.loadDecryptedBackupPlan = { throw CancellationError() }
+        let offline = SafetyViewModel(actions: actions)
+        await offline.startDecryptedBackup()
+        XCTAssertEqual(offline.errorMessage, "복호화 백업 계획을 불러오지 못했어요.")
     }
 
     func testStartDecryptedBackupWithEmptyPlanShowsError() async {

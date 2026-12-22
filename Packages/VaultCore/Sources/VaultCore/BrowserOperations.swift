@@ -90,41 +90,29 @@ public enum MoveConflictPlanner {
         policy: MoveConflictPolicy
     ) -> [MovePlanEntry] {
         var reservedNames = destinationItems.map(\.name)
+        var reservedKeys = Set(destinationItems.map(\.nameKey))
         let destinationByKey = Dictionary(
             destinationItems.map { ($0.nameKey, $0) },
             uniquingKeysWith: { first, _ in first }
         )
         return items.map { item in
-            let conflict = destinationByKey[item.nameKey]
-            let entry: MovePlanEntry
-            if let conflict {
-                if policy == .merge, item.isDirectory, conflict.isDirectory {
-                    entry = MovePlanEntry(
-                        itemID: item.id,
-                        sourceName: item.name,
-                        isDirectory: item.isDirectory,
-                        action: .mergeIntoFolder(destinationName: conflict.name)
-                    )
-                } else {
-                    let newName = uniqueName(for: item.name, existingNames: reservedNames)
-                    entry = MovePlanEntry(
-                        itemID: item.id,
-                        sourceName: item.name,
-                        isDirectory: item.isDirectory,
-                        action: .rename(destinationName: newName)
-                    )
-                    reservedNames.append(newName)
-                }
+            let action: MovePlanEntry.Action
+            if policy == .merge, item.isDirectory, let conflict = destinationByKey[item.nameKey], conflict.isDirectory {
+                action = .mergeIntoFolder(destinationName: conflict.name)
             } else {
-                entry = MovePlanEntry(
-                    itemID: item.id,
-                    sourceName: item.name,
-                    isDirectory: item.isDirectory,
-                    action: .move(destinationName: item.name)
-                )
-                reservedNames.append(item.name)
+                let name = reservedKeys.contains(item.nameKey)
+                    ? uniqueName(for: item.name, existingNames: reservedNames)
+                    : item.name
+                action = name == item.name ? .move(destinationName: name) : .rename(destinationName: name)
+                reservedNames.append(name)
+                reservedKeys.insert(VaultNameValidator.nameKey(name))
             }
-            return entry
+            return MovePlanEntry(
+                itemID: item.id,
+                sourceName: item.name,
+                isDirectory: item.isDirectory,
+                action: action
+            )
         }
     }
 }

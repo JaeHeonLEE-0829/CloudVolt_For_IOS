@@ -100,6 +100,7 @@ public extension TransferEngine {
     }
 
     func resume(itemID: String) async {
+        releaseFromPausedBatch(itemID: itemID)
         autoPausedItemIDs.remove(itemID)
         updateItem(itemID) { item in
             if item.state == .paused {
@@ -131,6 +132,7 @@ public extension TransferEngine {
 
     /// 실패/취소된 항목을 다시 대기열에 넣습니다.
     func retry(itemID: String) async {
+        releaseFromPausedBatch(itemID: itemID)
         updateItem(itemID) { item in
             if item.state == .failed || item.state == .cancelled {
                 item.state = .waiting
@@ -283,6 +285,19 @@ public extension TransferEngine {
     }
 
     // MARK: - 내부 도우미
+
+    /// 멈춘 묶음에서 항목 하나만 다시 시작할 때, 묶음은 풀고 나머지 항목은 멈춘 채로 둡니다.
+    private func releaseFromPausedBatch(itemID: String) {
+        guard let batchID = findItem(itemID)?.batchID, pausedBatchIDs.remove(batchID) != nil else {
+            return
+        }
+        for item in items(inBatch: batchID) where item.id != itemID {
+            autoPausedItemIDs.remove(item.id)
+            if item.state == .waiting {
+                updateItem(item.id) { $0.state = .paused }
+            }
+        }
+    }
 
     private func items(inBatch batchID: String) -> [TransferItem] {
         batches.first(where: { $0.id == batchID })?.items ?? []

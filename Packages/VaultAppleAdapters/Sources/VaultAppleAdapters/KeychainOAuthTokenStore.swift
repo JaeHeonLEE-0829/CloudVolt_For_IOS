@@ -112,7 +112,30 @@ public actor KeychainOAuthTokenStore: DriveAccessTokenProviding {
 
     // MARK: - DriveAccessTokenProviding
 
+    /// 토큰을 갱신하다 생긴 일시 오류는 `DriveError`로 바꿔, Drive 요청처럼 자동으로 다시 시도하게 합니다.
     public func accessToken() async throws -> String {
-        try await validTokenSet().accessToken
+        do {
+            return try await validTokenSet().accessToken
+        } catch let error as GoogleOAuthError {
+            throw Self.requestError(for: error)
+        }
+    }
+
+    private static func requestError(for error: GoogleOAuthError) -> any Error {
+        switch error {
+        case let .networkFailed(code):
+            let offline: [URLError.Code] = [
+                .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .callIsActive,
+            ]
+            return offline.contains(URLError.Code(rawValue: code))
+                ? DriveError.networkUnavailable
+                : DriveError.connectionInterrupted
+        case let .tokenRequestFailed(statusCode, _) where statusCode >= 500:
+            return DriveError.serverError(statusCode: statusCode, retryAfterSeconds: nil)
+        case let .tokenRequestFailed(_, errorCode) where errorCode == "invalid_grant":
+            return DriveError.unauthorized
+        default:
+            return error
+        }
     }
 }

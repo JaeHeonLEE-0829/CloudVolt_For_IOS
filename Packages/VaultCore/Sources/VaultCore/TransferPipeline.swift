@@ -4,24 +4,24 @@ import VaultCrypto
 
 /// rclone crypt 형식으로 암호화하며 전송하는 파이프라인입니다.
 ///
-/// 업로드는 64KiB 평문 청크를 암호화해 256KiB 단위(마지막 제외)로 모아 보내고,
-/// 다운로드는 암호 청크를 순차 복호화합니다. `progress`는 평문 기준 누적 바이트입니다.
+/// 업로드는 64KiB 평문 청크를 암호화해 정한 단위(마지막 제외)로 모아 보내고,
+/// 다운로드는 암호 청크를 여러 개씩 받아 순차 복호화합니다.
+/// `progress`는 실제로 보내거나 저장한 뒤에 부르는 평문 기준 누적 바이트입니다.
 public enum EncryptedTransferPipeline {
-    /// Drive resumable 업로드가 요구하는 쓰기 단위입니다.
-    static let uploadWriteUnit = 256 * 1_024
-
     /// 평문 원본을 암호화해 대상에 씁니다.
     ///
     /// - Parameters:
     ///   - existingHeader: 재개 시 처음 업로드에서 쓴 32바이트 헤더입니다.
     ///   - resumePlainOffset: 이미 보낸 평문 바이트 수입니다. 64KiB 경계여야 하고
     ///     0보다 크면 `existingHeader`가 필수입니다. 헤더는 다시 쓰지 않습니다.
+    ///   - unitByteCount: 한 번에 보낼 바이트 수입니다. Drive가 요구하는 256KiB의 배수여야 합니다.
     public static func upload(
         source: any TransferChunkSource,
         sink: any TransferChunkSink,
         crypt: VaultCrypt,
         existingHeader: Data? = nil,
         resumePlainOffset: Int64 = 0,
+        unitByteCount: Int = 256 * 1_024,
         rateGate: TransferRateLimitGate? = nil,
         progress: @escaping @Sendable (Int64) async -> Void
     ) async throws {
@@ -57,11 +57,19 @@ public enum EncryptedTransferPipeline {
             }
             buffer += try encryptor.encryptChunk(plain)
             plainOffset += Int64(length)
-            cipherOffset = try await flushFullUnits(buffer: &buffer, sink: sink, cipherOffset: cipherOffset)
-            await progress(plainOffset)
+            if buffer.count >= unitByteCount {
+                cipherOffset = try await flushFullUnits(
+                    of: unitByteCount,
+                    buffer: &buffer,
+                    sink: sink,
+                    cipherOffset: cipherOffset
+                )
+                await progress(plainOffset)
+            }
         }
         if !buffer.isEmpty {
             try await sink.write(offset: cipherOffset, data: buffer)
+            await progress(plainOffset)
         }
         try await sink.finish()
     }
@@ -72,12 +80,14 @@ public enum EncryptedTransferPipeline {
     ///   - cipherSize: 헤더를 포함한 전체 암호문 바이트 수입니다.
     ///   - resumePlainOffset: 이미 받은 평문 바이트 수입니다. 임의값을 허용하며
     ///     블록 경계로 내려 읽고 앞부분을 버립니다.
+    ///   - unitByteCount: 한 번에 받을 바이트 수입니다. 암호 청크 단위로 내려 맞춥니다.
     public static func download(
         source: any TransferChunkSource,
         sink: any TransferChunkSink,
         crypt: VaultCrypt,
         cipherSize: Int64,
         resumePlainOffset: Int64 = 0,
+        unitByteCount: Int = TransferPerfLevel.normal.chunkByteCount,
         rateGate: TransferRateLimitGate? = nil,
         progress: @escaping @Sendable (Int64) async -> Void
     ) async throws {
@@ -85,14 +95,7 @@ public enum EncryptedTransferPipeline {
         guard resumePlainOffset >= 0, resumePlainOffset <= plainTotal else {
             throw TransferPipelineError.invalidOffset
         }
-        let header = try await readExact(
-            source: source,
-            offset: 0,
-            length: VaultCryptoModule.headerByteCount
-        )
-        guard header.count == VaultCryptoModule.headerByteCount else {
-            throw TransferPipelineError.incompleteTransfer
-        }
+        let header = try await readHeader(source: source)
         let plainChunk = Int64(VaultCryptoModule.plainChunkByteCount)
         let firstBlock = resumePlainOffset / plainChunk
         var decryptor = try VaultStreamDecryptor(
@@ -104,15 +107,18 @@ public enum EncryptedTransferPipeline {
             + firstBlock * Int64(VaultCryptoModule.cipherChunkByteCount)
         var plainOffset = resumePlainOffset
         var dropCount = Int(resumePlainOffset % plainChunk)
+        let blockCount = max(1, unitByteCount / VaultCryptoModule.cipherChunkByteCount)
+        let unit = Int64(blockCount * VaultCryptoModule.cipherChunkByteCount)
         await progress(plainOffset)
         while cipherOffset < cipherSize {
             try Task.checkCancellation()
-            let length = Int(min(Int64(VaultCryptoModule.cipherChunkByteCount), cipherSize - cipherOffset))
+            let length = Int(min(unit, cipherSize - cipherOffset))
             let cipher = try await readExact(source: source, offset: cipherOffset, length: length)
             guard cipher.count == length else {
                 throw TransferPipelineError.incompleteTransfer
             }
-            var plain = try decryptor.decryptChunk(cipher)
+            try Task.checkCancellation()
+            var plain = try decryptBlocks(cipher, with: &decryptor)
             cipherOffset += Int64(length)
             if dropCount > 0 {
                 plain = plain.subdata(in: dropCount ..< plain.count)
@@ -151,19 +157,37 @@ public enum EncryptedTransferPipeline {
         )
     }
 
-    /// 버퍼에서 256KiB 단위가 찬 만큼만 대상에 씁니다.
+    private static func readHeader(source: any TransferChunkSource) async throws -> Data {
+        let header = try await readExact(source: source, offset: 0, length: VaultCryptoModule.headerByteCount)
+        guard header.count == VaultCryptoModule.headerByteCount else {
+            throw TransferPipelineError.incompleteTransfer
+        }
+        return header
+    }
+
+    private static func decryptBlocks(_ cipher: Data, with decryptor: inout VaultStreamDecryptor) throws -> Data {
+        var plain = Data()
+        for start in stride(from: 0, to: cipher.count, by: VaultCryptoModule.cipherChunkByteCount) {
+            let end = min(start + VaultCryptoModule.cipherChunkByteCount, cipher.count)
+            plain += try decryptor.decryptChunk(cipher.subdata(in: start ..< end))
+        }
+        return plain
+    }
+
+    /// 버퍼에서 단위가 찬 만큼만 대상에 씁니다.
     private static func flushFullUnits(
+        of unitByteCount: Int,
         buffer: inout Data,
         sink: any TransferChunkSink,
         cipherOffset: Int64
     ) async throws -> Int64 {
         var offset = cipherOffset
-        while buffer.count >= uploadWriteUnit {
+        while buffer.count >= unitByteCount {
             // Data.removeFirst 뒤에는 startIndex가 0이 아니므로 prefix/dropFirst로 자릅니다.
-            let unit = Data(buffer.prefix(uploadWriteUnit))
+            let unit = Data(buffer.prefix(unitByteCount))
             try await sink.write(offset: offset, data: unit)
-            offset += Int64(uploadWriteUnit)
-            buffer = Data(buffer.dropFirst(uploadWriteUnit))
+            offset += Int64(unitByteCount)
+            buffer = Data(buffer.dropFirst(unitByteCount))
         }
         return offset
     }
@@ -196,30 +220,35 @@ public struct VaultTransferExecutor: TransferExecuting {
     public let crypt: VaultCrypt
     /// 올릴 파일의 사본을 두는 폴더입니다. 상대 경로인 원본은 여기서 찾고, 다 올리면 지웁니다.
     private let uploadStagingDirectory: URL?
-    private let rateGateProvider: @Sendable (TransferDirection) -> TransferRateLimitGate?
 
     public init(
         client: DriveClient,
         crypt: VaultCrypt,
-        uploadStagingDirectory: URL? = nil,
-        rateGateProvider: @escaping @Sendable (TransferDirection) -> TransferRateLimitGate? = { _ in nil }
+        uploadStagingDirectory: URL? = nil
     ) {
         self.client = client
         self.crypt = crypt
         self.uploadStagingDirectory = uploadStagingDirectory
-        self.rateGateProvider = rateGateProvider
     }
 
     public func transfer(
         item: TransferItem,
         progress: @escaping @Sendable (Int64) async -> Void
     ) async throws {
+        try await transfer(item: item, pace: TransferPace(), progress: progress)
+    }
+
+    public func transfer(
+        item: TransferItem,
+        pace: TransferPace,
+        progress: @escaping @Sendable (Int64) async -> Void
+    ) async throws {
         do {
             switch item.direction {
             case .upload:
-                try await upload(item: item, progress: progress)
+                try await upload(item: item, pace: pace, progress: progress)
             case .download:
-                try await download(item: item, progress: progress)
+                try await download(item: item, pace: pace, progress: progress)
             }
         } catch let failure as TransferFailure {
             throw failure
@@ -239,6 +268,7 @@ public struct VaultTransferExecutor: TransferExecuting {
 
     private func upload(
         item: TransferItem,
+        pace: TransferPace,
         progress: @escaping @Sendable (Int64) async -> Void
     ) async throws {
         let encryptedName = try crypt.encryptName(item.name)
@@ -274,7 +304,8 @@ public struct VaultTransferExecutor: TransferExecuting {
             source: source,
             sink: sink,
             crypt: crypt,
-            rateGate: rateGateProvider(.upload),
+            unitByteCount: pace.chunkByteCount,
+            rateGate: pace.rateGate,
             progress: progress
         )
         removeStagedCopy(stagedURL)
@@ -307,6 +338,7 @@ public struct VaultTransferExecutor: TransferExecuting {
 
     private func download(
         item: TransferItem,
+        pace: TransferPace,
         progress: @escaping @Sendable (Int64) async -> Void
     ) async throws {
         let destinationURL = URL(fileURLWithPath: item.destinationReference)
@@ -325,7 +357,8 @@ public struct VaultTransferExecutor: TransferExecuting {
             crypt: crypt,
             cipherSize: cipherBytes,
             resumePlainOffset: resumeOffset,
-            rateGate: rateGateProvider(.download),
+            unitByteCount: pace.chunkByteCount,
+            rateGate: pace.rateGate,
             progress: progress
         )
     }

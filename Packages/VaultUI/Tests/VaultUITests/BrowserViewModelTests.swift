@@ -90,6 +90,26 @@ final class BrowserViewModelTests: XCTestCase {
         XCTAssertFalse(viewModel.allItems.contains { $0.id == memo.id })
     }
 
+    /// 폴더를 지우면 안의 항목도 목록에서 빠지고, 지우지 못하면 모두 되돌아옵니다.
+    func testExpiredFolderDeleteRemovesOrRestoresSubtree() async throws {
+        let clock = FixedClock(date: Date(timeIntervalSince1970: 1_000))
+        let viewModel = BrowserViewModel(clock: clock)
+        let folder = try XCTUnwrap(viewModel.allItems.first { $0.path == "/사진" })
+        _ = viewModel.requestDelete(items: [folder])
+        clock.date = clock.date.addingTimeInterval(11)
+        await viewModel.processExpiredDeletions()
+        XCTAssertFalse(viewModel.allItems.contains { $0.path.hasPrefix("/사진") })
+
+        var actions = BrowserActions.mock
+        actions.trash = { _ in throw VaultNameError.empty }
+        let failing = BrowserViewModel(actions: actions, clock: clock)
+        _ = failing.requestDelete(items: [folder])
+        clock.date = clock.date.addingTimeInterval(11)
+        await failing.processExpiredDeletions()
+        XCTAssertEqual(failing.allItems.count { $0.path.hasPrefix("/사진") }, 3)
+        XCTAssertNotNil(failing.errorMessage)
+    }
+
     func testMoveKeepBothRenamesOnConflict() async throws {
         let viewModel = BrowserViewModel()
         let memo = try XCTUnwrap(viewModel.allItems.first { $0.name == "메모.txt" })
@@ -319,6 +339,11 @@ final class BrowserViewModelTests: XCTestCase {
             viewModel.moveJob?.state == .paused && viewModel.moveJob?.doneCount == 1
         }
         XCTAssertEqual(viewModel.moveJob?.remainingCount, 1)
+        // 멈춘 작업이 있으면 새 작업으로 바꿔치기하지 않습니다.
+        viewModel.requestMoveOrCopy(items: [items[1]], to: "/대상", operation: .copy)
+        XCTAssertEqual(viewModel.moveJob?.operation, .move)
+        XCTAssertNotNil(viewModel.errorMessage)
+        viewModel.dismissError()
         XCTAssertEqual(viewModel.allItems.first { $0.id == "1" }?.path, "/대상/a.txt")
         XCTAssertEqual(viewModel.allItems.first { $0.id == "2" }?.path, "/b.txt")
 

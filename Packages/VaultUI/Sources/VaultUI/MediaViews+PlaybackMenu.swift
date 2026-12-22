@@ -127,6 +127,8 @@ struct PlaybackOptionsMenu: View {
                 } label: {
                     Label("자막 크기", systemImage: "textformat.size")
                 }
+            } footer: {
+                Text("작은 화면이나 PiP로 보는 동안에는 영상이 끝나도 다음 영상으로 넘어가지 않아요.")
             }
             Section {
                 // 동영상을 아래로 쓸어내린 것과 같습니다.
