@@ -30,7 +30,10 @@ final class AppSafetyIntegration {
     @ObservationIgnored
     let services: AppServiceIntegration
     @ObservationIgnored
-    private let extensionIntegration: AppExtensionIntegration
+    let extensionIntegration: AppExtensionIntegration
+    /// 안전 스냅샷에 즐겨찾기와 보기 설정을 함께 넣기 위한 탐색기입니다.
+    @ObservationIgnored
+    weak var browserViewModel: BrowserViewModel?
 
     enum DefaultsKey {
         static let biometricLockEnabled = "safety.biometricLockEnabled"
@@ -38,6 +41,7 @@ final class AppSafetyIntegration {
         static let theme = "safety.theme"
         static let fontSize = "safety.fontSize"
         static let noteAutoHideSeconds = "safety.noteAutoHideSeconds"
+        static let lastBackupBuild = "safety.lastBackupBuild"
         static let lastUpdateCheckAt = "update.lastCheckedAt"
         static let lastKnownReleaseTag = "update.lastKnownReleaseTag"
     }
@@ -78,6 +82,10 @@ final class AppSafetyIntegration {
         return SafetyActions(
             loadSnapshots: { [weak self] in try await self?.loadSnapshots() ?? [] },
             createSnapshot: { [weak self] in try await self?.createSnapshot() ?? [] },
+            restoreSnapshot: { [weak self] id in
+                guard let self else { throw AppSafetyError.backupUnavailable }
+                return try await restoreSnapshot(id: id)
+            },
             loadDiagnosticReport: { [weak self] in
                 guard let self else { return "" }
                 return await makeDiagnosticReport()
@@ -102,7 +110,8 @@ final class AppSafetyIntegration {
                 )
             },
             cancelDecryptedBackup: { await services.cancelDecryptedBackup() },
-            logout: {
+            logout: { [weak self] in
+                await self?.removeSnapshots()
                 try await services.performLogout(
                     extensionIntegration: extensionIntegration
                 )
@@ -113,51 +122,6 @@ final class AppSafetyIntegration {
                 await self?.checkForUpdate() ?? "새 버전을 확인하지 못했어요."
             }
         )
-    }
-
-    /// App Group 컨테이너 하위 안전 백업 저장소입니다.
-    private func backupStore() -> SafetyBackupStore {
-        SafetyBackupStore(
-            directory: AppSharedStorage.container.appendingPathComponent(
-                "SafetyBackups",
-                isDirectory: true
-            )
-        )
-    }
-
-    private func loadSnapshots() throws -> [SafetySnapshot] {
-        let store = backupStore()
-        return try store.listSnapshots().map { metadata in
-            SafetySnapshot(
-                id: metadata.id,
-                createdAt: metadata.createdAt,
-                reason: metadata.reason,
-                sizeBytes: metadata.totalBytes,
-                fileCount: metadata.fileCount,
-                isVerified: store.verify(snapshotID: metadata.id)
-            )
-        }
-    }
-
-    private func createSnapshot() throws -> [SafetySnapshot] {
-        let store = backupStore()
-        // 실연동 지점: 즐겨찾기·전송 큐 등 로컬 상태 파일을 함께 넣으세요.
-        let settingsData = try JSONSerialization.data(
-            withJSONObject: [
-                "biometricLockEnabled": settings.isBiometricLockEnabled,
-                "autoLockIntervalSeconds": settings.autoLockInterval.rawValue,
-                "theme": settings.theme.rawValue,
-                "fontSize": settings.fontSize.rawValue,
-                "noteAutoHideSeconds": settings.noteAutoHideSeconds,
-            ],
-            options: [.sortedKeys]
-        )
-        _ = try store.createSnapshot(
-            reason: .manual,
-            files: [LocalStateFile(name: "settings.json", data: settingsData)],
-            now: Date()
-        )
-        return try loadSnapshots()
     }
 
     func applySettings(_ newSettings: SafetySettings) {

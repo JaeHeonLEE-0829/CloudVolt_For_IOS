@@ -172,21 +172,6 @@ public actor VaultNameIndex {
         return rows.compactMap(Self.item(from:)).filter { !LiteCopyName.isCompanionName($0.name) }
     }
 
-    /// 폴더 하위의 파일 수입니다. 색인을 다 만들기 전이면 `nil`입니다.
-    public func fileCount(underFolderPath path: String) throws -> Int? {
-        guard status == .ready else {
-            return nil
-        }
-        let normalized = VaultPath.normalized(path)
-        let prefix = normalized == VaultPath.root ? "/" : normalized + "/"
-        let rows = try database.query(
-            "SELECT COUNT(*) FROM items WHERE is_directory = 0 AND path LIKE ? ESCAPE '\\'"
-                + " AND name NOT GLOB '*.__cv*.mp4'",
-            bindings: [.text(Self.likeEscaped(prefix) + "%")]
-        )
-        return Int(rows.first?.first?.integerValue ?? 0)
-    }
-
     /// 선택 항목 다중 속성 집계입니다. 폴더는 하위 항목까지 합산합니다.
     /// 색인 기준 시각(`indexAsOf`)을 함께 돌려줍니다.
     public func selectionSummary(selectedIDs: [String]) throws -> BrowserSelectionSummary {

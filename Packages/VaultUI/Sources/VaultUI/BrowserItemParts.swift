@@ -47,6 +47,11 @@ struct BrowserGroupHeader: View {
     }
 }
 
+/// 여러 항목에 적용되는 메뉴에는 대상 개수를 붙입니다.
+func menuTitle(_ title: String, count: Int) -> String {
+    count > 1 ? "\(count)개 \(title)" : title
+}
+
 extension VaultBrowserItem {
     /// 이름 아래에 보여 줄 종류·크기·수정일입니다.
     var detailText: String {

@@ -32,6 +32,17 @@ public extension BrowserViewModel {
         }
     }
 
+    /// 메뉴 대상을 모두 누른 항목과 같은 쪽으로 바꿉니다. 이미 그 상태인 항목은 그대로 둡니다.
+    func toggleFavorites(for item: VaultBrowserItem) {
+        let wasFavorite = isFavorite(item)
+        let targets = menuTargets(for: item).filter { isFavorite($0) == wasFavorite }
+        if wasFavorite {
+            favorites.removeItems(itemIDs: Set(targets.map(\.id)))
+        } else {
+            addFavorites(targets, toFolder: nil)
+        }
+    }
+
     /// 항목을 즐겨찾기 폴더에 넣습니다. 이미 등록한 항목은 그 폴더로 옮깁니다.
     func addFavorites(_ items: [VaultBrowserItem], toFolder folderID: String?) {
         changeFavorites { favorites in

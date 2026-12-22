@@ -215,27 +215,28 @@ final class ArchiveExtractPlannerTests: XCTestCase {
         }
     }
 
-    func testCompressionBombLimits() {
-        XCTAssertThrowsError(
-            try ArchiveExtractPlanner.plan(
-                archiveName: "a.zip",
-                entries: [entry("큰파일.bin", size: 10_000, compressed: 9_000)],
-                options: ArchiveExtractOptions(maxExpandedBytes: 1_000)
-            )
-        ) { error in
-            guard case ArchiveExtractError.expandedSizeLimitExceeded = error else {
-                return XCTFail("expandedSizeLimitExceeded가 아님: \(error)")
+    func testCompressionBombLimits() throws {
+        // 합계로 판단하고, 합계가 Int64를 넘어도 같은 이유로 거절합니다.
+        for size in [600, Int64.max] {
+            XCTAssertThrowsError(
+                try ArchiveExtractPlanner.plan(
+                    archiveName: "a.zip",
+                    entries: [entry("a.bin", size: size, compressed: 500), entry("b.bin", size: size, compressed: 500)],
+                    options: ArchiveExtractOptions(maxExpandedBytes: 1_000)
+                )
+            ) { error in
+                XCTAssertEqual(error as? ArchiveExtractError, .expandedSizeLimitExceeded(limitBytes: 1_000))
             }
         }
-        XCTAssertThrowsError(
-            try ArchiveExtractPlanner.plan(
-                archiveName: "a.zip",
-                entries: [entry("폭탄.bin", size: 1_000_000, compressed: 100)],
-                options: ArchiveExtractOptions(maxCompressionRatio: 100)
-            )
-        ) { error in
-            XCTAssertEqual(error as? ArchiveExtractError, .compressionRatioLimitExceeded)
-        }
+        // 로그나 빈 이미지처럼 아주 잘 줄어드는 정상 파일은 풀 수 있어야 합니다.
+        let plan = try ArchiveExtractPlanner.plan(
+            archiveName: "a.zip",
+            entries: [entry("기록.log", size: 1_000_000, compressed: 1_000)]
+        )
+        XCTAssertEqual(plan.totalExpandedBytes, 1_000_000)
+        // 단위 표기는 기기 언어에 따라 달라 숫자까지만 봅니다.
+        let message = ArchiveExtractError.expandedSizeLimitExceeded(limitBytes: 2 * 1_024 * 1_024 * 1_024).koreanMessage
+        XCTAssertTrue(message.hasPrefix("풀면 2"), message)
     }
 
     func testInsufficientSpace() {

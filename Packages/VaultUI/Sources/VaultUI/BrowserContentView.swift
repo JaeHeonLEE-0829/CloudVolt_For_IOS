@@ -35,7 +35,7 @@ struct BrowserContentView: View {
     @State var searchText = ""
     @State var newFolderName = ""
     @State var showsCreateFolder = false
-    @State var showsInspector = false
+    @State var inspectorRequest: BrowserInspectorRequest?
     @State var renameTarget: VaultBrowserItem?
     @State var renameText = ""
     @State var hoveredItem: VaultBrowserItem?
@@ -135,12 +135,12 @@ struct BrowserContentView: View {
             MoveConflictDialogView(viewModel: viewModel, conflict: conflict)
                 .presentationDetents([.medium, .large])
         }
-        .sheet(isPresented: $showsInspector) {
+        .sheet(item: $inspectorRequest) { request in
             NavigationStack {
-                BrowserInspectorView(viewModel: viewModel)
+                BrowserInspectorView(viewModel: viewModel, items: request.items)
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
-                            Button("닫기") { showsInspector = false }
+                            Button("닫기") { inspectorRequest = nil }
                         }
                     }
             }

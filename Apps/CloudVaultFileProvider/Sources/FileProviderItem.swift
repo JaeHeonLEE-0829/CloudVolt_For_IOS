@@ -3,6 +3,7 @@ import DriveClient
 import Foundation
 import UniformTypeIdentifiers
 import VaultCore
+import VaultCrypto
 
 /// 코어 식별자(`FileProviderIdentifier`)와 시스템 식별자 사이의 변환입니다.
 ///
@@ -48,14 +49,6 @@ enum FileProviderKoreanError {
         )
     }
 
-    /// 파일이 너무 커서 익스텐션 메모리 상한 안에서 처리할 수 없습니다.
-    static func fileTooLarge() -> NSError {
-        make(
-            code: 1,
-            message: "파일이 너무 커서 파일 앱에서 열 수 없어요. CloudVault 앱에서 열어 주세요."
-        )
-    }
-
     /// 제공자 오류를 시스템 오류로 바꿉니다.
     static func map(_ error: Error) -> Error {
         if error is NSFileProviderError {
@@ -63,6 +56,12 @@ enum FileProviderKoreanError {
         }
         if let nsError = error as NSError?, nsError.domain == domain {
             return error
+        }
+        if let vaultError = error as? VaultFileProviderError, let mapped = systemError(for: vaultError) {
+            return mapped
+        }
+        if error is CancellationError {
+            return CocoaError(.userCancelled)
         }
         // 시스템이 알맞게 다시 시도하거나 안내하도록 원인을 구분합니다.
         if error is FileProviderTokenError {
@@ -78,6 +77,18 @@ enum FileProviderKoreanError {
             code: 2,
             message: "보관함을 불러오지 못했어요. CloudVault 앱에서 로그인 상태를 확인해 주세요."
         )
+    }
+
+    private static func systemError(for error: VaultFileProviderError) -> Error? {
+        switch error {
+        case let .nameCollision(existing):
+            // 시스템이 둘 중 하나의 이름을 바꿔 다시 요청합니다.
+            NSError.fileProviderErrorForCollision(with: VaultFileProviderItem(model: existing))
+        case .changesExpired:
+            NSFileProviderError(.syncAnchorExpired)
+        case .vaultFolderNotFound, .undecryptableName:
+            nil
+        }
     }
 
     private static func systemError(for error: DriveError) -> NSFileProviderError? {
@@ -154,6 +165,17 @@ final class VaultFileProviderItem: NSObject, NSFileProviderItem {
         nil
     }
 
+    /// 시스템은 이 값이 달라졌을 때만 내용을 다시 받거나 이름·폴더를 고칩니다.
+    var itemVersion: NSFileProviderItemVersion {
+        let modified = model.modifiedAt.map { String($0.timeIntervalSince1970) } ?? ""
+        let content = model.isDirectory ? "folder" : model.contentTag ?? "\(modified)-\(model.size)"
+        let metadata = [model.name, model.parentID ?? "", modified, String(model.size)].joined(separator: "\n")
+        return NSFileProviderItemVersion(
+            contentVersion: Data(content.utf8),
+            metadataVersion: Data(SHA256Digest.hexDigest(of: Data(metadata.utf8)).utf8)
+        )
+    }
+
     var contentModificationDate: Date? {
         model.modifiedAt
     }
@@ -176,6 +198,10 @@ final class VaultFileProviderItem: NSObject, NSFileProviderItem {
     }
 
     var capabilities: NSFileProviderItemCapabilities {
+        if itemIdentifier == .rootContainer {
+            // 보관함 폴더 자체는 지우거나 옮길 수 없습니다.
+            return [.allowsReading, .allowsContentEnumerating, .allowsAddingSubItems]
+        }
         if model.isDirectory {
             return [
                 .allowsReading,

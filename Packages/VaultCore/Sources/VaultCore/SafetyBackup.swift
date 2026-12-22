@@ -255,6 +255,31 @@ public struct SafetyBackupStore: Sendable {
         return included
     }
 
+    /// 지금 저절로 만들어야 할 백업의 이유입니다. 오늘 것이 온전히 있으면 `nil`입니다.
+    ///
+    /// `lastBuild`는 마지막으로 저절로 백업한 앱 빌드입니다. 다르면 새 빌드의 첫 실행입니다.
+    public func automaticReason(
+        build: String,
+        lastBuild: String?,
+        now: Date,
+        calendar: Calendar = .current
+    ) throws -> BackupReason? {
+        if build != lastBuild {
+            return .newBuild
+        }
+        let hasToday = try listSnapshots().contains { snapshot in
+            calendar.isDate(snapshot.createdAt, inSameDayAs: now) && verify(snapshotID: snapshot.id)
+        }
+        return hasToday ? nil : .daily
+    }
+
+    /// 스냅샷을 모두 지웁니다. 로그아웃할 때 씁니다.
+    public func removeAll() throws {
+        if FileManager.default.fileExists(atPath: directory.path) {
+            try FileManager.default.removeItem(at: directory)
+        }
+    }
+
     /// 저장된 스냅샷을 최신순으로 반환합니다. 매니페스트가 깨진 스냅샷은 제외합니다.
     public func listSnapshots() throws -> [BackupSnapshotMetadata] {
         let fileManager = FileManager.default

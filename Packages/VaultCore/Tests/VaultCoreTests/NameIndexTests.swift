@@ -48,6 +48,32 @@ final class NameIndexTests: XCTestCase {
         XCTAssertEqual(everything, 8)
     }
 
+    /// 아직 읽지 않았거나 색인에 없는 폴더를 비었다고 하지 않습니다.
+    func testFileCountIsUnknownUntilFolderIsRead() async throws {
+        let index = try VaultNameIndex(databaseURL: nil)
+        try await index.beginBuild(rootFolderID: "root", changesToken: "1")
+        let root = NameIndexFolder(id: "root", path: "/")
+        try await index.record([item("empty", "빈 폴더", directory: true)], contentsOf: [root])
+        try await index.record([], contentsOf: [NameIndexFolder(id: "empty", path: "/빈 폴더")])
+        try await index.finishBuild()
+        let confirmedEmpty = try await index.fileCount(underFolderPath: "/빈 폴더")
+        XCTAssertEqual(confirmedEmpty, 0)
+        let missing = try await index.fileCount(underFolderPath: "/모르는 폴더")
+        XCTAssertNil(missing)
+
+        // 나중에 생긴 폴더는 안을 읽기 전까지 모릅니다. 그 위 폴더도 마찬가지입니다.
+        var added = item("new", "새 폴더", directory: true, path: "/빈 폴더/새 폴더")
+        added.parentID = "empty"
+        try await index.applyRemoteChanges([.updated(added)], rootFolderID: "root", newChangesToken: "2")
+        let unread = try await index.fileCount(underFolderPath: "/빈 폴더/새 폴더")
+        XCTAssertNil(unread)
+        let parent = try await index.fileCount(underFolderPath: "/빈 폴더")
+        XCTAssertNil(parent)
+        try await index.record([], contentsOf: [NameIndexFolder(id: "new", path: "/빈 폴더/새 폴더")])
+        let read = try await index.fileCount(underFolderPath: "/빈 폴더/새 폴더")
+        XCTAssertEqual(read, 0)
+    }
+
     func testFTS5KoreanSubstringSearch() async throws {
         let index = try VaultNameIndex(databaseURL: nil)
         // 이 환경의 시스템 SQLite는 FTS5를 포함합니다. 포함하지 않는

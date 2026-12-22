@@ -28,6 +28,47 @@ final class SafetyViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.statusMessage, "백업 스냅샷을 만들었어요.")
     }
 
+    func testRestoreSnapshotUpdatesSettingsAndKeepsThemOnFailure() async throws {
+        var actions = SafetyActions.mock
+        actions.restoreSnapshot = { _ in SafetySettings(theme: .dark) }
+        let viewModel = SafetyViewModel(actions: actions)
+        let snapshot = try XCTUnwrap(SafetyMockData.snapshots.first)
+        await viewModel.restoreSnapshot(snapshot)
+        XCTAssertEqual(viewModel.settings.theme, .dark)
+        XCTAssertEqual(viewModel.snapshots.count, 3)
+        XCTAssertNil(viewModel.errorMessage)
+
+        actions.restoreSnapshot = { throw SafetyBackupError.corruptedSnapshot($0) }
+        let failing = SafetyViewModel(actions: actions, settings: SafetySettings(theme: .light))
+        await failing.restoreSnapshot(snapshot)
+        XCTAssertEqual(failing.settings.theme, .light)
+        XCTAssertEqual(failing.errorMessage, "백업이 손상되어 복원할 수 없습니다.")
+        XCTAssertNil(failing.statusMessage)
+    }
+
+    func testSettingsAndBrowserStateSurviveBackup() async throws {
+        let settings = SafetySettings(
+            isBiometricLockEnabled: true,
+            autoLockInterval: .fiveMinutes,
+            theme: .dark,
+            fontSize: .large,
+            noteAutoHideSeconds: 20
+        )
+        XCTAssertEqual(try SafetySettings(backupData: settings.backupData()), settings)
+        XCTAssertThrowsError(try SafetySettings(backupData: Data(#"{"theme":"dark"}"#.utf8)))
+
+        let browser = BrowserViewModel()
+        let item = try XCTUnwrap(browser.currentItems.first)
+        browser.toggleFavorite(item)
+        browser.preferences.viewMode = .iconsMedium
+        let data = try JSONEncoder().encode(browser.stateBackup)
+        browser.toggleFavorite(item)
+        browser.preferences.viewMode = .list
+        try await browser.restore(JSONDecoder().decode(BrowserStateBackup.self, from: data))
+        XCTAssertTrue(browser.isFavorite(item))
+        XCTAssertEqual(browser.preferences.viewMode, .iconsMedium)
+    }
+
     func testDiagnosticReportPreviewAndShare() async {
         let shared = SharedTextBox()
         var actions = SafetyActions.mock

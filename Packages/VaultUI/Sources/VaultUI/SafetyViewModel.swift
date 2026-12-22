@@ -28,6 +28,8 @@ public struct SafetyActions: Sendable {
     public var loadSnapshots: @Sendable () async throws -> [SafetySnapshot]
     /// 수동 백업 스냅샷을 만들고 갱신된 목록을 돌려줍니다.
     public var createSnapshot: @Sendable () async throws -> [SafetySnapshot]
+    /// 지금 상태를 먼저 백업한 뒤 스냅샷으로 되돌리고, 되돌린 설정을 돌려줍니다.
+    public var restoreSnapshot: @Sendable (_ id: String) async throws -> SafetySettings
     /// 마스킹이 끝난 진단 리포트 텍스트를 불러옵니다.
     public var loadDiagnosticReport: @Sendable () async throws -> String
     /// 진단 리포트를 공유 경계(공유 시트 등)로 넘깁니다.
@@ -78,6 +80,7 @@ public struct SafetyActions: Sendable {
     public init(
         loadSnapshots: @escaping @Sendable () async throws -> [SafetySnapshot] = { [] },
         createSnapshot: @escaping @Sendable () async throws -> [SafetySnapshot] = { [] },
+        restoreSnapshot: @escaping @Sendable (String) async throws -> SafetySettings = { _ in SafetySettings() },
         loadDiagnosticReport: @escaping @Sendable () async throws -> String = { "" },
         shareDiagnosticReport: @escaping @Sendable (String) async throws -> Void = { _ in },
         loadSubscriptionStatus: @escaping @Sendable () async throws -> SafetySubscriptionStatus = {
@@ -108,6 +111,7 @@ public struct SafetyActions: Sendable {
     ) {
         self.loadSnapshots = loadSnapshots
         self.createSnapshot = createSnapshot
+        self.restoreSnapshot = restoreSnapshot
         self.loadDiagnosticReport = loadDiagnosticReport
         self.shareDiagnosticReport = shareDiagnosticReport
         self.loadSubscriptionStatus = loadSubscriptionStatus
@@ -185,33 +189,6 @@ public struct SafetyActions: Sendable {
                 )
             }
         )
-    }
-}
-
-/// 백업 스냅샷 한 건의 표시 모델입니다(`BackupSnapshotMetadata` 매핑 대상).
-public struct SafetySnapshot: Equatable, Identifiable, Sendable {
-    public var id: String
-    public var createdAt: Date
-    public var reason: BackupReason
-    public var sizeBytes: Int64
-    public var fileCount: Int
-    /// SHA-256 매니페스트 검증 통과 여부입니다.
-    public var isVerified: Bool
-
-    public init(
-        id: String,
-        createdAt: Date,
-        reason: BackupReason,
-        sizeBytes: Int64,
-        fileCount: Int,
-        isVerified: Bool
-    ) {
-        self.id = id
-        self.createdAt = createdAt
-        self.reason = reason
-        self.sizeBytes = max(sizeBytes, 0)
-        self.fileCount = max(fileCount, 0)
-        self.isVerified = isVerified
     }
 }
 
@@ -382,6 +359,7 @@ public final class SafetyViewModel {
     public private(set) var settings: SafetySettings
     public private(set) var isLoading = false
     public private(set) var isCreatingSnapshot = false
+    public private(set) var isRestoringSnapshot = false
     public private(set) var isLoadingDiagnosticReport = false
     public private(set) var isStartingDecryptedBackup = false
     public private(set) var isSnoozingSubscriptionAlert = false
@@ -433,6 +411,22 @@ public final class SafetyViewModel {
             statusMessage = "백업 스냅샷을 만들었어요."
         } catch {
             errorMessage = Self.koreanMessage(for: error, fallback: "백업 스냅샷을 만들지 못했어요.")
+        }
+    }
+
+    /// 확인 창을 거친 뒤 스냅샷으로 되돌립니다. 실패하면 지금 상태를 그대로 둡니다.
+    public func restoreSnapshot(_ snapshot: SafetySnapshot) async {
+        guard !isRestoringSnapshot, !isCreatingSnapshot else { return }
+        isRestoringSnapshot = true
+        defer { isRestoringSnapshot = false }
+        do {
+            settings = try await actions.restoreSnapshot(snapshot.id)
+            statusMessage = "백업한 때로 되돌렸어요. 되돌리기 직전 상태도 백업해 두었어요."
+        } catch {
+            errorMessage = Self.koreanMessage(for: error, fallback: "되돌리지 못했어요. 지금 설정은 그대로 있어요.")
+        }
+        if let latest = try? await actions.loadSnapshots() {
+            snapshots = latest
         }
     }
 
@@ -613,32 +607,36 @@ public final class SafetyViewModel {
             errorMessage = Self.koreanMessage(for: error, fallback: "설정을 저장하지 못했어요.")
         }
     }
+}
 
-    public func setBiometricLockEnabled(_ isEnabled: Bool) async {
+/// 설정 바꾸기와 안내 닫기입니다.
+@MainActor
+public extension SafetyViewModel {
+    func setBiometricLockEnabled(_ isEnabled: Bool) async {
         var newSettings = settings
         newSettings.isBiometricLockEnabled = isEnabled
         await updateSettings(newSettings)
     }
 
-    public func setAutoLockInterval(_ interval: AutoLockInterval) async {
+    func setAutoLockInterval(_ interval: AutoLockInterval) async {
         var newSettings = settings
         newSettings.autoLockInterval = interval
         await updateSettings(newSettings)
     }
 
-    public func setTheme(_ theme: SafetyTheme) async {
+    func setTheme(_ theme: SafetyTheme) async {
         var newSettings = settings
         newSettings.theme = theme
         await updateSettings(newSettings)
     }
 
-    public func setFontSize(_ fontSize: SafetyFontSize) async {
+    func setFontSize(_ fontSize: SafetyFontSize) async {
         var newSettings = settings
         newSettings.fontSize = fontSize
         await updateSettings(newSettings)
     }
 
-    public func setNoteAutoHideSeconds(_ seconds: Int) async {
+    func setNoteAutoHideSeconds(_ seconds: Int) async {
         var newSettings = settings
         newSettings.noteAutoHideSeconds = SafetySettings.noteAutoHideOptions.contains(seconds)
             ? seconds
@@ -646,17 +644,17 @@ public final class SafetyViewModel {
         await updateSettings(newSettings)
     }
 
-    public func dismissError() {
+    func dismissError() {
         errorMessage = nil
     }
 
-    public func dismissStatus() {
+    func dismissStatus() {
         statusMessage = nil
     }
 
     /// 오류를 한국어 문구로 바꿉니다. 원본 오류에 식별자가 섞일 수 있어
     /// `LocalizedError` 설명이 한국어를 포함할 때만 그대로 씁니다.
-    static func koreanMessage(for error: Error, fallback: String) -> String {
+    internal static func koreanMessage(for error: Error, fallback: String) -> String {
         if let localized = error as? LocalizedError,
            let description = localized.errorDescription,
            description.unicodeScalars.contains(where: { (0xAC00 ... 0xD7A3).contains($0.value) })

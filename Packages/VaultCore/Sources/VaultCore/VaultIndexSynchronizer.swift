@@ -136,7 +136,7 @@ public actor VaultIndexSynchronizer {
     }
 
     /// 너무 오래된 토큰이면 Drive가 이 오류들을 돌려줍니다. 처음부터 다시 모읍니다.
-    private static func isExpiredToken(_ error: DriveError) -> Bool {
+    static func isExpiredToken(_ error: DriveError) -> Bool {
         switch error {
         case .notFound, .unexpectedStatus(statusCode: 400), .unexpectedStatus(statusCode: 410):
             true

@@ -20,16 +20,14 @@ public struct ArchiveFile: Sendable {
 
     private let data: Data
     private let layout: Layout
-    private let maxExpandedBytes: Int
 
     /// - Parameters:
     ///   - fileName: 형식을 알아내고 GZ·BZ2 항목의 이름을 정하는 원래 이름.
     ///   - workDirectory: TAR.GZ처럼 먼저 통째로 풀어야 하는 형식의 중간 파일을 둘 폴더.
     ///     지우는 일은 호출자가 맡는다.
-    ///   - maxExpandedBytes: 푼 뒤 크기의 상한.
+    ///   - maxExpandedBytes: 그 중간 파일의 크기 상한. 항목을 풀 때의 상한은 계획이 정한다.
     public init(fileURL: URL, fileName: String, workDirectory: URL, maxExpandedBytes: Int) throws {
         let archive = try Data(contentsOf: fileURL, options: .alwaysMapped)
-        self.maxExpandedBytes = maxExpandedBytes
         let format = ArchiveFormatDetector.detect(fileName: fileName, data: archive)
         switch format {
         case .zip:
@@ -130,7 +128,11 @@ public struct ArchiveFile: Sendable {
                     byteCount: target.uncompressedSize
                 )
                 staged[target.outputPath] = copy
-                try extract(file, to: directory.appendingPathComponent(copy.reference))
+                try extract(
+                    file,
+                    to: directory.appendingPathComponent(copy.reference),
+                    maxOutputBytes: Int(plan.totalExpandedBytes - doneBytes)
+                )
                 doneBytes += target.uncompressedSize
                 let fraction = Double(doneBytes) / Double(max(1, plan.totalExpandedBytes))
                 if fraction - reported >= 0.01 {
@@ -145,13 +147,13 @@ public struct ArchiveFile: Sendable {
         return staged
     }
 
-    private func extract(_ entry: Entry, to url: URL) throws {
+    private func extract(_ entry: Entry, to url: URL, maxOutputBytes: Int) throws {
         let parsed = entry.parsed
         try Self.writeFile(at: url) { sink in
             switch parsed.payload {
             case let .zip(info):
                 try ZipParser.extract(
-                    info, entry: parsed.entry, from: data, maxOutputBytes: maxExpandedBytes, sink: sink
+                    info, entry: parsed.entry, from: data, maxOutputBytes: maxOutputBytes, sink: sink
                 )
             case let .tar(range):
                 guard !parsed.entry.isSymlink, !parsed.entry.isHardLink else {

@@ -333,23 +333,14 @@ struct VaultTrashView: View {
                         .listRowInsets(EdgeInsets())
                 }
             }
-            if viewModel.isTruncated || viewModel.undecryptableCount > 0 {
+            if viewModel.undecryptableCount > 0 {
                 Section {
-                    if viewModel.isTruncated {
-                        Label(
-                            "항목이 많아 최근 \(viewModel.items.count)개만 표시해요. 전체 \(viewModel.totalCount)개예요.",
-                            systemImage: "exclamationmark.triangle"
-                        )
-                        .font(.footnote)
-                    }
-                    if viewModel.undecryptableCount > 0 {
-                        Label(
-                            "복호화할 수 없는 항목이 \(viewModel.undecryptableCount)개 있어요. "
-                                + "다른 비밀번호로 만든 항목일 수 있어요.",
-                            systemImage: "lock.trianglebadge.exclamationmark"
-                        )
-                        .font(.footnote)
-                    }
+                    Label(
+                        "복호화할 수 없는 항목이 \(viewModel.undecryptableCount)개 있어요. "
+                            + "다른 비밀번호로 만든 항목일 수 있어요.",
+                        systemImage: "lock.trianglebadge.exclamationmark"
+                    )
+                    .font(.footnote)
                 }
             }
             Section {

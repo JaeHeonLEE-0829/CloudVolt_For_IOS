@@ -129,8 +129,6 @@ public struct ArchiveExtractOptions: Codable, Equatable, Sendable {
     public var conflictPolicy: TransferConflictPolicy?
     /// 전개 후 총 크기 상한(바이트)입니다. 압축 폭탄 방어용입니다.
     public var maxExpandedBytes: Int64
-    /// 전개 크기 / 압축 크기 비율 상한입니다.
-    public var maxCompressionRatio: Double
     /// 사용 가능한 여유 공간(바이트)입니다. 모르면 `nil`입니다.
     public var availableBytes: Int64?
 
@@ -139,14 +137,12 @@ public struct ArchiveExtractOptions: Codable, Equatable, Sendable {
         originalDisposition: ArchiveOriginalDisposition = .keep,
         conflictPolicy: TransferConflictPolicy? = nil,
         maxExpandedBytes: Int64 = 20 * 1_024 * 1_024 * 1_024,
-        maxCompressionRatio: Double = 100,
         availableBytes: Int64? = nil
     ) {
         self.wrapMode = wrapMode
         self.originalDisposition = originalDisposition
         self.conflictPolicy = conflictPolicy
         self.maxExpandedBytes = maxExpandedBytes
-        self.maxCompressionRatio = maxCompressionRatio
         self.availableBytes = availableBytes
     }
 }
@@ -264,7 +260,6 @@ public enum ArchiveExtractError: Error, Equatable, Sendable, LocalizedError {
     /// 기존 이름과 충돌하는데 정책이 정해지지 않았습니다. 사용자에게 물어야 합니다.
     case existingNameConflict(name: String)
     case expandedSizeLimitExceeded(limitBytes: Int64)
-    case compressionRatioLimitExceeded
     case insufficientSpace(neededBytes: Int64, availableBytes: Int64)
     case invalidWrapName
     /// 올릴 폴더나 사본이 준비되지 않은 파일이 있습니다.
@@ -284,9 +279,10 @@ public enum ArchiveExtractError: Error, Equatable, Sendable, LocalizedError {
             "이름이 겹치는 항목이 있어서 풀 수 없어요. 파일명 인코딩을 바꿔 보세요: \(first) / \(second)"
         case let .existingNameConflict(name):
             "같은 이름이 이미 있어요. 처리 방법을 골라 주세요: \(name)"
-        case .expandedSizeLimitExceeded: "풀었을 때 너무 커서 이 기기에서는 풀 수 없어요."
-        case .compressionRatioLimitExceeded: "압축 비율이 비정상적으로 높아서 풀지 않았어요."
-        case .insufficientSpace: "기기 저장 공간이 부족해서 압축을 풀 수 없어요."
+        case let .expandedSizeLimitExceeded(limitBytes):
+            "풀면 \(Self.sizeText(limitBytes))보다 커져서 이 기기에서는 풀 수 없어요."
+        case let .insufficientSpace(neededBytes, _):
+            "기기 저장 공간이 부족해서 압축을 풀 수 없어요. 풀려면 \(Self.sizeText(neededBytes))가 필요해요."
         case .invalidWrapName: "만들 폴더 이름을 확인해 주세요. 비워 두거나 / \\ : * ? \" < > | 문자를 쓸 수 없어요."
         case .uploadNotPrepared: "올릴 준비를 마치지 못했어요. 다시 시도해 주세요."
         }
@@ -294,6 +290,10 @@ public enum ArchiveExtractError: Error, Equatable, Sendable, LocalizedError {
 
     public var errorDescription: String? {
         koreanMessage
+    }
+
+    private static func sizeText(_ byteCount: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: byteCount, countStyle: .binary)
     }
 }
 
@@ -346,7 +346,7 @@ public enum ArchiveExtractPlanner {
         )
 
         let active = planned.filter { $0.action != .skip }
-        let totalExpanded = try checkLimits(active: active, validated: validated, options: options)
+        let totalExpanded = try checkLimits(active: active, options: options)
 
         let encryptedCount = active.count(where: \.isEncrypted)
         if encryptedCount > 0 {
@@ -434,24 +434,16 @@ public enum ArchiveExtractPlanner {
 extension ArchiveExtractPlanner {
     // MARK: - 한도 검사
 
-    /// 전개 크기·압축 비율·여유 공간 한도를 검사하고 전개 총량을 돌려줍니다.
+    /// 전개 크기와 여유 공간 한도를 검사하고 전개 총량을 돌려줍니다.
+    ///
+    /// 로그나 빈 이미지는 정상 파일도 수백 배로 줄어들어 압축 비율은 보지 않습니다.
     private static func checkLimits(
         active: [PlannedArchiveEntry],
-        validated: [ArchiveEntrySummary],
         options: ArchiveExtractOptions
     ) throws -> Int64 {
-        let totalExpanded = try checkedTotal(active.filter { !$0.isDirectory }.map(\.uncompressedSize))
+        let totalExpanded = clampedTotal(active.filter { !$0.isDirectory }.map(\.uncompressedSize))
         if totalExpanded > options.maxExpandedBytes {
             throw ArchiveExtractError.expandedSizeLimitExceeded(limitBytes: options.maxExpandedBytes)
-        }
-        let activePaths = Set(active.map(\.originalPath))
-        let totalCompressed = try checkedTotal(
-            validated.filter { activePaths.contains($0.path) && !$0.isDirectory }.map(\.compressedSize)
-        )
-        if totalCompressed > 0, options.maxCompressionRatio > 0,
-           Double(totalExpanded) / Double(totalCompressed) > options.maxCompressionRatio
-        {
-            throw ArchiveExtractError.compressionRatioLimitExceeded
         }
         if let available = options.availableBytes, totalExpanded > available {
             throw ArchiveExtractError.insufficientSpace(
@@ -688,12 +680,12 @@ extension ArchiveExtractPlanner {
         path.split(separator: "/").first.map(String.init) ?? path
     }
 
-    private static func checkedTotal(_ values: [Int64]) throws -> Int64 {
+    private static func clampedTotal(_ values: [Int64]) -> Int64 {
         var total: Int64 = 0
         for value in values {
             let result = total.addingReportingOverflow(value)
             guard !result.overflow else {
-                throw ArchiveExtractError.expandedSizeLimitExceeded(limitBytes: Int64.max)
+                return .max
             }
             total = result.partialValue
         }

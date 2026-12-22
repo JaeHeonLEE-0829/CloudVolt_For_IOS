@@ -184,20 +184,29 @@ struct FavoriteFolderPage: View {
         return true
     }
 
+    /// 누른 칸이 선택에 들어 있으면 선택 전체, 아니면 그 칸 하나가 대상입니다.
+    private func menuTargets(for entry: FavoriteEntry) -> [FavoriteEntry] {
+        isSelecting && selectedIDs.contains(entry.id) ? entries.filter { selectedIDs.contains($0.id) } : [entry]
+    }
+
     @ViewBuilder
     private func entryMenu(_ entry: FavoriteEntry) -> some View {
-        if let folderID = entry.folderID {
+        let count = isSelecting && selectedIDs.contains(entry.id) ? selectedIDs.count : 1
+        // 이름 바꾸기와 원래 위치로 가기는 한 칸에만 쓸 수 있습니다.
+        if count == 1, let folderID = entry.folderID {
             Button("이름 바꾸기", systemImage: "pencil") {
                 folderName = entry.item.name
                 renamingFolderID = folderID
                 showsNaming = true
             }
-        } else if !entry.isMissing {
+        } else if count == 1, !entry.isMissing {
             Button("원래 위치로 가기", systemImage: "arrow.turn.down.right") { onShowOriginal(entry) }
         }
-        Button("다른 즐겨찾기 폴더로…", systemImage: "folder") { moving = FavoriteMoveRequest(entries: [entry]) }
-        Button("즐겨찾기에서 빼기", systemImage: "star.slash", role: .destructive) {
-            remove([entry])
+        Button(menuTitle("다른 즐겨찾기 폴더로…", count: count), systemImage: "folder") {
+            moving = FavoriteMoveRequest(entries: menuTargets(for: entry))
+        }
+        Button(menuTitle("즐겨찾기에서 빼기", count: count), systemImage: "star.slash", role: .destructive) {
+            remove(menuTargets(for: entry))
         }
     }
 

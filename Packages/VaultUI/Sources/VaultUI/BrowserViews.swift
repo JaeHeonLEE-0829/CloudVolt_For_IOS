@@ -331,21 +331,31 @@ struct BrowserPlaceholderView: View {
     }
 }
 
+/// 속성 시트가 보여 줄 항목입니다.
+struct BrowserInspectorRequest: Identifiable {
+    var items: [VaultBrowserItem]
+
+    var id: String {
+        items.map(\.id).joined(separator: ",")
+    }
+}
+
 /// 속성 시트입니다. 선택 항목 수, 하위 포함 총
 /// 파일·폴더·바이트, 종류별 분포, 색인 기준 시각과 항목별
 /// 최근 다운로드 위치를 보여줍니다. (PRD 5.2)
 struct BrowserInspectorView: View {
-    @Bindable var viewModel: BrowserViewModel
+    let viewModel: BrowserViewModel
+    let items: [VaultBrowserItem]
     /// 기기 색인에서 하위까지 센 합계입니다. 색인에 없는 항목이 있으면 `nil`입니다.
     @State private var indexedSummary: BrowserSelectionSummary?
 
     private var summary: BrowserSelectionSummary {
-        indexedSummary ?? viewModel.selectionSummary
+        indexedSummary ?? viewModel.selectionSummary(of: items)
     }
 
     var body: some View {
         Group {
-            if viewModel.selectedItems.isEmpty {
+            if items.isEmpty {
                 ContentUnavailableView {
                     Label("선택한 항목 없음", systemImage: "info.circle")
                 } description: {
@@ -355,7 +365,7 @@ struct BrowserInspectorView: View {
                 VaultList {
                     summarySection
                     kindDistributionSection
-                    if viewModel.selectedItems.count == 1, let item = viewModel.selectedItems.first {
+                    if items.count == 1, let item = items.first {
                         itemSection(item)
                     }
                     downloadSection
@@ -363,9 +373,8 @@ struct BrowserInspectorView: View {
             }
         }
         .navigationTitle("속성")
-        .task(id: viewModel.selection.selectedIDs) {
-            indexedSummary = nil
-            let ids = Array(viewModel.selection.selectedIDs)
+        .task {
+            let ids = items.map(\.id)
             let counted = await viewModel.actions.selectionSummary(ids)
             if !Task.isCancelled, counted?.selectedItemCount == ids.count {
                 indexedSummary = counted
@@ -440,7 +449,7 @@ struct BrowserInspectorView: View {
     /// 항목별 최근 다운로드 위치와 바로 열기입니다.
     @ViewBuilder
     private var downloadSection: some View {
-        let records = viewModel.selectedItems.compactMap { item in
+        let records = items.compactMap { item in
             viewModel.recentDownload(for: item).map { (item: item, record: $0) }
         }
         if !records.isEmpty {

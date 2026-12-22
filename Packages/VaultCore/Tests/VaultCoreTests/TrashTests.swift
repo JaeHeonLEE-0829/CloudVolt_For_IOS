@@ -10,6 +10,9 @@ private final class MockTrashService: TrashDriveServicing, @unchecked Sendable {
     var trashedFiles: [DriveFile] = []
     var childrenByParent: [String: [DriveFile]] = [:]
     var metadataError: DriveError?
+    /// 항목별로 영구 삭제가 실패할 이유입니다.
+    var deleteErrors: [String: DriveError] = [:]
+    private(set) var deleteAttemptCount = 0
     private(set) var restoredIDs: [String] = []
     private(set) var renamedNames: [String: String] = [:]
     private(set) var deletedIDs: [String] = []
@@ -50,12 +53,20 @@ private final class MockTrashService: TrashDriveServicing, @unchecked Sendable {
     }
 
     func deletePermanently(fileID: String) async throws {
-        lock.withLock { deletedIDs.append(fileID) }
+        try lock.withLock {
+            deleteAttemptCount += 1
+            if let error = deleteErrors[fileID] {
+                throw error
+            }
+            deletedIDs.append(fileID)
+        }
     }
 }
 
 final class TrashEngineTests: XCTestCase {
-    private let crypt = VaultCrypt(password: "dummy-password", password2: "")
+    /// 키 파생이 느려 시험마다 새로 만들지 않습니다.
+    private static let sharedCrypt = VaultCrypt(password: "dummy-password", password2: "")
+    private let crypt = TrashEngineTests.sharedCrypt
     private let vaultRootID = "vault-root"
 
     private func encryptedFile(
@@ -109,8 +120,7 @@ final class TrashEngineTests: XCTestCase {
             vaultRootID: vaultRootID
         )
         let listing = try await engine.loadListing()
-        XCTAssertEqual(listing.totalCount, 3)
-        XCTAssertFalse(listing.isTruncated)
+        XCTAssertEqual(listing.items.count, 3)
         XCTAssertEqual(listing.undecryptableCount, 1)
         // 삭제 시각 최신순
         XCTAssertEqual(listing.items.map(\.id), ["file-2", "file-1", "folder-1"])
@@ -127,28 +137,49 @@ final class TrashEngineTests: XCTestCase {
         XCTAssertFalse(broken.displayName.contains("not-a-valid"))
     }
 
-    func testListingTruncationAndDepthLimit() async throws {
+    /// 예전 상한(20,000개)을 넘어도 모두 보이고 한 번에 비워져야 합니다.
+    func testLargeTrashIsFullyListedAndEmptied() async throws {
         let service = MockTrashService()
-        service.trashedFiles = try (0 ..< 5).map { index in
-            try encryptedFile(
-                id: "file-\(index)",
-                name: "파일\(index).txt",
-                parentID: vaultRootID,
-                trashedAt: Date(timeIntervalSince1970: Double(1_800_000_000 + index))
-            )
+        var file = try encryptedFile(id: "file", name: "메모.txt", parentID: vaultRootID)
+        // 이름을 풀 수 없는 항목은 빨리 끝나 많이 만들어도 시험이 느려지지 않습니다.
+        file.name = "broken"
+        service.trashedFiles = (0 ... 20_000).map { index in
+            var copy = file
+            copy.id = "file-\(index)"
+            return copy
         }
-        let engine = VaultTrashEngine(
-            service: service,
-            crypt: crypt,
-            vaultRootID: vaultRootID,
-            maximumItemCount: 3
-        )
+        let engine = VaultTrashEngine(service: service, crypt: crypt, vaultRootID: vaultRootID)
         let listing = try await engine.loadListing()
-        XCTAssertEqual(listing.totalCount, 5)
-        XCTAssertEqual(listing.items.count, 3)
-        XCTAssertTrue(listing.isTruncated)
-        XCTAssertEqual(VaultTrashEngine.maximumItemCount, 20_000)
-        XCTAssertEqual(VaultTrashEngine.maximumDepth, 60)
+        XCTAssertEqual(listing.items.count, 20_001)
+        XCTAssertEqual(listing.undecryptableCount, 20_001)
+        try await engine.emptyTrash()
+        XCTAssertEqual(Set(service.deletedIDs).count, 20_001)
+    }
+
+    /// 하나만 실패하면 나머지는 계속 지우고, 요청이 막히면 멈춘 뒤 남은 개수를 알립니다.
+    func testEmptyTrashReportsRemainingItems() async throws {
+        for (error, remaining) in [(DriveError.forbidden, 1), (.rateLimited(retryAfterSeconds: nil), 3)] {
+            let service = MockTrashService()
+            service.trashedFiles = try (0 ..< 4).map { index in
+                try encryptedFile(
+                    id: "file-\(index)",
+                    name: "파일\(index).txt",
+                    parentID: vaultRootID,
+                    trashedAt: Date(timeIntervalSince1970: Double(1_800_000_000 - index))
+                )
+            }
+            service.deleteErrors = ["file-1": error]
+            let engine = VaultTrashEngine(service: service, crypt: crypt, vaultRootID: vaultRootID)
+            do {
+                try await engine.emptyTrash()
+                XCTFail("남은 항목을 알려야 합니다")
+            } catch let failure {
+                let message = (failure as? LocalizedError)?.errorDescription ?? ""
+                XCTAssertTrue(message.hasPrefix("휴지통 항목 \(remaining)개가 아직 남아 있어요."), message)
+            }
+            XCTAssertEqual(service.deletedIDs.count, 4 - remaining)
+            XCTAssertEqual(service.deleteAttemptCount, remaining == 1 ? 4 : 2)
+        }
     }
 
     func testRestoreConflictNeverOverwrites() async throws {
@@ -281,7 +312,7 @@ final class TrashEngineTests: XCTestCase {
 
         let listing = try await engine.loadListing()
         XCTAssertEqual(Set(listing.items.map(\.id)), ["file-1", "file-2"])
-        XCTAssertEqual(listing.totalCount, 2)
+        XCTAssertEqual(listing.items.count, 2)
         // 살아 있는 폴더에서 지운 항목도 원래 위치를 보여 줍니다.
         XCTAssertEqual(listing.items.first { $0.id == "file-2" }?.originalPath, "/사진/여행.jpg")
 

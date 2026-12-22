@@ -11,9 +11,7 @@ import Foundation
 public struct ArchiveReader: ArchiveEngineProviding {
     /// 목록과 업로드 큐가 감당할 수 있는 항목 수의 상한.
     static let maxEntryCount = 10_000
-    static let tooManyEntries = ArchiveError.unsupportedFeature(
-        "항목이 \(maxEntryCount)개를 넘는 압축 파일"
-    )
+    static let tooManyEntries = ArchiveError.tooManyEntries(limit: maxEntryCount)
 
     /// 항목 하나(또는 GZIP 전체)를 풀 때 허용하는 최대 출력 바이트.
     public var maxOutputBytes: Int
@@ -566,10 +564,15 @@ enum ZipParser {
         }
         let range = dataStart ..< dataStart + Int(info.compressedSize)
 
+        let sizeMismatch = ArchiveError.corrupt("'\(entry.path)' 항목의 해제 크기가 헤더와 다릅니다.")
         var byteCount: UInt64 = 0
         var crc: UInt32 = 0xFFFF_FFFF
         let checkedSink: ([UInt8]) throws -> Void = { chunk in
             byteCount += UInt64(chunk.count)
+            // 적힌 크기보다 많이 나오면 쓰기 전에 멈춘다.
+            guard byteCount <= entry.size else {
+                throw sizeMismatch
+            }
             crc = ArchiveCRC32.update(crc, with: chunk)
             try sink(chunk)
         }
@@ -577,18 +580,15 @@ enum ZipParser {
         case 0:
             try bytes.forEachChunk(in: range, checkedSink)
         case 8:
-            _ = try Inflate.decompress(
-                bytes[range], maxOutputBytes: Int(entry.size), sink: checkedSink
-            )
+            // 출력량은 `checkedSink`가 적힌 크기로 막는다.
+            _ = try Inflate.decompress(bytes[range], maxOutputBytes: .max, sink: checkedSink)
         default:
             throw ArchiveError.unsupportedCompressionMethod(
                 method: info.method, entryPath: entry.path
             )
         }
         guard byteCount == entry.size else {
-            throw ArchiveError.corrupt(
-                "'\(entry.path)' 항목의 해제 크기가 헤더와 다릅니다."
-            )
+            throw sizeMismatch
         }
         if let expectedCRC = entry.crc32, crc ^ 0xFFFF_FFFF != expectedCRC {
             throw ArchiveError.crcMismatch(entryPath: entry.path)

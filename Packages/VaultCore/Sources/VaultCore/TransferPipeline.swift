@@ -11,9 +11,11 @@ public enum EncryptedTransferPipeline {
     /// 평문 원본을 암호화해 대상에 씁니다.
     ///
     /// - Parameters:
-    ///   - existingHeader: 재개 시 처음 업로드에서 쓴 32바이트 헤더입니다.
+    ///   - existingHeader: 재개 시 처음 업로드에서 쓴 32바이트 헤더입니다. 같은 원본에만 다시 쓰세요.
     ///   - resumePlainOffset: 이미 보낸 평문 바이트 수입니다. 64KiB 경계여야 하고
     ///     0보다 크면 `existingHeader`가 필수입니다. 헤더는 다시 쓰지 않습니다.
+    ///   - receivedPlainBytes: 대상이 이미 받아 다시 보내지 않을 평문 크기입니다. 진행률은 여기서
+    ///     시작하고, 그 구간은 속도 제한 없이 다시 암호화만 합니다.
     ///   - unitByteCount: 한 번에 보낼 바이트 수입니다. Drive가 요구하는 256KiB의 배수여야 합니다.
     public static func upload(
         source: any TransferChunkSource,
@@ -21,6 +23,7 @@ public enum EncryptedTransferPipeline {
         crypt: VaultCrypt,
         existingHeader: Data? = nil,
         resumePlainOffset: Int64 = 0,
+        receivedPlainBytes: Int64 = 0,
         unitByteCount: Int = 256 * 1_024,
         rateGate: TransferRateLimitGate? = nil,
         progress: @escaping @Sendable (Int64) async -> Void
@@ -44,11 +47,11 @@ public enum EncryptedTransferPipeline {
             + (resumePlainOffset / plainChunk) * Int64(VaultCryptoModule.cipherChunkByteCount)
         var buffer = resumePlainOffset == 0 ? encryptor.header : Data()
         var plainOffset = resumePlainOffset
-        await progress(plainOffset)
+        await progress(max(plainOffset, receivedPlainBytes))
         while plainOffset < plainTotal {
             try Task.checkCancellation()
             let length = Int(min(plainChunk, plainTotal - plainOffset))
-            if let rateGate {
+            if let rateGate, plainOffset >= receivedPlainBytes {
                 await rateGate.acquire(bytes: length)
             }
             let plain = try await readExact(source: source, offset: plainOffset, length: length)
@@ -64,7 +67,7 @@ public enum EncryptedTransferPipeline {
                     sink: sink,
                     cipherOffset: cipherOffset
                 )
-                await progress(plainOffset)
+                await progress(max(plainOffset, receivedPlainBytes))
             }
         }
         if !buffer.isEmpty {
@@ -144,7 +147,7 @@ public enum EncryptedTransferPipeline {
         existingHeader: Data?,
         resumePlainOffset: Int64
     ) throws -> VaultStreamEncryptor {
-        guard resumePlainOffset > 0 else {
+        guard resumePlainOffset > 0 || existingHeader != nil else {
             return try VaultStreamEncryptor(keys: crypt.keys)
         }
         guard let existingHeader, existingHeader.count == VaultCryptoModule.headerByteCount else {
@@ -286,6 +289,17 @@ public struct VaultTransferExecutor: TransferExecuting {
             await progress(item.totalBytes)
             return
         }
+        try await uploadFile(item: item, encryptedName: encryptedName, stagedURL: stagedURL, pace: pace, progress: progress)
+        removeStagedCopy(stagedURL)
+    }
+
+    private func uploadFile(
+        item: TransferItem,
+        encryptedName: String,
+        stagedURL: URL?,
+        pace: TransferPace,
+        progress: @escaping @Sendable (Int64) async -> Void
+    ) async throws {
         let source = try LocalFileChunkSource(
             fileURL: stagedURL ?? URL(fileURLWithPath: item.sourceReference)
         )
@@ -293,22 +307,44 @@ public struct VaultTransferExecutor: TransferExecuting {
         let replaceTarget = item.resolvedConflictPolicy == .replace && !item.destinationReference.isEmpty
             ? item.destinationReference
             : nil
+        let attributes = try FileManager.default.attributesOfItem(atPath: source.fileURL.path)
+        let target = UploadResumeState.Target(
+            encryptedName: encryptedName,
+            parentID: item.destinationParentID,
+            replacedFileID: replaceTarget,
+            byteCount: source.totalBytes,
+            // 수정 시각을 모르면 바뀌었는지 알 수 없으므로 다음에 이어 올리지 않게 합니다.
+            modifiedAt: attributes[.modificationDate] as? Date ?? Date()
+        )
+        // 사용자가 바꿀 수 있는 원본은 이어 올리지 않습니다. 앱 안의 사본은 바뀌지 않습니다.
+        let stateURL = stagedURL.map(UploadResumeState.fileURL(forCopy:))
+        let (state, received) = try await openUpload(target, cipherTotal: cipherTotal, stateURL: stateURL)
         let sink = DriveResumableChunkSink(
             client: client,
             name: encryptedName,
             parentID: item.destinationParentID,
             totalBytes: cipherTotal,
-            existingFileID: replaceTarget
+            existingFileID: replaceTarget,
+            session: state.session,
+            received: received
         )
-        try await EncryptedTransferPipeline.upload(
-            source: source,
-            sink: sink,
-            crypt: crypt,
-            unitByteCount: pace.chunkByteCount,
-            rateGate: pace.rateGate,
-            progress: progress
-        )
-        removeStagedCopy(stagedURL)
+        do {
+            try await EncryptedTransferPipeline.upload(
+                source: source,
+                sink: sink,
+                crypt: crypt,
+                existingHeader: state.header,
+                receivedPlainBytes: Self.receivedPlainBytes(received, plainTotal: source.totalBytes),
+                unitByteCount: pace.chunkByteCount,
+                rateGate: pace.rateGate,
+                progress: progress
+            )
+        } catch {
+            if let stateURL, !Self.canResume(after: error) {
+                try? FileManager.default.removeItem(at: stateURL)
+            }
+            throw error
+        }
     }
 
     /// 다 올라갔는데 응답만 못 받고 끊긴 경우를 찾아 같은 파일이 두 번 올라가지 않게 합니다.
@@ -332,6 +368,7 @@ public struct VaultTransferExecutor: TransferExecuting {
 
     private func removeStagedCopy(_ url: URL?) {
         if let url {
+            try? FileManager.default.removeItem(at: UploadResumeState.fileURL(forCopy: url))
             try? FileManager.default.removeItem(at: url)
         }
     }

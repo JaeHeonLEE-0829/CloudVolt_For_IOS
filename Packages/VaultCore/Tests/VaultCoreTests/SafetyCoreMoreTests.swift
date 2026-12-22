@@ -234,7 +234,7 @@ final class SafetyCoreMoreTests: XCTestCase {
         )
         XCTAssertEqual(FileProviderIdentifier.item("abc").rawValue, "abc")
         XCTAssertEqual(FileProviderMemoryBudget.maxEnumerationPageSize, 200)
-        XCTAssertEqual(FileProviderMemoryBudget.maxInMemoryDownloadBytes, 8_000_000)
+        XCTAssertEqual(FileProviderMemoryBudget.transferUnitBytes % (256 * 1_024), 0)
     }
 
     func testFileProviderItemModelNormalizesName() {

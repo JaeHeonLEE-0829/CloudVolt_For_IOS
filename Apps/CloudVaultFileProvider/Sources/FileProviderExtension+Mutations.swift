@@ -1,5 +1,6 @@
 @preconcurrency import FileProvider
 import Foundation
+import UniformTypeIdentifiers
 import VaultCore
 
 extension FileProviderExtension {
@@ -14,16 +15,21 @@ extension FileProviderExtension {
     ) -> Progress {
         _ = fields
         _ = request
-        let progress = Progress(totalUnitCount: 1)
+        let progress = Progress(totalUnitCount: 100)
         guard let provider else {
             completionHandler(nil, [], false, NSFileProviderError(.notAuthenticated))
-            progress.completedUnitCount = 1
+            progress.completedUnitCount = 100
             return progress
         }
-        let parentID = Self.parentID(from: itemTemplate.parentItemIdentifier)
-        let name = itemTemplate.filename.precomposedStringWithCanonicalMapping
-        let isDirectory = itemTemplate.contentType == .folder
-        let mayAlreadyExist = options.contains(.mayAlreadyExist)
+        let contentType: UTType? = itemTemplate.contentType
+        // Pages 문서 같은 꾸러미도 폴더로 만들고, 안의 파일은 시스템이 하나씩 넘겨줍니다.
+        let newItem = VaultFileProviderNewItem(
+            name: itemTemplate.filename,
+            parentID: Self.parentID(from: itemTemplate.parentItemIdentifier),
+            isDirectory: contentType?.conforms(to: .directory) ?? false,
+            contents: url,
+            mayAlreadyExist: options.contains(.mayAlreadyExist)
+        )
         let taskBox = CancellableTaskBox()
         progress.cancellationHandler = {
             taskBox.cancel()
@@ -32,34 +38,14 @@ extension FileProviderExtension {
         let progressBox = SendableBox(progress)
         taskBox.task = Task {
             do {
-                guard !isDirectory else {
-                    // 코어 경계에 폴더 생성 연산이 아직 없어 거절합니다.
-                    // 실연동 지점: VaultFileProviding에 폴더 생성이 추가되면 연결하세요.
-                    completionBox.value(
-                        nil,
-                        [],
-                        false,
-                        FileProviderKoreanError.make(
-                            code: 3,
-                            message: "파일 앱에서 폴더 만들기는 아직 지원하지 않아요. CloudVault 앱에서 만들어 주세요."
-                        )
-                    )
-                    progressBox.value.completedUnitCount = 1
-                    return
+                let model = try await provider.create(newItem) { fraction in
+                    progressBox.value.completedUnitCount = Int64(fraction * 100)
                 }
-                let data = try FileProviderExtension.readContents(at: url)
-                // 올리기는 같은 이름의 파일을 교체하므로, 새 파일이면 겹치지 않는 이름을 씁니다.
-                let siblings = try await mayAlreadyExist ? [] : provider.children(of: parentID)
-                let model = try await provider.uploadData(
-                    data,
-                    name: MoveConflictPlanner.uniqueName(for: name, existingNames: siblings.map(\.name)),
-                    parentID: parentID
-                )
-                completionBox.value(VaultFileProviderItem(model: model), [], false, nil)
+                completionBox.value(model.map(VaultFileProviderItem.init(model:)), [], false, nil)
             } catch {
                 completionBox.value(nil, [], false, FileProviderKoreanError.map(error))
             }
-            progressBox.value.completedUnitCount = 1
+            progressBox.value.completedUnitCount = 100
         }
         return progress
     }
@@ -79,16 +65,15 @@ extension FileProviderExtension {
         _ = version
         _ = options
         _ = request
-        let progress = Progress(totalUnitCount: 1)
+        let progress = Progress(totalUnitCount: 100)
         guard let provider else {
             completionHandler(nil, [], false, NSFileProviderError(.notAuthenticated))
-            progress.completedUnitCount = 1
+            progress.completedUnitCount = 100
             return progress
         }
         let id = item.itemIdentifier.rawValue
-        let name = item.filename.precomposedStringWithCanonicalMapping
         let parentID = Self.parentID(from: item.parentItemIdentifier)
-        let newName = changedFields.contains(.filename) ? name : nil
+        let newName = changedFields.contains(.filename) ? item.filename : nil
         let movesParent = changedFields.contains(.parentItemIdentifier)
         let contentsURL = changedFields.contains(.contents) ? newContents : nil
         let taskBox = CancellableTaskBox()
@@ -102,7 +87,6 @@ extension FileProviderExtension {
                 ModifyRequest(
                     provider: provider,
                     id: id,
-                    name: name,
                     parentID: parentID,
                     newName: newName,
                     movesParent: movesParent,
@@ -166,25 +150,9 @@ extension FileProviderExtension {
         }
     }
 
-    /// 업로드 본문을 메모리 상한 안에서 읽습니다.
-    private static func readContents(at url: URL?) throws -> Data {
-        guard let url else { return Data() }
-        let values = try? url.resourceValues(forKeys: [.fileSizeKey])
-        let size = Int64(values?.fileSize ?? 0)
-        guard size <= Int64(FileProviderMemoryBudget.maxInMemoryDownloadBytes) else {
-            throw FileProviderKoreanError.fileTooLarge()
-        }
-        let data = try Data(contentsOf: url)
-        guard data.count <= FileProviderMemoryBudget.maxInMemoryDownloadBytes else {
-            throw FileProviderKoreanError.fileTooLarge()
-        }
-        return data
-    }
-
     private struct ModifyRequest: Sendable {
         var provider: any VaultFileProviding
         var id: String
-        var name: String
         var parentID: String?
         var newName: String?
         var movesParent: Bool
@@ -198,7 +166,6 @@ extension FileProviderExtension {
     ) async {
         let provider = request.provider
         let id = request.id
-        let name = request.name
         let parentID = request.parentID
         let newName = request.newName
         let movesParent = request.movesParent
@@ -209,9 +176,10 @@ extension FileProviderExtension {
                 model = try await provider.move(id: id, toParentID: parentID, newName: newName)
             }
             if let contentsURL {
-                // 내용 교체는 같은 이름·폴더로 다시 올리는 경계로 위임합니다.
-                let data = try readContents(at: contentsURL)
-                model = try await provider.uploadData(data, name: name, parentID: parentID)
+                let progressBox = SendableBox(progress)
+                model = try await provider.replaceContents(id: id, with: contentsURL) { fraction in
+                    progressBox.value.completedUnitCount = Int64(fraction * 100)
+                }
             }
             if model == nil {
                 model = try await provider.item(id: id)
@@ -220,6 +188,6 @@ extension FileProviderExtension {
         } catch {
             completionHandler(nil, [], false, FileProviderKoreanError.map(error))
         }
-        progress.completedUnitCount = 1
+        progress.completedUnitCount = 100
     }
 }

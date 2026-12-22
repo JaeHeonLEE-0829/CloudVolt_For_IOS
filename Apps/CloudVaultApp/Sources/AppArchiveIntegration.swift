@@ -154,13 +154,22 @@ extension AppServiceIntegration {
                 ? error
                 : ArchiveExtractUserError(message: "압축을 풀지 못했어요. 연결을 확인하고 다시 시도해 주세요.")
         }
-        let message = switch archiveError {
+        return ArchiveExtractUserError(message: archiveMessage(for: archiveError))
+    }
+
+    private nonisolated static func archiveMessage(for error: ArchiveError) -> String {
+        switch error {
         case let .unsupportedFormat(format):
             "\(format.displayName) 압축은 아직 풀 수 없어요. ZIP, TAR, GZ, BZ2 압축만 풀 수 있어요."
         case .passwordRequired:
             "암호가 걸린 압축 파일은 아직 풀 수 없어요."
-        case .outputTooLarge:
-            "풀었을 때 너무 커서 이 기기에서는 풀 수 없어요."
+        case let .outputTooLarge(limitBytes) where Int64(limitBytes) < ArchiveExtractLimits.expandedByteCount:
+            // 상한이 줄어든 것은 남은 저장 공간이 그보다 적었기 때문입니다.
+            "기기 저장 공간이 부족해서 압축을 풀 수 없어요."
+        case let .outputTooLarge(limitBytes):
+            ArchiveExtractError.expandedSizeLimitExceeded(limitBytes: Int64(limitBytes)).koreanMessage
+        case let .tooManyEntries(limit):
+            "압축 파일 안에 항목이 \(limit)개보다 많아서 풀 수 없어요. 나눠서 압축한 뒤 다시 시도해 주세요."
         case .invalidNameEncoding:
             "고른 인코딩으로 파일 이름을 읽을 수 없어요. 다른 인코딩을 골라 주세요."
         case .unsupportedCompressionMethod, .unsupportedFeature:
@@ -170,7 +179,6 @@ extension AppServiceIntegration {
         default:
             "압축을 풀지 못했어요. 압축 파일을 확인해 주세요."
         }
-        return ArchiveExtractUserError(message: message)
     }
 
     /// 받아 둔 압축 파일을 두는 폴더입니다. 한 번에 하나만 둡니다.
@@ -209,11 +217,17 @@ actor ArchiveExtractSession {
             let fileURL = directory.appendingPathComponent("archive")
             try await Self.receive(item, provider: provider, to: fileURL, progress: progress)
             await progress(ArchiveExtractProgress(step: .reading))
+            // GZ·BZ2는 여는 동안 통째로 풀리므로 남은 공간도 함께 지킵니다.
+            let available = AppServiceIntegration.availableTemporaryByteCount() ?? .max
+            let maxExpandedBytes = min(
+                ArchiveExtractLimits.expandedByteCount,
+                max(0, available - ArchiveExtractLimits.freeSpaceMarginByteCount)
+            )
             let archive = try ArchiveFile(
                 fileURL: fileURL,
                 fileName: item.name,
                 workDirectory: directory,
-                maxExpandedBytes: Int(ArchiveExtractLimits.expandedByteCount)
+                maxExpandedBytes: Int(maxExpandedBytes)
             )
             try Task.checkCancellation()
             opened = (item.id, archive)

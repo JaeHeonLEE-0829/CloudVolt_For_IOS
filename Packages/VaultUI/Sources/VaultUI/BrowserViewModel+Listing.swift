@@ -31,10 +31,14 @@ public extension BrowserViewModel {
     }
 
     var selectionSummary: BrowserSelectionSummary {
-        let selected = selectedItems
+        selectionSummary(of: selectedItems)
+    }
+
+    func selectionSummary(of selected: [VaultBrowserItem]) -> BrowserSelectionSummary {
+        let selectedIDs = Set(selected.map(\.id))
         let selectedPaths = selected.filter(\.isDirectory).map(\.path)
         let descendants = allItems.filter { item in
-            !selection.isSelected(item.id)
+            !selectedIDs.contains(item.id)
                 && selectedPaths.contains { item.path.hasPrefix($0 + "/") }
         }
         return BrowserSelectionSummary.summarize(
@@ -77,12 +81,21 @@ public extension BrowserViewModel {
         return listingCache.childrenByPath?[path] ?? []
     }
 
-    /// 폴더 하위의 파일 수입니다. 목록이 바뀔 때까지 기억합니다.
+    /// 폴더 하위의 파일 수입니다. 아직 모르면 `nil`입니다. 목록이 바뀔 때까지 기억합니다.
     internal func fileCount(inFolder path: String) async -> Int? {
         if let cached = listingCache.fileCounts[path] {
             return cached
         }
-        let count = await actions.fileCount(path)
+        var count = await actions.fileCount(path)
+        // 방금 연 폴더는 색인보다 화면 목록이 먼저 압니다.
+        if (count ?? 0) == 0, folderLoadStates[path] == .loaded {
+            let children = children(of: path)
+            if children.isEmpty {
+                count = 0
+            } else if children.contains(where: { !$0.isDirectory }) {
+                count = nil
+            }
+        }
         if let count {
             listingCache.fileCounts[path] = count
         }

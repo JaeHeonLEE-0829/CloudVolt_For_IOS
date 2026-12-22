@@ -297,7 +297,7 @@ extension AppServiceIntegration {
                         crypt: crypt,
                         uploadStagingDirectory: AppSharedStorage.uploadStagingDirectory
                     ),
-                    store: JSONTransferQueueStore(fileURL: queueURL) {
+                    store: JSONTransferQueueStore(fileURL: queueURL, documentsPath: URL.documentsDirectory.path) {
                         Task { @MainActor in
                             AppRecovery.shared.report("전송 목록이 깨져 있어 새로 시작했어요. 올리거나 받던 파일이 있었다면 다시 시작해 주세요.")
                         }
@@ -345,6 +345,10 @@ actor TransferEngineBox {
         let task = Task { try? await makeEngine() }
         engineTask = task
         let engine = await task.value
+        // 기다리는 사이 로그아웃했으면 버린 엔진을 되살리지 않습니다.
+        guard engineTask == task else {
+            return nil
+        }
         if let engine {
             cachedEngine = engine
         } else {
@@ -358,6 +362,17 @@ actor TransferEngineBox {
     func reset() {
         cachedEngine = nil
         engineTask = nil
+    }
+
+    /// 전송을 멈추고 대기열을 비운 뒤 엔진을 버립니다. 버릴 엔진이 없었으면 `false`입니다.
+    func discard() async throws -> Bool {
+        let task = engineTask
+        reset()
+        guard let engine = await task?.value else {
+            return false
+        }
+        try await engine.discardAll()
+        return true
     }
 
     /// 상태별 개수입니다. 진단 리포트 때문에 엔진을 새로 만들지는 않습니다.

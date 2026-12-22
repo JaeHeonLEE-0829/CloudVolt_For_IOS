@@ -132,6 +132,8 @@ public enum ArchiveError: Error, Equatable, Sendable, LocalizedError {
     case invalidSplitParts(fileNames: [String])
     /// 결합한 분할 세트 크기가 허용 상한을 초과했다.
     case splitSetTooLarge(limitBytes: Int)
+    /// 항목 수가 허용 상한을 초과했다.
+    case tooManyEntries(limit: Int)
 
     public var errorDescription: String? {
         switch self {
@@ -171,6 +173,8 @@ public enum ArchiveError: Error, Equatable, Sendable, LocalizedError {
             "\(fileNames.joined(separator: ", ")) 파일은 파트 번호가 0이라 분할 파트로 볼 수 없습니다. 파일명을 확인해 주세요."
         case let .splitSetTooLarge(limitBytes):
             "분할 파트를 결합한 크기가 허용 상한(\(limitBytes)바이트)을 초과했습니다."
+        case let .tooManyEntries(limit):
+            "압축 파일 안의 항목이 \(limit)개를 넘습니다."
         }
     }
 }

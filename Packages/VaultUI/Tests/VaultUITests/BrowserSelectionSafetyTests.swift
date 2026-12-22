@@ -31,6 +31,32 @@ final class BrowserSelectionSafetyTests: XCTestCase {
         XCTAssertTrue(viewModel.pendingDeletions.pending.isEmpty)
     }
 
+    /// 길게 눌러 고른 동작은 누른 항목이 선택에 있으면 선택 전체에, 아니면 그 항목에만 적용됩니다.
+    func testMenuActsOnSelectionOnlyWhenPressedItemIsSelected() throws {
+        let viewModel = BrowserViewModel()
+        let items = viewModel.currentItems
+        let outside = try XCTUnwrap(items.last)
+        XCTAssertEqual(viewModel.menuTargets(for: outside).map(\.id), [outside.id])
+
+        for item in items.prefix(2) {
+            viewModel.toggleSelection(item)
+        }
+        let selectedIDs = Set(items.prefix(2).map(\.id))
+        XCTAssertEqual(Set(viewModel.menuTargets(for: items[0]).map(\.id)), selectedIDs)
+        XCTAssertEqual(viewModel.menuTargetCount(for: items[0]), 2)
+        XCTAssertEqual(viewModel.menuTargets(for: outside).map(\.id), [outside.id])
+        XCTAssertEqual(viewModel.menuTargetCount(for: outside), 1)
+
+        viewModel.toggleFavorite(items[1])
+        viewModel.toggleFavorites(for: items[0])
+        XCTAssertTrue(items.prefix(2).allSatisfy { viewModel.isFavorite($0) })
+        viewModel.toggleFavorites(for: items[0])
+        XCTAssertFalse(items.contains { viewModel.isFavorite($0) })
+
+        viewModel.askToDelete(items: viewModel.menuTargets(for: items[0]))
+        XCTAssertEqual(Set(viewModel.confirmPendingDelete()?.items.map(\.id) ?? []), selectedIDs)
+    }
+
     /// 이슈 #16: 전체 해제는 선택만 비우고 선택 모드는 유지합니다.
     func testDeselectAllKeepsSelectionMode() {
         let viewModel = BrowserViewModel()

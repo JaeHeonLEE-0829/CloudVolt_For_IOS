@@ -60,24 +60,13 @@ public struct VaultTrashItem: Equatable, Identifiable, Sendable {
     }
 }
 
-/// 휴지통 목록 결과입니다. 제한 초과 시 잘렸음을 명시합니다.
+/// 휴지통 목록 결과입니다. 항목이 많아도 빠짐없이 담습니다.
 public struct VaultTrashListing: Equatable, Sendable {
     public var items: [VaultTrashItem]
-    /// 서버에서 확인한 전체 개수입니다.
-    public var totalCount: Int
-    /// 최대 항목 수 제한으로 일부가 빠졌는지 여부입니다.
-    public var isTruncated: Bool
     public var undecryptableCount: Int
 
-    public init(
-        items: [VaultTrashItem],
-        totalCount: Int,
-        isTruncated: Bool,
-        undecryptableCount: Int
-    ) {
+    public init(items: [VaultTrashItem], undecryptableCount: Int) {
         self.items = items
-        self.totalCount = totalCount
-        self.isTruncated = isTruncated
         self.undecryptableCount = undecryptableCount
     }
 }
@@ -170,34 +159,30 @@ public struct DriveClientTrashService: TrashDriveServicing {
 /// Google Drive 휴지통 엔진입니다. (PRD 5.8)
 ///
 /// 정책:
-/// - 최대 20,000항목, 깊이 60단계까지 다룹니다. 초과분은 잘렸음을 표시하고,
-///   깊이 초과 항목은 목록에는 보이지만 복원을 막습니다.
+/// - 항목 수는 제한하지 않습니다. 잘라 내면 나머지를 복원하거나 비울 수 없습니다.
+/// - 깊이 60단계를 넘는 항목은 목록에는 보이지만 복원을 막습니다.
 /// - 이름 복호화 실패 항목은 암호화 이름을 노출하지 않고
 ///   "복호화할 수 없는 항목"으로 표시합니다. 영구 삭제/비우기는 가능하고,
 ///   복원은 암호화 이름 동등성으로 충돌을 검사해 허용합니다
 ///   (다른 비밀번호 보관함 항목일 수 있어 경고 대상입니다).
 /// - 복원 충돌 시 자동 덮어쓰기는 절대 하지 않습니다.
 public struct VaultTrashEngine: Sendable {
-    public static let maximumItemCount = 20_000
     public static let maximumDepth = 60
 
     private let service: any TrashDriveServicing
     private let crypt: VaultCrypt
     private let vaultRootID: String
-    private let maximumItemCount: Int
     private let maximumDepth: Int
 
     public init(
         service: any TrashDriveServicing,
         crypt: VaultCrypt,
         vaultRootID: String,
-        maximumItemCount: Int = VaultTrashEngine.maximumItemCount,
         maximumDepth: Int = VaultTrashEngine.maximumDepth
     ) {
         self.service = service
         self.crypt = crypt
         self.vaultRootID = vaultRootID
-        self.maximumItemCount = max(1, maximumItemCount)
         self.maximumDepth = max(1, maximumDepth)
     }
 
@@ -225,24 +210,18 @@ public struct VaultTrashEngine: Sendable {
         let sorted = files.sorted {
             ($0.trashedTime ?? .distantPast) > ($1.trashedTime ?? .distantPast)
         }
-        let totalCount = sorted.count
-        let page = Array(sorted.prefix(maximumItemCount))
         // 보관함 안인지 확인하며 읽은 살아 있는 상위 폴더도 원래 경로를 보여 주는 데 씁니다.
         let ancestors = allByID.merging(metadataCache.compactMapValues(\.self)) { trashed, _ in trashed }
-        return makeListing(page: page, totalCount: totalCount, ancestors: ancestors)
+        return makeListing(files: sorted, ancestors: ancestors)
     }
 
-    /// 정렬·상한 적용이 끝난 페이지로 목록 항목을 만듭니다.
-    private func makeListing(
-        page: [DriveFile],
-        totalCount: Int,
-        ancestors: [String: DriveFile]
-    ) -> VaultTrashListing {
+    /// 정렬이 끝난 파일로 목록 항목을 만듭니다.
+    private func makeListing(files: [DriveFile], ancestors: [String: DriveFile]) -> VaultTrashListing {
         var folderNames: [String: String] = [:]
         var items: [VaultTrashItem] = []
-        items.reserveCapacity(page.count)
+        items.reserveCapacity(files.count)
         var undecryptableCount = 0
-        for file in page {
+        for file in files {
             let decryptedName = try? crypt.decryptName(file.name)
             if decryptedName == nil {
                 undecryptableCount += 1
@@ -267,12 +246,7 @@ public struct VaultTrashEngine: Sendable {
                 )
             )
         }
-        return VaultTrashListing(
-            items: items,
-            totalCount: totalCount,
-            isTruncated: totalCount > page.count,
-            undecryptableCount: undecryptableCount
-        )
+        return VaultTrashListing(items: items, undecryptableCount: undecryptableCount)
     }
 
     /// 선택 항목을 원래 위치로 복원합니다.
@@ -284,7 +258,8 @@ public struct VaultTrashEngine: Sendable {
         // 같은 부모에 여러 항목을 복원할 때 예약 이름을 누적합니다.
         var reservedNamesByParent: [String: [String]] = [:]
         // 폴더를 먼저 되살려야 함께 고른 안의 항목이 휴지통에 남지 않습니다.
-        for item in items.sorted(by: { $0.depth < $1.depth }) {
+        let ordered = items.sorted { $0.depth < $1.depth }
+        for (index, item) in ordered.enumerated() {
             do {
                 try await restoreOne(
                     item,
@@ -293,12 +268,9 @@ public struct VaultTrashEngine: Sendable {
                 )
                 result.succeededIDs.append(item.id)
             } catch {
-                result.failures.append(
-                    TrashOperationResult.Failure(
-                        itemID: item.id,
-                        message: Self.koreanMessage(for: error)
-                    )
-                )
+                if Self.recordFailure(error, remaining: ordered[index...], in: &result) {
+                    break
+                }
             }
         }
         return result
@@ -308,7 +280,8 @@ public struct VaultTrashEngine: Sendable {
         var result = TrashOperationResult()
         var metadataCache: [String: DriveFile?] = [:]
         // 폴더를 먼저 지우면 함께 고른 안의 항목이 이미 없어져 실패로 보이므로 안쪽부터 지웁니다.
-        for item in items.sorted(by: { $0.depth > $1.depth }) {
+        let ordered = items.sorted { $0.depth > $1.depth }
+        for (index, item) in ordered.enumerated() {
             do {
                 let inVault = try await isInVault(
                     parentID: item.parentID,
@@ -324,12 +297,9 @@ public struct VaultTrashEngine: Sendable {
                 // 이미 없어진 항목입니다.
                 result.succeededIDs.append(item.id)
             } catch {
-                result.failures.append(
-                    TrashOperationResult.Failure(
-                        itemID: item.id,
-                        message: Self.koreanMessage(for: error)
-                    )
-                )
+                if Self.recordFailure(error, remaining: ordered[index...], in: &result) {
+                    break
+                }
             }
         }
         return result
@@ -340,14 +310,14 @@ public struct VaultTrashEngine: Sendable {
     /// 계정 전체 휴지통을 비우는 Drive API는 쓰지 않습니다. 보관함
     /// 범위로 좁힌 목록에서 명시적으로 삭제된 항목만 항목별로 영구
     /// 삭제합니다(폴더를 지우면 하위 항목도 함께 지워집니다).
-    /// 목록이 상한으로 잘렸으면 남은 항목은 다시 비우기로 지웁니다.
+    /// 하나라도 못 지웠으면 남은 개수와 이유를 담아 오류를 던집니다.
     public func emptyTrash() async throws {
         let listing = try await loadListing()
         let explicit = listing.items.filter(\.explicitlyTrashed)
         let targets = explicit.isEmpty ? listing.items : explicit
         let result = await deletePermanently(items: targets)
-        if !result.failures.isEmpty {
-            throw RestoreError.emptyTrashIncomplete(count: result.failures.count)
+        if let first = result.failures.first {
+            throw RestoreError.emptyTrashIncomplete(count: result.failures.count, reason: first.message)
         }
     }
 
@@ -359,7 +329,7 @@ public struct VaultTrashEngine: Sendable {
         case missingParent
         case parentTrashed
         case outsideVault
-        case emptyTrashIncomplete(count: Int)
+        case emptyTrashIncomplete(count: Int, reason: String)
 
         var errorDescription: String? {
             switch self {
@@ -373,8 +343,8 @@ public struct VaultTrashEngine: Sendable {
                 "원래 폴더도 휴지통에 있어요. 그 폴더를 먼저 복원해 주세요."
             case .outsideVault:
                 "보관함 밖 항목이라 처리하지 않았어요."
-            case let .emptyTrashIncomplete(count):
-                "휴지통 항목 \(count)개를 지우지 못했어요. 다시 시도해 주세요."
+            case let .emptyTrashIncomplete(count, reason):
+                "휴지통 항목 \(count)개가 아직 남아 있어요. \(reason)"
             }
         }
     }
@@ -518,6 +488,28 @@ extension VaultTrashEngine {
             parentID = parent.parents?.first
         }
         return (nil, depth)
+    }
+
+    /// 실패를 기록하고, 남은 항목을 더 처리하지 말아야 하면 `true`를 돌려줍니다.
+    ///
+    /// Drive가 요청을 막았거나 연결이 없거나 취소되면 나머지도 똑같이 실패하고, 계속 보내면
+    /// 막힌 시간만 길어집니다. 그때는 남은 항목도 모두 실패로 알립니다.
+    private static func recordFailure(
+        _ error: Error,
+        remaining: ArraySlice<VaultTrashItem>,
+        in result: inout TrashOperationResult
+    ) -> Bool {
+        let stops = switch error {
+        case DriveError.rateLimited, DriveError.networkUnavailable, DriveError.unauthorized, is CancellationError:
+            true
+        default:
+            false
+        }
+        let message = koreanMessage(for: error)
+        result.failures += (stops ? remaining : remaining.prefix(1)).map {
+            TrashOperationResult.Failure(itemID: $0.id, message: message)
+        }
+        return stops
     }
 
     private static func koreanMessage(for error: Error) -> String {

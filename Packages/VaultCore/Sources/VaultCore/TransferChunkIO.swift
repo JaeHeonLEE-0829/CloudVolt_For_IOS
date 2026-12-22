@@ -182,7 +182,7 @@ public struct DriveChunkSource: TransferChunkSource {
 
 /// Drive resumable 업로드 기반 청크 대상입니다.
 ///
-/// 세션은 첫 쓰기 때 지연 시작합니다. 쓰기는 순차 오프셋이어야 하며,
+/// 세션을 주지 않으면 첫 쓰기 때 시작합니다. 쓰기는 순차 오프셋이어야 하며,
 /// 서버가 308로 덜 받았다고 알려 주면 받은 지점부터 다시 보냅니다.
 public actor DriveResumableChunkSink: TransferChunkSink {
     private let client: DriveClient
@@ -199,18 +199,29 @@ public actor DriveResumableChunkSink: TransferChunkSink {
     /// 업로드가 완료되면 생성/갱신된 파일 메타데이터입니다.
     public private(set) var completedFile: DriveFile?
 
+    /// - Parameter received: 이어 쓸 `session`에 서버가 이미 받은 만큼입니다. 그 구간의 쓰기는 보내지 않습니다.
     public init(
         client: DriveClient,
         name: String,
         parentID: String?,
         totalBytes: Int64,
-        existingFileID: String? = nil
+        existingFileID: String? = nil,
+        session: DriveResumableUploadSession? = nil,
+        received: DriveUploadChunkResult = .incomplete(receivedBytes: 0)
     ) {
         self.client = client
         self.name = name
         self.parentID = parentID
         self.totalBytes = totalBytes
         self.existingFileID = existingFileID
+        self.session = session
+        switch received {
+        case let .completed(file):
+            completedFile = file
+            nextOffset = totalBytes
+        case let .incomplete(receivedBytes):
+            nextOffset = receivedBytes
+        }
     }
 
     public func write(offset: Int64, data: Data) async throws {

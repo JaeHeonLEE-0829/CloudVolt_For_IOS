@@ -3,11 +3,19 @@ import Foundation
 /// JSON 파일 기반 전송 큐 저장소입니다. 쓰기는 원자적으로 수행됩니다.
 public struct JSONTransferQueueStore: TransferQueueStoring {
     public let fileURL: URL
+    private let documentsPath: String?
     private let onDamaged: @Sendable () -> Void
 
-    /// - Parameter onDamaged: 저장된 큐가 깨져 빈 큐로 시작할 때 부릅니다.
-    public init(fileURL: URL, onDamaged: @escaping @Sendable () -> Void = {}) {
+    /// - Parameters:
+    ///   - documentsPath: 앱 문서 폴더입니다. 주면 그 안에 받는 파일의 위치를 상대 경로로 저장합니다.
+    ///   - onDamaged: 저장된 큐가 깨져 빈 큐로 시작할 때 부릅니다.
+    public init(
+        fileURL: URL,
+        documentsPath: String? = nil,
+        onDamaged: @escaping @Sendable () -> Void = {}
+    ) {
         self.fileURL = fileURL
+        self.documentsPath = documentsPath
         self.onDamaged = onDamaged
     }
 
@@ -20,7 +28,10 @@ public struct JSONTransferQueueStore: TransferQueueStoring {
             return nil
         }
         do {
-            return try JSONDecoder().decode(TransferQueueSnapshot.self, from: data)
+            return try mappingDownloadPaths(
+                of: JSONDecoder().decode(TransferQueueSnapshot.self, from: data),
+                with: { DocumentsRelativePath.resolved($0, documentsPath: $1) }
+            )
         } catch {
             // 옛 큐를 되살리면 이미 올린 파일을 또 올릴 수 있어, 깨진 것은 옆에 두고 새로 시작합니다.
             let damagedURL = fileURL.appendingPathExtension("damaged")
@@ -36,8 +47,62 @@ public struct JSONTransferQueueStore: TransferQueueStoring {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        let data = try encoder.encode(snapshot)
+        let data = try encoder.encode(mappingDownloadPaths(
+            of: snapshot,
+            with: { DocumentsRelativePath.stored($0, documentsPath: $1) }
+        ))
         try data.write(to: fileURL, options: [.atomic])
+    }
+
+    private func mappingDownloadPaths(
+        of snapshot: TransferQueueSnapshot,
+        with transform: (String, String) -> String
+    ) -> TransferQueueSnapshot {
+        guard let documentsPath else {
+            return snapshot
+        }
+        var snapshot = snapshot
+        for batchIndex in snapshot.batches.indices {
+            for itemIndex in snapshot.batches[batchIndex].items.indices {
+                let item = snapshot.batches[batchIndex].items[itemIndex]
+                guard item.direction == .download, !item.destinationReference.isEmpty else {
+                    continue
+                }
+                snapshot.batches[batchIndex].items[itemIndex].destinationReference =
+                    transform(item.destinationReference, documentsPath)
+            }
+        }
+        return snapshot
+    }
+}
+
+/// 앱 문서 폴더 안의 경로를 상대 경로로 남기고 되돌립니다.
+///
+/// 앱을 업데이트하면 문서 폴더의 절대 경로가 바뀌어, 저장해 둔 절대 경로로는 파일을 찾지 못합니다.
+public enum DocumentsRelativePath {
+    /// 문서 폴더 밖이면 받은 경로를 그대로 돌려줍니다.
+    public static func stored(_ path: String, documentsPath: String) -> String {
+        VaultDownloadPlanner.location(of: path, documentsPath: documentsPath).path
+    }
+
+    /// 상대 경로와, 업데이트 전에 절대 경로로 남긴 기록을 지금 문서 폴더 기준으로 풉니다.
+    public static func resolved(
+        _ path: String,
+        documentsPath: String,
+        exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) -> String {
+        guard path.hasPrefix("/") else {
+            return path.isEmpty ? documentsPath : documentsPath + "/" + path
+        }
+        let container = "^(/private)?/var/mobile/Containers/Data/Application/[0-9A-Fa-f-]{36}/Documents/"
+        // 다른 앱의 폴더에 받은 것일 수 있어, 원래 폴더가 없고 옮겨 온 폴더가 있을 때만 바꿉니다.
+        guard let prefix = path.range(of: container, options: .regularExpression),
+              !exists((path as NSString).deletingLastPathComponent)
+        else {
+            return path
+        }
+        let moved = documentsPath + "/" + path[prefix.upperBound...]
+        return exists((moved as NSString).deletingLastPathComponent) ? moved : path
     }
 }
 

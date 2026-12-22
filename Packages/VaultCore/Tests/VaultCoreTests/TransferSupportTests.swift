@@ -175,3 +175,48 @@ final class JSONTransferQueueStoreTests: XCTestCase {
         XCTAssertEqual(loaded, snapshot)
     }
 }
+
+// MARK: - 문서 폴더 기준 경로
+
+final class DocumentsRelativePathTests: XCTestCase {
+    private func documents(_ id: Int) -> String {
+        "/var/mobile/Containers/Data/Application/0000000\(id)-0000-0000-0000-000000000000/Documents"
+    }
+
+    func testStoredPathFollowsMovedContainer() {
+        let path = "/private" + documents(1) + "/내려받기/a.txt"
+        let stored = DocumentsRelativePath.stored(path, documentsPath: documents(1))
+        XCTAssertEqual(stored, "내려받기/a.txt")
+        XCTAssertEqual(
+            DocumentsRelativePath.resolved(stored, documentsPath: documents(2)),
+            documents(2) + "/내려받기/a.txt"
+        )
+        XCTAssertEqual(DocumentsRelativePath.resolved("", documentsPath: documents(2)), documents(2))
+        let outside = "/private/var/mobile/Library/Mobile Documents/com~apple~CloudDocs/a.txt"
+        XCTAssertEqual(DocumentsRelativePath.stored(outside, documentsPath: documents(1)), outside)
+        XCTAssertEqual(DocumentsRelativePath.resolved(outside, documentsPath: documents(2)) { _ in false }, outside)
+    }
+
+    func testOldAbsolutePathIsMovedOnlyWhenFolderMoved() {
+        let old = documents(1) + "/내려받기/a.txt"
+        let moved = documents(2) + "/내려받기/a.txt"
+        let resolve = { (existing: String) in
+            DocumentsRelativePath.resolved(old, documentsPath: self.documents(2)) { $0 == existing }
+        }
+        XCTAssertEqual(resolve(documents(2) + "/내려받기"), moved)
+        XCTAssertEqual(resolve(documents(1) + "/내려받기"), old, "다른 앱 폴더에 받은 기록은 그대로 둡니다")
+        XCTAssertEqual(resolve("없음"), old)
+    }
+
+    func testQueueStoreSavesRelativeDownloadPaths() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("paths-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("queue.json")
+        var item = makeTransferItem(id: "a", direction: .download)
+        item.destinationReference = documents(1) + "/a.txt"
+        let snapshot = TransferQueueSnapshot(batches: [makeTransferBatch(items: [item], direction: .download)])
+        try await JSONTransferQueueStore(fileURL: url, documentsPath: documents(1)).save(snapshot)
+        let loaded = try await JSONTransferQueueStore(fileURL: url, documentsPath: documents(2)).load()
+        XCTAssertEqual(loaded?.batches.first?.items.first?.destinationReference, documents(2) + "/a.txt")
+    }
+}

@@ -26,6 +26,10 @@ public actor TransferEngine {
     var frontOrder = 0
     var runningTasks: [String: Task<Void, Never>] = [:]
     var runningGenerations: [String: UUID] = [:]
+    /// 멈추라고 했지만 보내던 조각이 남아 아직 끝나지 않았을 수 있는 작업입니다.
+    var stoppingTasks: [String: Task<Void, Never>] = [:]
+    /// 로그아웃해 버린 엔진입니다. 더 전송하거나 저장하지 않습니다.
+    var isDiscarded = false
     /// 전체 일시정지로 멈춘 항목입니다. `resumeAll` 때 이 항목만 되살립니다.
     var autoPausedItemIDs: Set<String> = []
     var pausedBatchIDs: Set<String> = []
@@ -72,7 +76,7 @@ public actor TransferEngine {
     // MARK: - 스케줄링
 
     func schedule() {
-        guard !isPaused else {
+        guard !isPaused, !isDiscarded else {
             return
         }
         while runningTasks.count < perfLevel.maxConcurrentTransfers {
@@ -113,7 +117,10 @@ public actor TransferEngine {
         autoPausedItemIDs.remove(itemID)
         let generation = UUID()
         runningGenerations[itemID] = generation
+        // 바로 다시 시작하면 앞 작업과 같은 파일이나 업로드 세션에 함께 쓰지 않게 기다립니다.
+        let stopping = stoppingTasks.removeValue(forKey: itemID)
         runningTasks[itemID] = Task { [self] in
+            await stopping?.value
             await execute(itemID: itemID, generation: generation)
         }
         refreshBatchStates()
@@ -122,8 +129,10 @@ public actor TransferEngine {
 
     /// 실행 중 Task를 취소하고 슬롯을 비웁니다. 항목 상태는 호출자가 정합니다.
     func cancelRunningTask(itemID: String) {
-        runningTasks[itemID]?.cancel()
-        runningTasks[itemID] = nil
+        if let task = runningTasks.removeValue(forKey: itemID) {
+            task.cancel()
+            stoppingTasks[itemID] = task
+        }
         runningGenerations[itemID] = nil
     }
 

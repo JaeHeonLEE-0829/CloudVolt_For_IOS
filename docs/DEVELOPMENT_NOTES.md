@@ -364,7 +364,7 @@
 - Drive API: `trashedTime`/`explicitlyTrashed` 필드 추가,
   `files.list?q=trashed = true`(삭제 시각 최신순),
   `POST files/emptyTrash`로 비우기.
-- 최대 20,000항목까지 표시하고 초과 시 `isTruncated`로 명시합니다.
+- 항목 수를 제한하지 않고 모두 표시합니다. 못 비운 항목이 있으면 남은 개수와 이유를 알립니다.
   원래 경로는 휴지통 목록 안의 조상 체인과 보관함 루트까지만
   해석합니다(조상마다 메타데이터 API를 부르면 호출이 폭주하므로,
   그 밖은 "원래 위치 알 수 없음"). 깊이 60단계를 넘는 항목은

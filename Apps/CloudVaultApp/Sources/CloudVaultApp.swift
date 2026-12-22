@@ -137,13 +137,13 @@ struct CloudVaultRootView: View {
         // 자격 증명은 호출 시점에 Keychain에서 읽으므로 초기 설정
         // 전에는 빈 목록으로 보이고, 설정 완료 후 실제 목록이
         // 불러와집니다. 샘플(목) 데이터는 표시하지 않습니다.
-        _browserViewModel = State(
-            initialValue: BrowserViewModel(
-                items: [],
-                actions: services.makeBrowserActions(),
-                persistsPreferences: true
-            )
+        let browserViewModel = BrowserViewModel(
+            items: [],
+            actions: services.makeBrowserActions(),
+            persistsPreferences: true
         )
+        safetyIntegration.browserViewModel = browserViewModel
+        _browserViewModel = State(initialValue: browserViewModel)
         _searchViewModel = State(initialValue: services.makeSearchViewModel())
         _trashViewModel = State(initialValue: services.makeTrashViewModel())
         let transferViewModel = services.makeTransferViewModel()
@@ -186,6 +186,8 @@ struct CloudVaultRootView: View {
                     }
             }
         }
+        // 로그아웃 확인 창이 끝나지 않은 전송 수를 알려 줍니다.
+        .environment(transferViewModel)
         .task {
             // 알림 델리게이트는 앱 시작 시 한 번 설치합니다. 본문 탭은
             // 연결 설정 화면을 엽니다.
@@ -201,6 +203,7 @@ struct CloudVaultRootView: View {
             }
             await extensionIntegration.restoreOnLaunch()
             await fallBackToSetupIfCredentialsMissing()
+            safetyIntegration.createSnapshotIfNeeded()
             await safetyIntegration.checkShareQueueHandoff()
             AppActivityLog.log(
                 category: .app,
@@ -243,12 +246,14 @@ struct CloudVaultRootView: View {
             switch newPhase {
             case .background, .inactive:
                 safetyIntegration.noteBackgrounded()
+                FilesAppSignal.send()
                 if newPhase == .background {
                     transferKeeper.didEnterBackground()
                 }
             case .active:
                 safetyIntegration.noteForegrounded()
                 transferKeeper.didBecomeActive()
+                safetyIntegration.createSnapshotIfNeeded()
                 Task {
                     await safetyIntegration.checkShareQueueHandoff()
                     if extensionIntegration.isAuthenticated {

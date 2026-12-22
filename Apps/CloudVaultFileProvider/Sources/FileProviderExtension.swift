@@ -8,9 +8,8 @@ import VaultCore
 /// 이 타깃은 Tier 1(`VaultCrypto`·`DriveClient`·`VaultCore`)만 링크하며
 /// `VLCKit`/`librclone`을 절대 포함하지 않습니다(메모리 상한 준수).
 ///
-/// 다운로드·업로드 본문은 코어 경계가 `Data` 단위라
-/// `FileProviderMemoryBudget.maxInMemoryDownloadBytes`를 넘는 파일은
-/// 한국어 오류로 거절하고 앱에서 열도록 안내합니다. 열거는
+/// 다운로드·업로드 본문은 `FileProviderMemoryBudget.transferUnitBytes`씩
+/// 나눠 옮기므로 큰 파일도 메모리에 통째로 올리지 않습니다. 열거는
 /// `maxEnumerationPageSize` 단위로 나눠 전달합니다.
 ///
 /// 제공자가 설정되지 않은 상태(인증 전)에서는 모든 요청을
@@ -31,9 +30,11 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
         Self.providerFactory()
     }
 
+    private let manager: NSFileProviderManager?
+
     required init(domain: NSFileProviderDomain) {
+        manager = NSFileProviderManager(for: domain)
         super.init()
-        _ = domain
     }
 
     func invalidate() {}
@@ -77,6 +78,10 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
         request: NSFileProviderRequest
     ) throws -> NSFileProviderEnumerator {
         _ = request
+        // 시스템은 작업 집합의 변경만 묻습니다. 폴더를 열거나 새로 고칠 때마다 다른 기기에서 바뀐 것을 확인하게 합니다.
+        if containerItemIdentifier != .workingSet {
+            manager?.signalEnumerator(for: .workingSet) { _ in }
+        }
         return FileProviderEnumerator(
             containerItemIdentifier: containerItemIdentifier,
             provider: provider
@@ -93,10 +98,10 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
     ) -> Progress {
         _ = version
         _ = request
-        let progress = Progress(totalUnitCount: 1)
+        let progress = Progress(totalUnitCount: 100)
         guard let provider else {
             completionHandler(nil, nil, NSFileProviderError(.notAuthenticated))
-            progress.completedUnitCount = 1
+            progress.completedUnitCount = 100
             return progress
         }
         let id = itemIdentifier.rawValue
@@ -107,35 +112,18 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
         let completionBox = SendableBox(completionHandler)
         let progressBox = SendableBox(progress)
         taskBox.task = Task {
+            let destination = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             do {
-                let model = try await provider.item(id: id)
-                // 메모리 상한 가드: 본문을 메모리에 올리기 전에 크기를 봅니다.
-                guard model.size <= Int64(FileProviderMemoryBudget.maxInMemoryDownloadBytes) else {
-                    completionBox.value(nil, nil, FileProviderKoreanError.fileTooLarge())
-                    progressBox.value.completedUnitCount = 1
-                    return
+                let model = try await provider.download(id: id, to: destination) { fraction in
+                    progressBox.value.completedUnitCount = Int64(fraction * 100)
                 }
-                let data = try await provider.downloadData(id: id)
-                guard data.count <= FileProviderMemoryBudget.maxInMemoryDownloadBytes else {
-                    completionBox.value(nil, nil, FileProviderKoreanError.fileTooLarge())
-                    progressBox.value.completedUnitCount = 1
-                    return
-                }
-                let directory = FileManager.default.temporaryDirectory
-                    .appendingPathComponent(UUID().uuidString, isDirectory: true)
-                try FileManager.default.createDirectory(
-                    at: directory,
-                    withIntermediateDirectories: true
-                )
-                let destination = directory.appendingPathComponent(
-                    model.name.precomposedStringWithCanonicalMapping
-                )
-                try data.write(to: destination, options: .atomic)
                 completionBox.value(destination, VaultFileProviderItem(model: model), nil)
             } catch {
+                // 받다 만 평문을 남기지 않습니다.
+                try? FileManager.default.removeItem(at: destination)
                 completionBox.value(nil, nil, FileProviderKoreanError.map(error))
             }
-            progressBox.value.completedUnitCount = 1
+            progressBox.value.completedUnitCount = 100
         }
         return progress
     }

@@ -192,6 +192,17 @@ public extension BrowserViewModel {
         selection.clear()
     }
 
+    /// 길게 눌러 여는 메뉴의 대상입니다. 누른 항목이 선택에 들어 있으면 선택 전체이고,
+    /// 아니면 그 항목 하나입니다.
+    func menuTargets(for item: VaultBrowserItem) -> [VaultBrowserItem] {
+        menuTargetCount(for: item) > 1 ? selectedItems : [item]
+    }
+
+    /// 메뉴 문구에 쓸 대상 개수입니다. 줄마다 불리므로 목록을 훑지 않습니다.
+    func menuTargetCount(for item: VaultBrowserItem) -> Int {
+        selection.isSelectionMode && selection.isSelected(item.id) ? selection.count : 1
+    }
+
     /// 삭제 확인 창을 띄울 항목을 정합니다(이슈 #24). 화면의 모든 삭제
     /// 버튼은 이 함수를 거쳐, 확인 없이 바로 삭제되지 않게 합니다.
     func askToDelete(items: [VaultBrowserItem]) {

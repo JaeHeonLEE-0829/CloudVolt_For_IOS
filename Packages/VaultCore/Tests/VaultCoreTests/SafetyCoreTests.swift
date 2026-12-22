@@ -121,6 +121,26 @@ final class SafetyCoreTests: XCTestCase {
         XCTAssertFalse(store.verify(snapshotID: "없는-스냅샷"))
     }
 
+    func testAutomaticReasonCoversNewBuildAndOncePerDay() throws {
+        let store = backupStore()
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        XCTAssertEqual(try store.automaticReason(build: "2", lastBuild: "1", now: now), .newBuild)
+        XCTAssertEqual(try store.automaticReason(build: "2", lastBuild: "2", now: now), .daily)
+
+        let today = try store.createSnapshot(reason: .newBuild, files: stateFiles(), now: now)
+        XCTAssertNil(try store.automaticReason(build: "2", lastBuild: "2", now: now))
+        let tomorrow = now.addingTimeInterval(86_400)
+        XCTAssertEqual(try store.automaticReason(build: "2", lastBuild: "2", now: tomorrow), .daily)
+
+        // 오늘 것이 손상됐으면 다시 만듭니다.
+        try Data("tampered".utf8).write(to: tempDirectory.appendingPathComponent("backups/\(today.id)/0.blob"))
+        XCTAssertEqual(try store.automaticReason(build: "2", lastBuild: "2", now: now), .daily)
+
+        try store.removeAll()
+        XCTAssertEqual(try store.listSnapshots(), [])
+        try store.removeAll()
+    }
+
     func testPruneKeepsNewestSnapshots() throws {
         let store = backupStore(maxSnapshots: 3)
         var ids: [String] = []

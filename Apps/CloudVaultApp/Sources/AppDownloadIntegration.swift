@@ -12,8 +12,6 @@ extension AppServiceIntegration {
 
     private nonisolated static let folderBookmarksKey = "download.folderBookmarks"
 
-    // shortcut: 큐가 절대 경로를 저장하므로 앱을 업데이트하면 받던 파일은 실패합니다.
-    // 받던 중 업데이트가 문제가 되면 문서 폴더 기준 상대 경로로 바꾸세요.
     /// 저장 위치의 표시 이름을 돌려줍니다. 위치 선택을 취소했으면 `nil`입니다.
     func startDownload(_ roots: [VaultBrowserItem]) async throws -> String? {
         let documents = try FileManager.default.url(
@@ -85,10 +83,10 @@ extension AppServiceIntegration {
 
     /// 내려받은 폴더를 파일 앱에서 엽니다.
     func openDownloadFolder(of batch: TransferBatch) -> Bool {
-        var path = VaultDownloadPlanner.openPath(for: batch)
-        if !path.hasPrefix("/") {
-            path = URL.documentsDirectory.appending(path: path).path
-        }
+        let path = DocumentsRelativePath.resolved(
+            VaultDownloadPlanner.openPath(for: batch),
+            documentsPath: URL.documentsDirectory.path
+        )
         return openDownloadLocation(RecentDownloadRecord(itemID: batch.id, locationDisplay: "", localPath: path))
     }
 

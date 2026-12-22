@@ -78,7 +78,9 @@ public enum VaultUploadPlanner {
     public static func removeUnusedCopies(in directory: URL, batches: [TransferBatch]) {
         let used = Set(batches.flatMap(\.items).filter { $0.state != .done }.map(\.sourceReference))
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        for name in names where !used.contains(name) {
+        // 이어 올릴 정보(`사본.resume`)는 사본과 함께 남기고 함께 지웁니다.
+        let suffix = ".resume"
+        for name in names where !used.contains(name.hasSuffix(suffix) ? String(name.dropLast(suffix.count)) : name) {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
         }
     }

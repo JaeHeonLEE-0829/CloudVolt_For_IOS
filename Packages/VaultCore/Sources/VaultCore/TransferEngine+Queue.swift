@@ -106,7 +106,7 @@ public extension TransferEngine {
     }
 
     private func enqueueSave() {
-        guard let store else {
+        guard let store, !isDiscarded else {
             return
         }
         refreshBatchStates()

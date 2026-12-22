@@ -61,8 +61,6 @@ private final class MockTrashBox: @unchecked Sendable {
         lock.withLock {
             VaultTrashListing(
                 items: items,
-                totalCount: items.count,
-                isTruncated: false,
                 undecryptableCount: items.filter { !$0.canDecrypt }.count
             )
         }
@@ -86,8 +84,6 @@ private final class MockTrashBox: @unchecked Sendable {
 @Observable
 public final class TrashViewModel {
     public private(set) var items: [VaultTrashItem] = []
-    public private(set) var totalCount = 0
-    public private(set) var isTruncated = false
     public private(set) var undecryptableCount = 0
     public var selectedIDs: Set<String> = []
     public var restorePolicy: TrashRestorePolicy = .failOnConflict
@@ -144,8 +140,6 @@ public final class TrashViewModel {
         do {
             let listing = try await actions.load()
             items = listing.items
-            totalCount = listing.totalCount
-            isTruncated = listing.isTruncated
             undecryptableCount = listing.undecryptableCount
             selectedIDs = selectedIDs.intersection(Set(items.map(\.id)))
         } catch {
@@ -223,8 +217,6 @@ public final class TrashViewModel {
     /// 로그아웃하면 이전 계정의 파일 이름을 화면에 남기지 않습니다.
     public func reset() {
         items = []
-        totalCount = 0
-        isTruncated = false
         undecryptableCount = 0
         selectedIDs = []
         restoredMarkers = []

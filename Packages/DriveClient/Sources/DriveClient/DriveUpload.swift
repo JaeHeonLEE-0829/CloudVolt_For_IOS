@@ -4,7 +4,7 @@ import Foundation
 #endif
 
 /// Resumable 업로드 세션입니다. 세션 주소 자체가 자격 증명 역할을 하므로 로그에 남기지 마세요.
-public struct DriveResumableUploadSession: Equatable, Sendable {
+public struct DriveResumableUploadSession: Codable, Equatable, Sendable {
     public var uploadURL: URL
     public var totalSize: Int64
     public var mimeType: String

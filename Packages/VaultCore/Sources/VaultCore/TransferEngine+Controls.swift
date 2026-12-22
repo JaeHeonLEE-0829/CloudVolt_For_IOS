@@ -333,22 +333,10 @@ public extension TransferEngine {
         if let current = findItem(item.id), current.state != .cancelled {
             return
         }
-        let fileManager = FileManager.default
-        try? fileManager.removeItem(atPath: item.destinationReference)
+        try? FileManager.default.removeItem(atPath: item.destinationReference)
         // 폴더째 받다가 모두 끝났는데 받은 파일이 하나도 없으면 만들어 둔 폴더도 지웁니다.
-        let depth = item.relativePath.split(separator: "/").count
-        guard depth > 1, items(inBatch: item.batchID).allSatisfy(\.state.isTerminal) else {
-            return
-        }
-        var root = URL(fileURLWithPath: item.destinationReference)
-        for _ in 1 ..< depth {
-            root.deleteLastPathComponent()
-        }
-        let contents = fileManager.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey])?
-            .allObjects as? [URL] ?? []
-        let hasFile = contents.contains { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
-        if !hasFile {
-            try? fileManager.removeItem(at: root)
+        if items(inBatch: item.batchID).allSatisfy(\.state.isTerminal) {
+            Self.removeFolderWithoutFiles(of: item)
         }
     }
 }

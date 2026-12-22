@@ -21,6 +21,11 @@ public struct SafetyView: View {
     /// 삭제를 되돌릴 수 있는 시간 설정을 바꿀 탐색기 뷰 모델입니다.
     var browserViewModel: BrowserViewModel?
     @State private var showsLogoutConfirmation = false
+    /// 로그아웃을 누른 순간 끝나지 않은 전송 수입니다.
+    @State private var unfinishedTransferCount = 0
+    @Environment(TransferViewModel.self) private var transferViewModel: TransferViewModel?
+    /// 되돌릴지 확인을 기다리는 백업입니다.
+    @State var restoreTarget: SafetySnapshot?
     @Environment(\.colorScheme) var colorScheme
 
     public init(
@@ -86,13 +91,35 @@ public struct SafetyView: View {
             }
             Button("취소", role: .cancel) {}
         } message: {
-            Text("이 기기에서 로그인 토큰과 보관함 비밀번호를 지워요. Google Drive의 보관함 파일은 그대로 남고, 복구키트와 Client ID로 다시 연결할 수 있어요.")
+            Text(logoutMessage)
+        }
+        .confirmationDialog(
+            "이 백업으로 되돌릴까요?",
+            isPresented: restorePresented,
+            titleVisibility: .visible,
+            presenting: restoreTarget
+        ) { snapshot in
+            Button("되돌리기", role: .destructive) {
+                Task { await viewModel.restoreSnapshot(snapshot) }
+            }
+            Button("취소", role: .cancel) {}
+        } message: { snapshot in
+            Text(restoreMessage(for: snapshot))
         }
         .alert("문제가 생겼어요", isPresented: errorPresented) {
             Button("확인") { viewModel.dismissError() }
         } message: {
             Text(viewModel.errorMessage ?? "")
         }
+    }
+
+    private var logoutMessage: String {
+        let message = "이 기기에서 로그인 토큰과 보관함 비밀번호, 설정 백업을 지워요. Google Drive의 보관함 파일은 그대로 남고, 복구키트와 Client ID로 다시 연결할 수 있어요."
+        guard unfinishedTransferCount > 0 else {
+            return message
+        }
+        return "아직 끝나지 않은 전송 \(unfinishedTransferCount)개를 멈추고 목록에서 지워요. 받다 만 파일도 지우고, 다 받은 파일은 남겨요.\n\n"
+            + message
     }
 
     private var errorPresented: Binding<Bool> {
@@ -126,6 +153,7 @@ public struct SafetyView: View {
         if viewModel.canLogout {
             Section {
                 Button(role: .destructive) {
+                    unfinishedTransferCount = transferViewModel?.remainingItemCount ?? 0
                     showsLogoutConfirmation = true
                 } label: {
                     if viewModel.isLoggingOut {
@@ -145,59 +173,6 @@ public struct SafetyView: View {
             } footer: {
                 Text("로그아웃하면 파일 앱의 CloudVault 위치도 함께 해제돼요.")
             }
-        }
-    }
-
-    // MARK: - 백업 스냅샷
-
-    private var snapshotSection: some View {
-        Section {
-            if viewModel.snapshots.isEmpty, !viewModel.isLoading {
-                Label("아직 백업 스냅샷이 없어요.", systemImage: "archivebox")
-                    .foregroundStyle(.secondary)
-            }
-            ForEach(viewModel.snapshots) { snapshot in
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(snapshot.reason.safetyKoreanTitle)
-                            .font(.headline)
-                        Spacer()
-                        if snapshot.isVerified {
-                            Label("검증 완료", systemImage: "checkmark.seal.fill")
-                                .font(.caption)
-                                .foregroundStyle(CloudVaultDesignTokens.success(for: colorScheme))
-                        } else {
-                            Label("검증 필요", systemImage: "exclamationmark.seal.fill")
-                                .font(.caption)
-                                .foregroundStyle(CloudVaultDesignTokens.warning(for: colorScheme))
-                        }
-                    }
-                    Text(
-                        "\(snapshot.createdAt.formatted(date: .abbreviated, time: .shortened)) · "
-                            + "파일 \(snapshot.fileCount)개 · \(byteText(snapshot.sizeBytes))"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                }
-                .accessibilityElement(children: .combine)
-            }
-            Button {
-                Task { await viewModel.createSnapshot() }
-            } label: {
-                if viewModel.isCreatingSnapshot {
-                    HStack(spacing: 12) {
-                        ProgressView()
-                        Text("스냅샷을 만들고 있어요.")
-                    }
-                } else {
-                    Label("지금 백업 스냅샷 만들기", systemImage: "plus.circle.fill")
-                }
-            }
-            .disabled(viewModel.isCreatingSnapshot)
-        } header: {
-            Text("로컬 백업 스냅샷")
-        } footer: {
-            Text("앱 잠금과 화면 설정을 기기 안에만 백업해요. 최신 14개까지 보관하고, 앱에서 되돌리는 기능은 아직 없어요.")
         }
     }
 

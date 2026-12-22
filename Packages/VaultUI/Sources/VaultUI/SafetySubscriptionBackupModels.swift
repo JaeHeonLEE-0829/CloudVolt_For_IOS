@@ -86,6 +86,33 @@ public struct SafetyDecryptedBackupResult: Equatable, Sendable {
     }
 }
 
+/// 백업 스냅샷 한 건의 표시 모델입니다(`BackupSnapshotMetadata` 매핑 대상).
+public struct SafetySnapshot: Equatable, Identifiable, Sendable {
+    public var id: String
+    public var createdAt: Date
+    public var reason: BackupReason
+    public var sizeBytes: Int64
+    public var fileCount: Int
+    /// SHA-256 매니페스트 검증 통과 여부입니다.
+    public var isVerified: Bool
+
+    public init(
+        id: String,
+        createdAt: Date,
+        reason: BackupReason,
+        sizeBytes: Int64,
+        fileCount: Int,
+        isVerified: Bool
+    ) {
+        self.id = id
+        self.createdAt = createdAt
+        self.reason = reason
+        self.sizeBytes = max(sizeBytes, 0)
+        self.fileCount = max(fileCount, 0)
+        self.isVerified = isVerified
+    }
+}
+
 /// 목 데이터입니다. 실제 식별자·토큰을 담지 않습니다.
 public enum SafetyMockData {
     public static var snapshots: [SafetySnapshot] {

@@ -299,9 +299,8 @@ enum FileProviderProviderFactory {
     }
 
     private static func authStateData() -> Data? {
-        guard let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: VaultCoreModule.appGroupIdentifier
-        ) else {
+        // SideStore가 바꾼 그룹 이름도 찾도록 메인 앱과 같은 공용 폴더를 씁니다.
+        guard let containerURL = AppGroup.containerURL else {
             return nil
         }
         let stateURL = containerURL

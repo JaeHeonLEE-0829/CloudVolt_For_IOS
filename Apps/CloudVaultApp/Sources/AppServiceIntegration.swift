@@ -240,7 +240,7 @@ final class AppServiceIntegration {
     ///
     /// 인증 상태를 먼저 내려 File Provider가 즉시 거절하게 한 뒤,
     /// 구독 알림을 지우고 공유 Keychain 비밀값(토큰·Client ID·
-    /// Client Secret·보관함 비밀번호)을 모두 삭제합니다.
+    /// Client Secret·보관함 비밀번호)을 모두 삭제하고 전송을 비웁니다.
     func performLogout(extensionIntegration: AppExtensionIntegration) async throws {
         await cachedBackupRunner?.cancel()
         await extensionIntegration.handleLogout()
@@ -262,11 +262,11 @@ final class AppServiceIntegration {
         try? await nameIndex()?.clear()
         await searchViewModel?.reset()
         trashViewModel?.reset()
+        await discardTransfers()
         invalidateCaches()
         // 다음에 로그인하는 계정이 이전 보관함의 썸네일·재생 블록을 보지 않도록 지웁니다.
         await AppThumbnailCache.shared.removeAll()
         _ = try? await playbackCacheStore.clear()
-        try? FileManager.default.removeItem(at: transferQueueURL().appendingPathExtension("damaged"))
         if let firstError {
             throw firstError
         }

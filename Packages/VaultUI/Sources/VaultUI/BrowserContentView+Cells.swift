@@ -231,67 +231,89 @@ extension BrowserContentView {
         .accessibilityLabel("\(item.name) 미리보기")
     }
 
+    /// 누른 항목이 선택에 들어 있으면 모든 동작이 선택 전체에 적용됩니다.
+    /// 한 항목에만 쓸 수 있는 동작은 그때 숨깁니다.
     @ViewBuilder
     func itemMenu(_ item: VaultBrowserItem) -> some View {
+        let count = viewModel.menuTargetCount(for: item)
         Button {
-            viewModel.toggleFavorite(item)
+            viewModel.toggleFavorites(for: item)
         } label: {
             Label(
-                viewModel.isFavorite(item) ? "즐겨찾기 해제" : "즐겨찾기에 추가",
+                menuTitle(viewModel.isFavorite(item) ? "즐겨찾기 해제" : "즐겨찾기에 추가", count: count),
                 systemImage: "star"
             )
         }
-        if item.isDirectory {
+        if item.isDirectory, count == 1 {
             folderQualityPolicyMenu(item)
         }
         if !viewModel.favorites.folders.isEmpty {
             Menu {
                 ForEach(viewModel.favorites.folderOptions()) { option in
                     Button(viewModel.favorites.trailText(ofFolder: option.id)) {
-                        viewModel.addFavorites(menuTargets(for: item), toFolder: option.id)
+                        viewModel.addFavorites(viewModel.menuTargets(for: item), toFolder: option.id)
                     }
                 }
             } label: {
-                Label("즐겨찾기 폴더에 넣기", systemImage: "star.square.on.square")
+                Label(menuTitle("즐겨찾기 폴더에 넣기", count: count), systemImage: "star.square.on.square")
             }
         }
-        Button {
-            renameTarget = item
-            renameText = item.name
-        } label: {
-            Label("이름 바꾸기", systemImage: "pencil")
+        if count == 1 {
+            Button {
+                renameTarget = item
+                renameText = item.name
+            } label: {
+                Label("이름 바꾸기", systemImage: "pencil")
+            }
         }
         Button {
             destinationRequest = MoveDestinationRequest(
                 operation: .move,
-                items: menuTargets(for: item)
+                items: viewModel.menuTargets(for: item)
             )
         } label: {
-            Label("이동…", systemImage: "arrow.right.doc.on.clipboard")
+            Label(menuTitle("이동…", count: count), systemImage: "arrow.right.doc.on.clipboard")
         }
         Button {
             destinationRequest = MoveDestinationRequest(
                 operation: .copy,
-                items: menuTargets(for: item)
+                items: viewModel.menuTargets(for: item)
             )
         } label: {
-            Label("복사…", systemImage: "doc.on.doc")
+            Label(menuTitle("복사…", count: count), systemImage: "doc.on.doc")
         }
         Button {
-            if !viewModel.selection.isSelected(item.id) {
-                viewModel.toggleSelection(item)
-            }
-            showsInspector = true
+            inspectorRequest = BrowserInspectorRequest(items: viewModel.menuTargets(for: item))
         } label: {
-            Label("속성", systemImage: "info.circle")
+            Label(menuTitle("속성", count: count), systemImage: "info.circle")
         }
         if viewModel.canDownload {
             Button {
-                Task { await viewModel.download(items: menuTargets(for: item)) }
+                Task { await viewModel.download(items: viewModel.menuTargets(for: item)) }
             } label: {
-                Label("내려받기", systemImage: "arrow.down.circle")
+                Label(menuTitle("내려받기", count: count), systemImage: "arrow.down.circle")
             }
         }
+        if count == 1 {
+            singleItemMenu(item)
+        }
+        Button {
+            viewModel.toggleSelection(item)
+        } label: {
+            Label(
+                viewModel.selection.isSelectionMode && viewModel.selection.isSelected(item.id) ? "선택 해제" : "선택",
+                systemImage: "checkmark.circle"
+            )
+        }
+        Button(role: .destructive) {
+            viewModel.askToDelete(items: viewModel.menuTargets(for: item))
+        } label: {
+            Label(menuTitle("삭제", count: count), systemImage: "trash")
+        }
+    }
+
+    @ViewBuilder
+    private func singleItemMenu(_ item: VaultBrowserItem) -> some View {
         if let integrity = viewModel.integrity {
             Button {
                 integrity.select(item)
@@ -313,16 +335,6 @@ extension BrowserContentView {
             } label: {
                 Label("최근 다운로드 위치 열기", systemImage: "arrow.down.circle")
             }
-        }
-        Button {
-            viewModel.toggleSelection(item)
-        } label: {
-            Label("선택", systemImage: "checkmark.circle")
-        }
-        Button(role: .destructive) {
-            viewModel.askToDelete(items: [item])
-        } label: {
-            Label("삭제", systemImage: "trash")
         }
     }
 
@@ -367,18 +379,6 @@ extension BrowserContentView {
             mediaViewModel.open(item: item, in: displayedItems.filter { !$0.playsInMusicPlayer })
             showsMediaViewer = true
         }
-    }
-
-    /// 컨텍스트 메뉴 작업 대상입니다. 선택 모드에서 선택된 항목을
-    /// 눌렀으면 선택 전체가 대상이 됩니다.
-    func menuTargets(for item: VaultBrowserItem) -> [VaultBrowserItem] {
-        if viewModel.selection.isSelectionMode,
-           viewModel.selection.isSelected(item.id),
-           viewModel.selectedItems.count > 1
-        {
-            return viewModel.selectedItems
-        }
-        return [item]
     }
 
     func handleDrop(ids: [String], onto target: VaultBrowserItem) -> Bool {
@@ -450,7 +450,7 @@ extension BrowserContentView {
                     Label("복사…", systemImage: "doc.on.doc")
                 }
                 Button {
-                    showsInspector = true
+                    inspectorRequest = BrowserInspectorRequest(items: viewModel.selectedItems)
                 } label: {
                     Label("속성", systemImage: "info.circle")
                 }
@@ -509,8 +509,10 @@ extension BrowserContentView {
                 }
                 Button("검색", systemImage: "magnifyingglass", action: onSearch)
                     .keyboardShortcut("f", modifiers: .command)
-                Button("속성", systemImage: "info.circle") { showsInspector.toggle() }
-                    .keyboardShortcut("i", modifiers: .command)
+                Button("속성", systemImage: "info.circle") {
+                    inspectorRequest = BrowserInspectorRequest(items: viewModel.selectedItems)
+                }
+                .keyboardShortcut("i", modifiers: .command)
             }
         }
     }

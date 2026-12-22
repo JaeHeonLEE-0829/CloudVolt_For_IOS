@@ -36,11 +36,7 @@ final class ArchiveFileTests: XCTestCase {
     }
 
     private func plan(_ entries: [ArchiveFile.Entry]) throws -> ArchiveExtractPlan {
-        try ArchiveExtractPlanner.plan(
-            archiveName: "묶음.zip",
-            entries: entries.map(\.summary),
-            options: ArchiveExtractOptions(maxCompressionRatio: 10_000)
-        )
+        try ArchiveExtractPlanner.plan(archiveName: "묶음.zip", entries: entries.map(\.summary))
     }
 
     private func stagedNames() -> [String] {
@@ -91,6 +87,36 @@ final class ArchiveFileTests: XCTestCase {
             XCTAssertEqual(error as? ArchiveError, .crcMismatch(entryPath: "폴더/문서.txt"))
         }
         XCTAssertEqual(stagedNames(), [])
+    }
+
+    /// 크기를 작게 속인 압축 폭탄은 적힌 크기를 넘는 순간 멈춘다.
+    func testEntryLargerThanDeclaredLeavesNoStagedFiles() async throws {
+        var data = try XCTUnwrap(Data(base64Encoded: Self.zip, options: .ignoreUnknownCharacters))
+        let header = try XCTUnwrap(data.range(of: Data([0x50, 0x4B, 0x01, 0x02])))
+        let sizeOffset = header.lowerBound + 24
+        data.replaceSubrange(sizeOffset ..< sizeOffset + 4, with: [0xE8, 0x03, 0x00, 0x00])
+        let archive = try open(data.base64EncodedString(), name: "묶음.zip")
+        let entries = try archive.entries(nameEncoding: .cp949)
+        XCTAssertEqual(entries.first?.summary.uncompressedSize, 1_000)
+        let plan = try plan(entries)
+        do {
+            _ = try await archive.stage(entries, plan: plan, in: staging)
+            XCTFail("적힌 크기를 넘으면 멈춰야 합니다.")
+        } catch {
+            guard case .corrupt = error as? ArchiveError else {
+                return XCTFail("corrupt가 아님: \(error)")
+            }
+        }
+        XCTAssertEqual(stagedNames(), [])
+    }
+
+    func testTooManyEntriesIsRejected() throws {
+        // 항목 10,001개를 적은 ZIP 끝 레코드.
+        let record: [UInt8] = [0x50, 0x4B, 0x05, 0x06, 0, 0, 0, 0, 0x11, 0x27, 0x11, 0x27] + Array(repeating: 0, count: 10)
+        let archive = try open(Data(record).base64EncodedString(), name: "묶음.zip")
+        XCTAssertThrowsError(try archive.entries(nameEncoding: .auto)) { error in
+            XCTAssertEqual(error as? ArchiveError, .tooManyEntries(limit: 10_000))
+        }
     }
 
     func testCancelLeavesNoStagedFiles() async throws {

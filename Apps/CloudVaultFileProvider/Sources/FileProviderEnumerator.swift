@@ -75,17 +75,65 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator {
         for observer: NSFileProviderChangeObserver,
         from syncAnchor: NSFileProviderSyncAnchor
     ) {
-        // 변경 추적(Drive Changes API 연동)은 코어 제공자가 준비되면
-        // 이 지점에서 델타를 전달합니다. 지금은 변경 없음으로 보고합니다.
-        observer.finishEnumeratingChanges(upTo: syncAnchor, moreComing: false)
+        guard let provider else {
+            observer.finishEnumeratingWithError(NSFileProviderError(.notAuthenticated))
+            return
+        }
+        guard let token = Self.changesToken(from: syncAnchor) else {
+            observer.finishEnumeratingWithError(NSFileProviderError(.syncAnchorExpired))
+            return
+        }
+        let container = containerItemIdentifier
+        let invalidated = invalidated
+        let observerBox = SendableBox(observer)
+        Task {
+            do {
+                let changes = try await provider.changes(after: token)
+                guard !invalidated.isSet else { return }
+                // 폴더에서는 그 폴더의 항목만, 작업 집합에서는 보관함 전체의 변경을 알립니다.
+                let items = changes.updated.map(VaultFileProviderItem.init(model:)).filter {
+                    container == .workingSet || $0.parentItemIdentifier == container
+                }
+                observerBox.value.didUpdate(items)
+                observerBox.value.didDeleteItems(
+                    withIdentifiers: changes.deletedIDs.map { NSFileProviderItemIdentifier($0) }
+                )
+                observerBox.value.finishEnumeratingChanges(
+                    upTo: FileProviderEnumerator.syncAnchor(forToken: changes.nextToken),
+                    moreComing: changes.hasMore
+                )
+            } catch {
+                observerBox.value.finishEnumeratingWithError(FileProviderKoreanError.map(error))
+            }
+        }
     }
 
     func currentSyncAnchor(
         completionHandler: @escaping (NSFileProviderSyncAnchor?) -> Void
     ) {
-        completionHandler(
-            NSFileProviderSyncAnchor(Data("cloudvault-anchor-v1".utf8))
-        )
+        guard let provider else {
+            completionHandler(nil)
+            return
+        }
+        let completionBox = SendableBox(completionHandler)
+        Task {
+            let token = try? await provider.changesToken()
+            completionBox.value(token.map(FileProviderEnumerator.syncAnchor(forToken:)))
+        }
+    }
+
+    // MARK: - 동기화 기준점 인코딩
+
+    private static let anchorPrefix = "drive-changes:"
+
+    static func syncAnchor(forToken token: String) -> NSFileProviderSyncAnchor {
+        NSFileProviderSyncAnchor(Data((anchorPrefix + token).utf8))
+    }
+
+    /// 예전 버전이 만든 기준점이면 `nil`이며, 처음부터 다시 나열하게 합니다.
+    static func changesToken(from anchor: NSFileProviderSyncAnchor) -> String? {
+        let text = String(bytes: anchor.rawValue, encoding: .utf8) ?? ""
+        return text.hasPrefix(anchorPrefix) ? String(text.dropFirst(anchorPrefix.count)) : nil
     }
 
     // MARK: - 페이지 오프셋 인코딩
