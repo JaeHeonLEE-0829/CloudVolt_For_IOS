@@ -137,9 +137,13 @@ struct CloudVaultRootView: View {
         // 자격 증명은 호출 시점에 Keychain에서 읽으므로 초기 설정
         // 전에는 빈 목록으로 보이고, 설정 완료 후 실제 목록이
         // 불러와집니다. 샘플(목) 데이터는 표시하지 않습니다.
+        var browserActions = services.makeBrowserActions()
+        browserActions.authenticate = { reason in
+            try await safetyIntegration.confirmIdentity(reason: reason)
+        }
         let browserViewModel = BrowserViewModel(
             items: [],
-            actions: services.makeBrowserActions(),
+            actions: browserActions,
             persistsPreferences: true
         )
         safetyIntegration.browserViewModel = browserViewModel
@@ -245,7 +249,10 @@ struct CloudVaultRootView: View {
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
             case .background, .inactive:
-                safetyIntegration.noteBackgrounded()
+                // 본인 확인 창이 떠도 비활성이 되므로, 그때는 앱을 떠난 것으로 치지 않습니다.
+                if newPhase == .background || !safetyIntegration.isAuthenticating {
+                    safetyIntegration.noteBackgrounded()
+                }
                 FilesAppSignal.send()
                 if newPhase == .background {
                     transferKeeper.didEnterBackground()

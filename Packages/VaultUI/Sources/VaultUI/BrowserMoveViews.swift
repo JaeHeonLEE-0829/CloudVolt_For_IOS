@@ -28,7 +28,7 @@ struct MoveDestinationPickerView: View {
     private func folderList(path: String) -> some View {
         let movingIDs = Set(request.items.map(\.id))
         let folders = viewModel.children(of: path)
-            .filter { $0.isDirectory && !movingIDs.contains($0.id) }
+            .filter { $0.isDirectory && !movingIDs.contains($0.id) && !viewModel.isHidden($0) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         return VaultList {
             Section {

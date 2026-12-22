@@ -151,16 +151,18 @@ final class AppSafetyIntegration {
         _ = lockMachine.appWillEnterForeground(now: Date())
     }
 
+    /// Face ID·Touch ID나 기기 암호로 본인인지 확인합니다.
+    func confirmIdentity(reason: String) async throws -> Bool {
+        isAuthenticating = true
+        defer { isAuthenticating = false }
+        return try await biometricAdapter.authenticate(reason: reason)
+    }
+
     /// 생체 인증으로 잠금을 풉니다.
     func authenticate() async {
         guard isLocked, !isAuthenticating else { return }
-        isAuthenticating = true
-        defer { isAuthenticating = false }
         do {
-            let authenticated = try await biometricAdapter.authenticate(
-                reason: "CloudVault 잠금을 풀기 위해 본인 확인이 필요해요."
-            )
-            guard authenticated else {
+            guard try await confirmIdentity(reason: "CloudVault 잠금을 풀기 위해 본인 확인이 필요해요.") else {
                 lockErrorMessage = "본인 확인에 실패했어요. 다시 시도해 주세요."
                 return
             }

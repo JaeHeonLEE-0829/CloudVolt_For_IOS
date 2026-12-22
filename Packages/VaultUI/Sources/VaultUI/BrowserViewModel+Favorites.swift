@@ -111,7 +111,10 @@ public extension BrowserViewModel {
                 folderID: folder.id
             )
         }
-        let items = favorites.childItems(of: folderID).map { reference in
+        let visible = favorites.childItems(of: folderID).filter {
+            hiddenItems[$0.itemID] == nil && !isInHiddenFolder($0.itemPath)
+        }
+        let items = visible.map { reference in
             let item = favoriteItems[reference.itemID]
             return FavoriteEntry(
                 item: item ?? VaultBrowserItem(
@@ -134,7 +137,7 @@ public extension BrowserViewModel {
         }
         let media = favorites.childItems(of: folderID)
             .compactMap { favoriteItems[$0.itemID] }
-            .filter { $0.kind == .image || $0.kind == .video }
+            .filter { ($0.kind == .image || $0.kind == .video) && !isHidden($0) }
         return Array(media.prefix(4))
     }
 

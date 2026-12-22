@@ -298,6 +298,11 @@ extension BrowserContentView {
             singleItemMenu(item)
         }
         Button {
+            viewModel.hide(viewModel.menuTargets(for: item))
+        } label: {
+            Label(menuTitle("숨기기", count: count), systemImage: "eye.slash")
+        }
+        Button {
             viewModel.toggleSelection(item)
         } label: {
             Label(
@@ -453,6 +458,11 @@ extension BrowserContentView {
                     inspectorRequest = BrowserInspectorRequest(items: viewModel.selectedItems)
                 } label: {
                     Label("속성", systemImage: "info.circle")
+                }
+                Button {
+                    viewModel.hide(viewModel.selectedItems)
+                } label: {
+                    Label("숨기기", systemImage: "eye.slash")
                 }
                 Button(role: .destructive) {
                     viewModel.askToDelete(items: viewModel.selectedItems)

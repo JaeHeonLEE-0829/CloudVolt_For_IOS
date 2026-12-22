@@ -18,7 +18,10 @@ struct BrowserFolderTileView: View {
             return fixedPreviews
         }
         let loaded = viewModel.folderPreviewItems(for: folder)
-        return loaded.isEmpty && viewModel.preferences.folderPreviewsEnabled ? indexedPreviews : loaded
+        guard loaded.isEmpty, viewModel.preferences.folderPreviewsEnabled else {
+            return loaded
+        }
+        return viewModel.isHidden(folder) ? indexedPreviews : indexedPreviews.filter { !viewModel.isHidden($0) }
     }
 
     var body: some View {

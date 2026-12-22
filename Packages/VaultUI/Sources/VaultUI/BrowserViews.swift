@@ -141,6 +141,7 @@ public struct VaultBrowserRootView: View {
         }
         .task {
             transferViewModel.startPolling()
+            await viewModel.refreshHiddenItems()
         }
     }
 
@@ -209,7 +210,8 @@ public struct VaultBrowserRootView: View {
                     safetyViewModel: safetyViewModel,
                     browserViewModel: viewModel,
                     playbackCacheActions: playbackCacheActions,
-                    mediaViewModel: mediaViewModel
+                    mediaViewModel: mediaViewModel,
+                    onOpenMusic: { showsMusic = true }
                 )
             }
         }

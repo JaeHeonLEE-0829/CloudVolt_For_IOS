@@ -57,6 +57,8 @@ public struct BrowserActions: Sendable {
     public var storageUsage: (@Sendable () async throws -> VaultStorageUsage?)?
     /// 식별자로 찾은 항목들입니다(기기 색인에서 찾습니다). 색인이 아직 없으면 `nil`입니다.
     public var itemsByID: @Sendable (_ itemIDs: [String]) async -> [VaultBrowserItem]? = { _ in nil }
+    /// 숨긴 파일을 볼 때 본인인지 확인합니다. 연결하지 않으면 열리지 않습니다.
+    public var authenticate: @Sendable (_ reason: String) async throws -> Bool = { _ in false }
     /// 항목을 기기로 내려받는 전송을 시작합니다(선택). 없으면 메뉴를 숨깁니다.
     /// 저장 위치의 표시 이름을 돌려주고, 위치 선택을 취소했으면 `nil`을 돌려줍니다.
     public var download: (@Sendable (_ items: [VaultBrowserItem]) async throws -> String?)?
@@ -211,6 +213,14 @@ public final class BrowserViewModel {
         didSet { favorites.saveToStorage(if: persistsPreferences) }
     }
 
+    /// 이 기기에서 숨긴 파일과 폴더입니다(키는 항목 ID).
+    public internal(set) var hiddenItems: [String: VaultBrowserItem] = [:] {
+        didSet {
+            listingCache = BrowserListingCache()
+            saveHiddenItems()
+        }
+    }
+
     /// 즐겨찾기 화면의 보기·정렬·분류 설정입니다. 보관함과 따로 기억합니다.
     public var favoritePreferences = BrowserDisplayPreferences() {
         didSet { favoritePreferences.saveToStorage(if: persistsPreferences, key: Self.favoritePreferencesKey) }
@@ -317,6 +327,7 @@ public final class BrowserViewModel {
         let stored = FavoritesEngine.restoredFromStorage(if: persistsPreferences)
         self.favorites = favorites ?? stored.value ?? FavoritesEngine()
         recoveryNotice = stored.wasDamaged ? "저장된 즐겨찾기가 깨져 있어 마지막으로 잘 열렸던 상태로 되돌렸어요." : nil
+        hiddenItems = Self.restoredHiddenItems(if: persistsPreferences)
         favoritePreferences = .restoredFromStorage(if: persistsPreferences, key: Self.favoritePreferencesKey)
         searchPreferences = .restoredFromStorage(if: persistsPreferences, key: Self.searchPreferencesKey)
         pendingDeletions = PendingDeletionManager()
@@ -338,19 +349,6 @@ public final class BrowserViewModel {
 
     public var currentPath: String {
         history.currentPath
-    }
-
-    public var breadcrumbs: [BreadcrumbSegment] {
-        BreadcrumbSegment.trail(for: currentPath)
-    }
-
-    public var selectedItems: [VaultBrowserItem] {
-        allItems.filter { selection.isSelected($0.id) }
-    }
-
-    /// 색인 재구축/증분 갱신 뒤 기준 시각을 반영합니다.
-    public func updateIndexAsOf(_ date: Date?) {
-        indexAsOf = date
     }
 
     // MARK: - 이동

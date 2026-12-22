@@ -10,6 +10,8 @@ public struct BrowserStateBackup: Codable, Equatable, Sendable {
     var favoritePreferences: BrowserDisplayPreferences
     var searchPreferences: BrowserDisplayPreferences
     var deleteUndoDuration: DeleteUndoDuration
+    /// 1.0.25까지의 백업에는 없습니다.
+    var hiddenItems: [VaultBrowserItem]?
 }
 
 @MainActor
@@ -20,7 +22,8 @@ public extension BrowserViewModel {
             preferences: preferences,
             favoritePreferences: favoritePreferences,
             searchPreferences: searchPreferences,
-            deleteUndoDuration: deleteUndoDuration
+            deleteUndoDuration: deleteUndoDuration,
+            hiddenItems: Array(hiddenItems.values)
         )
     }
 
@@ -31,6 +34,8 @@ public extension BrowserViewModel {
         favoritePreferences = backup.favoritePreferences
         searchPreferences = backup.searchPreferences
         deleteUndoDuration = backup.deleteUndoDuration
+        // 백업 뒤에 숨긴 항목이 드러나지 않게 지금 숨긴 것에 더합니다.
+        hide(backup.hiddenItems ?? [])
         await refreshFavoriteItems()
     }
 }

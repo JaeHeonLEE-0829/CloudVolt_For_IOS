@@ -73,6 +73,7 @@ public extension BrowserViewModel {
         FavoritesEngine.forgetStoredCopies(if: persistsPreferences)
         favoriteItems = [:]
         missingFavoriteIDs = []
+        hiddenItems = [:]
         selection = BrowserSelection()
         history = BrowserNavigationHistory()
         errorMessage = nil
@@ -149,7 +150,9 @@ public extension BrowserViewModel {
         do {
             let name = try VaultNameValidator.validatedName(
                 rawName,
+                // 숨긴 항목과 이름이 겹쳐도 알려 줍니다.
                 existingNames: currentItems.map(\.name)
+                    + children(of: currentPath).filter { hiddenItems[$0.id] != nil }.map(\.name)
             )
             let folder = try await actions.createFolder(name, currentPath)
             allItems.append(folder)

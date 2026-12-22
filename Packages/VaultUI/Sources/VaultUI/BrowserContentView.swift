@@ -199,7 +199,11 @@ struct BrowserContentView: View {
                 viewModel.cancelPendingDelete()
             }
         } message: {
-            Text("휴지통으로 옮겨요. \(viewModel.deleteUndoDuration.koreanTitle) 안에는 실행 취소할 수 있어요.")
+            let hiddenCount = viewModel.hiddenCountInDeleteConfirmation
+            Text(
+                "휴지통으로 옮겨요. \(viewModel.deleteUndoDuration.koreanTitle) 안에는 실행 취소할 수 있어요."
+                    + (hiddenCount > 0 ? " 안에 숨긴 항목 \(hiddenCount)개도 함께 지워져요." : "")
+            )
         }
         .alert("문제가 생겼어요", isPresented: errorPresented) {
             Button("확인") { viewModel.dismissError() }
