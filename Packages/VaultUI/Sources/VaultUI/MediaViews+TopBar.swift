@@ -139,33 +139,30 @@ extension MediaViewerView {
 
     /// 화면 위에 띄우는 사진·동영상 뷰어의 위쪽 막대입니다.
     ///
-    /// `GeometryReader`의 안전 영역 위쪽 값을 더해, 오버레이가 화면 끝까지 덮든
-    /// 안전 영역 안에 놓이든 늘 막대가 노치·상태 표시줄 아래에 오게 합니다.
+    /// 오버레이는 안전 영역 안에 놓이므로 안전 영역 높이를 더하지 않습니다. 더하면 막대가 두 배로
+    /// 내려와 시스템 플레이어의 PiP 단추를 덮습니다(1.0.18, 기기에서 확인).
     /// 막대 뒤에는 위쪽 영역만큼 투명한 쓸기 스트립을 깔아, 막대 바로 아래 여백에서
     /// 시작한 쓸기·누르기도 UIKit으로 그려지는 사진·동영상 본문에 막히지 않고 받습니다.
     @ViewBuilder
     var viewerTopBarOverlay: some View {
         if usesCustomTopBar, !viewModel.hidesChrome, let item = viewModel.currentItem {
-            GeometryReader { proxy in
-                let safeAreaTop = proxy.safeAreaInsets.top
-                ZStack(alignment: .top) {
-                    topBarSwipeStrip(safeAreaTop: safeAreaTop)
-                    ViewerTopBar(
-                        viewModel: viewModel,
-                        item: item,
-                        showsPreviousNext: horizontalSizeClass == .regular,
-                        directShareURL: shareURL,
-                        onSwipeUp: hideChrome,
-                        onClose: closeViewer,
-                        onSaveToPhotos: saveCurrentToPhotos,
-                        onShare: shareCurrentOriginal,
-                        onDownload: downloadCurrentItem,
-                        onInfo: { showsInfo = true }
-                    )
-                    .padding(.top, safeAreaTop + 4)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            ZStack(alignment: .top) {
+                topBarSwipeStrip(isVideo: item.kind == .video)
+                ViewerTopBar(
+                    viewModel: viewModel,
+                    item: item,
+                    showsPreviousNext: horizontalSizeClass == .regular,
+                    directShareURL: shareURL,
+                    onSwipeUp: hideChrome,
+                    onClose: closeViewer,
+                    onSaveToPhotos: saveCurrentToPhotos,
+                    onShare: shareCurrentOriginal,
+                    onDownload: downloadCurrentItem,
+                    onInfo: { showsInfo = true }
+                )
+                .padding(.top, 4)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .transition(.move(edge: .top).combined(with: .opacity))
             .zIndex(2)
         }
@@ -174,17 +171,15 @@ extension MediaViewerView {
     /// 막대가 숨겨진 동안 상태 표시줄 바로 아래 가운데에 두는 작은 복귀 손잡이입니다.
     ///
     /// 맨 위 베젤 바깥에서 쓸면 iOS 알림 센터가 내려오므로, 그보다 살짝 아래
-    /// (`safeAreaTop + 6pt`)의 얇은 알약을 누르거나 아래로 쓸어 막대를 다시 꺼냅니다.
+    /// (안전 영역 아래 6pt)의 얇은 알약을 누르거나 아래로 쓸어 막대를 다시 꺼냅니다.
     /// 바가 보이면 사라집니다.
     @ViewBuilder
     var viewerChromeGrabHandleOverlay: some View {
         if showsChromeGrabHandle {
-            GeometryReader { proxy in
-                chromeGrabHandle(safeAreaTop: proxy.safeAreaInsets.top)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            }
-            .transition(.opacity)
-            .zIndex(3)
+            chromeGrabHandle
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .transition(.opacity)
+                .zIndex(3)
         }
     }
 
@@ -196,7 +191,7 @@ extension MediaViewerView {
 
     /// 숨긴 막대를 꺼내는 작은 손잡이입니다. 보이는 모습은 36x4pt 반투명 알약이고,
     /// 손가락이 닿기 쉽도록 누를 수 있는 영역만 96x44pt로 넓혔습니다.
-    private func chromeGrabHandle(safeAreaTop: CGFloat) -> some View {
+    private var chromeGrabHandle: some View {
         Color.clear
             .frame(width: 96, height: 44)
             .overlay(alignment: .top) {
@@ -220,7 +215,6 @@ extension MediaViewerView {
                         }
                     }
             )
-            .padding(.top, safeAreaTop)
             .accessibilityElement()
             .accessibilityLabel("위쪽 막대 보기")
             .accessibilityAddTraits(.isButton)
@@ -230,10 +224,11 @@ extension MediaViewerView {
     /// 위쪽 막대 주변 영역(안전 영역 위쪽 + 막대 여유)에 깔아, 보이는 막대를 위로 쓸어
     /// 숨기는 손길과 막대 밖 빈 곳을 누르는 손길을 본문 위에서 직접 받습니다.
     /// 사진을 확대한 동안에는 사진 이동에 맡기도록 손길을 받지 않습니다.
-    private func topBarSwipeStrip(safeAreaTop: CGFloat) -> some View {
+    /// 동영상에서는 바로 아래 시스템 단추(PiP·AirPlay·소리)를 가리지 않게 막대 높이까지만 깝니다.
+    private func topBarSwipeStrip(isVideo: Bool) -> some View {
         Color.clear
             .frame(maxWidth: .infinity)
-            .frame(height: ViewerChromeSwipe.topZoneHeight(safeAreaTop: Double(safeAreaTop)))
+            .frame(height: isVideo ? SystemVideoPlayer.topBarHeight : ViewerChromeSwipe.topZoneHeight(safeAreaTop: 0))
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 12)

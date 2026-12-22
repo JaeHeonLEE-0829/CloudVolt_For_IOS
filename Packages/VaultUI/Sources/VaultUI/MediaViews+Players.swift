@@ -51,7 +51,7 @@ private struct SystemVideoPlayer: UIViewControllerRepresentable {
     let onClose: () -> Void
 
     /// 직접 그린 위쪽 막대(`ViewerTopBar`)의 높이입니다. 시스템 단추를 이만큼 내려 겹치지 않게 합니다.
-    private static let topBarHeight: CGFloat = 60
+    static let topBarHeight: CGFloat = 60
 
     @MainActor
     final class Coordinator {

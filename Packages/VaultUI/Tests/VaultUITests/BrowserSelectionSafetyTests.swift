@@ -50,7 +50,7 @@ final class BrowserSelectionSafetyTests: XCTestCase {
     }
 
     /// 즐겨찾기는 앱을 다시 켜도 남아 있어야 합니다.
-    func testFavoritesSurviveRelaunch() throws {
+    func testFavoritesSurviveRelaunch() async throws {
         let keys = ["browser.favorites", BrowserDisplayPreferences.storageKey]
         let saved = keys.map { UserDefaults.standard.data(forKey: $0) }
         defer {

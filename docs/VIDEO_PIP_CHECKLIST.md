@@ -23,7 +23,8 @@
 - 저절로 재생은 항목마다 한 번뿐입니다(`startPlaybackOnce`). 멈춘 영상은 화면이나 화질을 바꿔도 멈춘 채입니다.
 - `TabView`의 선택은 손가락으로 옆으로 쓴 직후의 이웃 장일 때만 받습니다(`pagerDidSelect`, `PagerSwipeMonitor`).
 - 시스템 단추·PiP 창·전화로 멈추거나 재생한 것은 `AVPlayer.rateDidChangeNotification`으로 `isPlaying`에 반영합니다.
-- 시스템 단추와 `ViewerTopBar`의 겹침은 `additionalSafeAreaInsets.top`으로 피합니다.
+- 시스템 단추와 `ViewerTopBar`의 겹침은 `additionalSafeAreaInsets.top`으로 피합니다. 막대는 안전 영역 바로 아래 60pt 안에만 두고,
+  쓸기 스트립도 동영상에서는 그 높이까지만 깝니다(1.0.18은 안전 영역을 두 번 더해 막대가 PiP 단추를 덮었고 1.0.19에서 고침).
 - 시험: `VaultUITests/MediaViewModelPiPTests`.
 - 한계: MKV 등 VLC 영상은 시스템 PiP를 쓸 수 없고, 작은 화면으로 옮길 때 같은 위치에서 새로 엽니다.
 
