@@ -68,6 +68,9 @@
     않습니다.
 - `AVPictureInPictureController.canStartPictureInPictureAutomaticallyFromInline`은 기본 켜짐이며
   PiP 안전 모드(`PlaybackPreferences.pipSafeMode`)에서만 끕니다.
+- 1.0.21부터: 자동 PiP는 재생 설정의 "앱을 나가면 PiP로 보기"(`PlaybackPreferences.backgroundPictureInPicture`,
+  기본 켬)를 따릅니다. `MediaStreamPlayer.startsPictureInPictureAutomatically`가
+  `AVPlayerViewController.canStartPictureInPictureAutomaticallyFromInline`에 전합니다. PiP 안전 모드는 없습니다.
 
 ### 시험
 - `VaultCoreTests/PlaybackSessionCoreTests`
@@ -81,6 +84,8 @@
 - [ ] 재생 중 홈으로 나가면 소리가 끊기지 않고 이어집니다.
 - [ ] 앱으로 돌아오면 화면이 검게 남지 않고 재생이 보입니다.
 - [ ] 자동 PiP가 켜진 상태에서 홈으로 나가면 PiP 창이 뜨고 레이어가 끊기지 않습니다.
+- [ ] 재생 설정에서 "앱을 나가면 PiP로 보기"를 끄면 홈으로 나가도 PiP 창이 뜨지 않고 소리만 이어지며,
+      다시 켜면 PiP 창이 뜹니다(1.0.21, 기기 확인 전).
 
 ---
 

@@ -126,6 +126,8 @@ public struct PlaybackPreferences: Codable, Equatable, Sendable {
     public var endBehavior: PlaybackEndBehavior
     public var scaleMode: VideoScaleMode
     public var subtitleSize: SubtitleSize
+    /// 재생 중에 앱을 나가면 화면 속 화면(PiP)으로 저절로 넘어갈지 여부입니다. 끄면 소리만 이어집니다.
+    public var backgroundPictureInPicture: Bool
 
     public init(
         rate: Double = 1,
@@ -133,7 +135,8 @@ public struct PlaybackPreferences: Codable, Equatable, Sendable {
         audioTrackID: String? = nil,
         endBehavior: PlaybackEndBehavior = .stop,
         scaleMode: VideoScaleMode = .fit,
-        subtitleSize: SubtitleSize = .normal
+        subtitleSize: SubtitleSize = .normal,
+        backgroundPictureInPicture: Bool = true
     ) {
         self.rate = Self.snappedRate(rate)
         self.subtitleTrackID = subtitleTrackID
@@ -141,6 +144,7 @@ public struct PlaybackPreferences: Codable, Equatable, Sendable {
         self.endBehavior = endBehavior
         self.scaleMode = scaleMode
         self.subtitleSize = subtitleSize
+        self.backgroundPictureInPicture = backgroundPictureInPicture
     }
 
     /// 지원 목록 중 가장 가까운 속도로 맞춥니다. 동률이면 느린 쪽을 고릅니다.
@@ -165,6 +169,7 @@ public struct PlaybackPreferences: Codable, Equatable, Sendable {
         case endBehavior
         case scaleMode
         case subtitleSize
+        case backgroundPictureInPicture
     }
 
     public init(from decoder: Decoder) throws {
@@ -177,6 +182,7 @@ public struct PlaybackPreferences: Codable, Equatable, Sendable {
         endBehavior = try container.decodeIfPresent(PlaybackEndBehavior.self, forKey: .endBehavior) ?? .stop
         scaleMode = try container.decodeIfPresent(VideoScaleMode.self, forKey: .scaleMode) ?? .fit
         subtitleSize = try container.decodeIfPresent(SubtitleSize.self, forKey: .subtitleSize) ?? .normal
+        backgroundPictureInPicture = try container.decodeIfPresent(Bool.self, forKey: .backgroundPictureInPicture) ?? true
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -187,6 +193,43 @@ public struct PlaybackPreferences: Codable, Equatable, Sendable {
         try container.encode(endBehavior, forKey: .endBehavior)
         try container.encode(scaleMode, forKey: .scaleMode)
         try container.encode(subtitleSize, forKey: .subtitleSize)
+        try container.encode(backgroundPictureInPicture, forKey: .backgroundPictureInPicture)
+    }
+}
+
+// MARK: - 재생 시작 재시도
+
+/// 재생을 시작하다 실패했을 때 다음에 할 일입니다.
+public enum PlaybackStartRetryAction: Equatable, Sendable {
+    /// 잠깐 기다렸다가 다시 시도합니다.
+    case retry(after: TimeInterval)
+    /// 더 시도하지 않고 사용자에게 알립니다.
+    case reportFailure
+    /// 취소된 것이므로 알리지 않고 그만둡니다.
+    case giveUpSilently
+}
+
+/// 동영상의 첫 읽기가 실패했을 때 몇 번 더 시도할지 정합니다.
+///
+/// 스트림을 연 직후의 첫 읽기는 잠깐 실패할 수 있어, 곧바로 "재생하지 못했어요"를 띄우지 않고
+/// 두 번 더 시도합니다. 취소는 실패로 세지 않습니다.
+public struct PlaybackStartRetry: Equatable, Sendable {
+    public static let maximumAttempts = 3
+
+    public private(set) var failedAttempts = 0
+
+    public init() {}
+
+    public mutating func recordFailure(domain: String, code: Int) -> PlaybackStartRetryAction {
+        // NSURLErrorCancelled: 다른 영상으로 넘어가며 읽기를 그만둔 것입니다.
+        if domain == "NSURLErrorDomain", code == -999 {
+            return .giveUpSilently
+        }
+        failedAttempts += 1
+        guard failedAttempts < Self.maximumAttempts else {
+            return .reportFailure
+        }
+        return .retry(after: failedAttempts == 1 ? 0.35 : 0.8)
     }
 }
 

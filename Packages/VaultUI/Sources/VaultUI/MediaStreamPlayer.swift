@@ -1,6 +1,7 @@
 import AVFoundation
 import AVKit
 import SwiftUI
+import VaultCore
 
 /// 스트리밍 URL로 만든 `AVPlayer`와 그것을 그리는 시스템 플레이어 화면을 하나씩만 가집니다.
 ///
@@ -32,6 +33,13 @@ final class MediaStreamPlayer {
     /// 항목이 바뀐 뒤 늦게 도착한 이전 플레이어의 콜백을 버리는 데 씁니다.
     @ObservationIgnored
     private var generation = 0
+    /// 재생 중에 앱을 나가면 PiP로 저절로 넘어갈지 여부입니다. 재생 설정에서 켜고 끕니다.
+    @ObservationIgnored
+    var startsPictureInPictureAutomatically = true {
+        didSet {
+            loadedController?.canStartPictureInPictureAutomaticallyFromInline = startsPictureInPictureAutomatically
+        }
+    }
 
     /// 뷰어와 작은 화면이 번갈아 품는 단 하나의 시스템 플레이어 화면입니다.
     var controller: AVPlayerViewController {
@@ -40,7 +48,7 @@ final class MediaStreamPlayer {
         }
         let delegate = PictureInPictureDelegate { [weak self] in self?.isPictureInPictureActive = $0 }
         let controller = AVPlayerViewController()
-        controller.canStartPictureInPictureAutomaticallyFromInline = true
+        controller.canStartPictureInPictureAutomaticallyFromInline = startsPictureInPictureAutomatically
         controller.delegate = delegate
         controller.player = player
         pictureInPictureDelegate = delegate
@@ -76,25 +84,16 @@ final class MediaStreamPlayer {
     /// 넘기도록 뷰 모델에 기록합니다.
     private func prepare(url: URL, viewModel: MediaViewModel, allowsFallback: Bool, generation currentGeneration: Int) async {
         Self.activatePlaybackAudioSession()
-        guard let needsFallback = await recordFallbackIfNeeded(
+        let needsFallback = await recordFallbackIfNeeded(
             url: url,
             viewModel: viewModel,
             allowsFallback: allowsFallback,
             generation: currentGeneration
-        ), !needsFallback else {
-            return
-        }
-        let newPlayer = AVPlayer(url: url)
-        // PiP가 뜨지 않은 채 앱을 나가도 소리는 이어 냅니다.
-        newPlayer.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
-        player = newPlayer
-        loadedController?.player = newPlayer
-        let loaded = await loadDuration(
-            of: newPlayer.currentItem,
-            viewModel: viewModel,
-            generation: currentGeneration
         )
-        guard loaded else {
+        // 판정하는 사이에 항목이 바뀌었으면 `nil`, 대체 재생기로 넘겼으면 `true`입니다.
+        guard needsFallback == false,
+              let newPlayer = await makeLoadedPlayer(url: url, viewModel: viewModel, generation: currentGeneration)
+        else {
             return
         }
         if viewModel.position > 0 {
@@ -136,32 +135,47 @@ final class MediaStreamPlayer {
         }
     }
 
-    /// 항목에서 길이를 읽어 뷰 모델에 알립니다. 읽지 못하면 오류를 보고합니다.
-    /// 준비하는 사이에 항목이 바뀌거나 취소됐으면 `false`입니다.
-    private func loadDuration(
-        of item: AVPlayerItem?,
-        viewModel: MediaViewModel,
-        generation: Int
-    ) async -> Bool {
-        do {
-            let duration = try await item?.asset.load(.duration)
-            guard generation == self.generation else {
-                return false
+    /// 플레이어를 만들고 길이를 읽어 뷰 모델에 알립니다.
+    ///
+    /// 스트림을 연 직후의 첫 읽기는 잠깐 실패할 수 있어 두 번 더 시도하고, 그래도 안 되면 오류를 보고합니다.
+    /// 준비하는 사이에 항목이 바뀌거나 취소됐거나 끝내 읽지 못했으면 `nil`입니다.
+    private func makeLoadedPlayer(url: URL, viewModel: MediaViewModel, generation currentGeneration: Int) async -> AVPlayer? {
+        var retry = PlaybackStartRetry()
+        while true {
+            let newPlayer = AVPlayer(url: url)
+            // PiP가 뜨지 않은 채 앱을 나가도 소리는 이어 냅니다.
+            newPlayer.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
+            // 시스템 재생 단추나 PiP 창에서 다시 재생해도 고른 배속을 따릅니다.
+            newPlayer.defaultRate = Float(viewModel.effectiveRate)
+            player = newPlayer
+            loadedController?.player = newPlayer
+            do {
+                let duration = try await newPlayer.currentItem?.asset.load(.duration)
+                guard currentGeneration == generation else {
+                    return nil
+                }
+                if let duration, duration.isNumeric {
+                    viewModel.duration = duration.seconds
+                }
+                return newPlayer
+            } catch {
+                guard currentGeneration == generation, !(error is CancellationError) else {
+                    return nil
+                }
+                let nsError = error as NSError
+                switch retry.recordFailure(domain: nsError.domain, code: nsError.code) {
+                case let .retry(delay):
+                    try? await Task.sleep(for: .seconds(delay))
+                    guard currentGeneration == generation, !Task.isCancelled else {
+                        return nil
+                    }
+                case .reportFailure:
+                    viewModel.reportPlaybackFailure(errorDomain: nsError.domain, errorCode: nsError.code)
+                    return nil
+                case .giveUpSilently:
+                    return nil
+                }
             }
-            if let duration, duration.isNumeric {
-                viewModel.duration = duration.seconds
-            }
-            return true
-        } catch {
-            guard generation == self.generation, !(error is CancellationError) else {
-                return false
-            }
-            let nsError = error as NSError
-            viewModel.reportPlaybackFailure(
-                errorDomain: nsError.domain,
-                errorCode: nsError.code
-            )
-            return false
         }
     }
 
@@ -191,8 +205,9 @@ final class MediaStreamPlayer {
         player.rate = Float(viewModel.effectiveRate)
     }
 
-    /// 재생 중일 때만 속도를 바로 반영합니다.
+    /// 재생 중일 때만 속도를 바로 반영합니다. 멈춰 있으면 다음에 재생할 때의 속도로만 남깁니다.
     func setRate(_ rate: Double, isPlaying: Bool) {
+        player?.defaultRate = Float(rate)
         if isPlaying {
             player?.rate = Float(rate)
         }

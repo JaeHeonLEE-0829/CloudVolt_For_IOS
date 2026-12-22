@@ -477,6 +477,28 @@ final class MediaCoreTests: XCTestCase {
         XCTAssertEqual(PlaybackPreferences(rate: 1.13).rate, 1.25)
     }
 
+    func testBackgroundPictureInPictureDefaultsOnAndSurvivesEncoding() throws {
+        var preferences = PlaybackPreferences()
+        XCTAssertTrue(preferences.backgroundPictureInPicture)
+        preferences.backgroundPictureInPicture = false
+        let decoded = try JSONDecoder().decode(PlaybackPreferences.self, from: JSONEncoder().encode(preferences))
+        XCTAssertFalse(decoded.backgroundPictureInPicture)
+        // 이 항목이 없던 예전 저장값은 켠 것으로 읽습니다.
+        let legacy = Data(#"{"rate":1,"endBehavior":"stop","scaleMode":"fit","subtitleSize":"normal"}"#.utf8)
+        XCTAssertTrue(try JSONDecoder().decode(PlaybackPreferences.self, from: legacy).backgroundPictureInPicture)
+    }
+
+    func testPlaybackStartRetriesTwiceThenReportsAndIgnoresCancellation() {
+        var retry = PlaybackStartRetry()
+        XCTAssertEqual(retry.recordFailure(domain: "NSURLErrorDomain", code: -1_004), .retry(after: 0.35))
+        XCTAssertEqual(retry.recordFailure(domain: "NSURLErrorDomain", code: -1_005), .retry(after: 0.8))
+        XCTAssertEqual(retry.recordFailure(domain: "AVFoundationErrorDomain", code: -11_800), .reportFailure)
+
+        var cancelled = PlaybackStartRetry()
+        XCTAssertEqual(cancelled.recordFailure(domain: "NSURLErrorDomain", code: -999), .giveUpSilently)
+        XCTAssertEqual(cancelled.failedAttempts, 0)
+    }
+
     func testGalleryNavigation() {
         var gallery = GalleryNavigationState(itemIDs: ["a", "b", "c"], startingAt: 1)
         XCTAssertEqual(gallery.currentID, "b")

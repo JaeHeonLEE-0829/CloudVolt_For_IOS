@@ -58,6 +58,10 @@ public final class MediaViewModel {
     public private(set) var isLoading = false
     /// 사진 앱에 저장하는 중인지 여부입니다. 큰 동영상은 몇 분이 걸릴 수 있습니다.
     public internal(set) var isSavingToPhotos = false
+    /// 사진 앱에 저장하는 동안의 진행률(0...1)입니다.
+    public internal(set) var saveProgress: Double = 0
+    /// 사진 앱 저장이 끝난 결과입니다. 새 저장을 시작하면 비워지고, 끝나면 바뀝니다.
+    public internal(set) var saveOutcome: PhotoSaveOutcome?
     /// 공유할 원본 파일을 만드는 중인지 여부입니다.
     public internal(set) var isPreparingShare = false
     /// 공유할 파일을 만든 정도(0...1)입니다.
@@ -107,6 +111,9 @@ public final class MediaViewModel {
     /// 작은 화면으로 내린 뷰어가 아직 닫히는 중인지 여부입니다.
     @ObservationIgnored
     private var isViewerClosing = false
+    /// 진행 중인 사진 앱 저장 작업입니다. 취소할 때 씁니다.
+    @ObservationIgnored
+    var saveTask: Task<Void, Never>?
     /// 음악은 뷰어를 닫아도 계속 재생하도록 따로 둡니다.
     public let music: MusicPlayer
     /// 끝났을 때 할 일과 화면 크기를 기억해 둘 곳입니다. 없으면 기억하지 않습니다.
@@ -137,7 +144,9 @@ public final class MediaViewModel {
             self.preferences.endBehavior = saved.endBehavior
             self.preferences.scaleMode = saved.scaleMode
             self.preferences.subtitleSize = saved.subtitleSize
+            self.preferences.backgroundPictureInPicture = saved.backgroundPictureInPicture
         }
+        streamPlayer.startsPictureInPictureAutomatically = self.preferences.backgroundPictureInPicture
         // 파일별로 기억한 화질과 폴더별 화질 정책을 되살립니다.
         let storedPolicy = defaults?.data(forKey: Self.qualityPolicyKey)
         if let saved = storedPolicy.flatMap({ try? PlaybackQualityPolicyStore.decoded(from: $0) }) {
@@ -670,6 +679,13 @@ public final class MediaViewModel {
     /// 자막 글자 크기를 고릅니다.
     public func setSubtitleSize(_ size: SubtitleSize) {
         preferences.subtitleSize = size
+        savePreferences()
+    }
+
+    /// 재생 중에 앱을 나가면 PiP로 저절로 넘어갈지 고릅니다. 끄면 창 없이 소리만 이어집니다.
+    public func setBackgroundPictureInPicture(_ enabled: Bool) {
+        preferences.backgroundPictureInPicture = enabled
+        streamPlayer.startsPictureInPictureAutomatically = enabled
         savePreferences()
     }
 

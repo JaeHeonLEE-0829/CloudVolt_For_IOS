@@ -286,13 +286,95 @@ extension MediaViewerView {
         }
     }
 
-    /// 현재 사진·동영상을 사진 앱에 저장합니다.
+    /// 현재 사진·동영상을 사진 앱에 저장하기 전에 확인 창을 띄웁니다.
+    ///
+    /// 무거운 동영상은 복호화해서 옮기므로 바로 저장하지 않고, 파일 이름과 크기를 보여 주고 물은 뒤에 시작합니다.
     func saveCurrentToPhotos() {
-        Task {
-            if await viewModel.saveToPhotos() {
-                showsSavedNotice = true
-            }
+        guard viewModel.currentItem != nil, !viewModel.isExportingOriginal else {
+            return
         }
+        showsSaveConfirmation = true
+    }
+
+    /// 화면 위쪽의 진행 안내 문구입니다. 사진 앱 저장은 진행률·취소 단추가 따로 있어 빼 둡니다.
+    var progressMessage: String? {
+        if viewModel.isLoading {
+            "불러오는 중…"
+        } else if viewModel.isPreparingShare {
+            "공유할 파일을 준비하는 중… \(Int(viewModel.shareProgress * 100))%"
+        } else {
+            nil
+        }
+    }
+
+    /// 화면 위쪽의 진행 안내입니다. 사진 앱 저장 중에는 진행률과 즉시 취소 단추를 함께 보여 줍니다.
+    @ViewBuilder
+    var viewerProgressOverlay: some View {
+        if viewModel.isSavingToPhotos {
+            saveProgressBanner
+                .padding(.top, progressTopPadding)
+        } else if let progressMessage {
+            ProgressView(progressMessage)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(.regularMaterial, in: Capsule())
+                .padding(.top, progressTopPadding)
+        }
+    }
+
+    /// 진행 안내를 띄울 높이입니다. 동영상에서는 위쪽 막대 바로 아래의 시스템 단추(PiP·AirPlay·소리)를 가리지 않게 더 내립니다.
+    private var progressTopPadding: CGFloat {
+        guard usesCustomTopBar else {
+            return 12
+        }
+        return viewModel.currentItem?.kind == .video ? 120 : 64
+    }
+
+    /// 사진 앱에 저장하는 동안 보여 주는 진행률과 취소 단추입니다.
+    var saveProgressBanner: some View {
+        let fraction = min(max(viewModel.saveProgress, 0), 1)
+        return HStack(spacing: 12) {
+            ProgressView()
+                .progressViewStyle(.circular)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("사진 앱에 저장하는 중… \(Int((fraction * 100).rounded()))%")
+                    .font(.footnote.weight(.semibold).monospacedDigit())
+                ProgressView(value: fraction)
+                    .progressViewStyle(.linear)
+                    .frame(width: 112)
+            }
+            Button {
+                viewModel.cancelSaveToPhotos()
+            } label: {
+                Text("취소")
+                    .font(.footnote.weight(.bold))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.white.opacity(0.18), in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("사진 앱에 저장 취소")
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
+    }
+
+    /// 사진 앱 저장 확인 창에 보여 줄 파일 이름과 크기입니다.
+    var photoSaveConfirmationMessage: String {
+        guard let item = viewModel.currentItem else {
+            return ""
+        }
+        var lines = [item.name]
+        if item.size > 0 {
+            lines.append(ByteCountFormatter.string(fromByteCount: item.size, countStyle: .file))
+        }
+        lines.append("보관함의 원본을 복호화해서 사진 앱에 복사합니다. 시간이 걸리고 저장 공간을 많이 쓸 수 있어요.")
+        return lines.joined(separator: "\n")
     }
 
     /// 현재 사진·동영상 원본을 공유 시트로 넘길 파일로 준비합니다.
@@ -310,5 +392,63 @@ extension MediaViewerView {
                 showsDownloadNotice = true
             }
         }
+    }
+}
+
+/// 뷰어의 안내 창(오류·저장 완료·저장 확인·저장 취소·내려받기)과 저장 결과 반영을 묶은 수정자입니다.
+///
+/// 안내 창이 늘면서 `MediaViewerView` 본문의 수정자 사슬이 한 식으로는 너무 길어져
+/// 타입 검사가 오래 걸렸습니다. 안내 창만 따로 빼 본문 식을 가볍게 유지합니다.
+struct ViewerNoticeAlerts: ViewModifier {
+    let viewModel: MediaViewModel
+    let errorPresented: Binding<Bool>
+    let showsSavedNotice: Binding<Bool>
+    let showsSaveConfirmation: Binding<Bool>
+    let showsSaveCancelledNotice: Binding<Bool>
+    let showsDownloadNotice: Binding<Bool>
+    let downloadLocation: String
+    let saveConfirmationMessage: String
+
+    func body(content: Content) -> some View {
+        content
+            .alert("문제가 생겼어요", isPresented: errorPresented) {
+                Button("확인") { viewModel.dismissError() }
+            } message: {
+                Text(viewModel.errorMessage ?? "")
+            }
+            .alert("저장했어요", isPresented: showsSavedNotice) {
+                Button("확인", role: .cancel) {}
+            } message: {
+                Text("사진 앱에서 확인할 수 있어요.")
+            }
+            // 무거운 동영상은 복호화해서 사진 앱에 복사하므로, 실행 전에 파일과 크기를 보여 주고 묻습니다.
+            .alert("사진 앱에 저장할까요?", isPresented: showsSaveConfirmation) {
+                Button("사진 앱에 저장") {
+                    viewModel.startSaveToPhotos()
+                }
+                Button("취소", role: .cancel) {}
+            } message: {
+                Text(saveConfirmationMessage)
+            }
+            .alert("저장을 취소했어요", isPresented: showsSaveCancelledNotice) {
+                Button("확인", role: .cancel) {}
+            } message: {
+                Text("사진 앱에 저장하던 작업을 멈췄어요. 사진 앱에는 아무것도 추가되지 않았어요.")
+            }
+            .onChange(of: viewModel.saveOutcome) { _, outcome in
+                switch outcome {
+                case .saved:
+                    showsSavedNotice.wrappedValue = true
+                case .cancelled:
+                    showsSaveCancelledNotice.wrappedValue = true
+                case .failed, .none:
+                    break
+                }
+            }
+            .alert("내려받기를 시작했어요", isPresented: showsDownloadNotice) {
+                Button("확인", role: .cancel) {}
+            } message: {
+                Text("저장 위치: \(downloadLocation)\n전송 탭에서 진행 상황을 보고 폴더를 열 수 있어요.")
+            }
     }
 }

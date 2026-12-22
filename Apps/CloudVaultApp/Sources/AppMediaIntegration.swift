@@ -53,11 +53,11 @@ extension AppServiceIntegration {
                 guard let self else { return nil }
                 return try await viewerImageData(for: item, renditionPixelSize: renditionPixelSize)
             },
-            saveToPhotos: { [weak self] item in
+            saveToPhotos: { [weak self] item, onProgress in
                 guard let self else {
                     throw MediaActionUserError(message: "사진 앱에 저장하지 못했어요. 다시 시도해 주세요.")
                 }
-                try await saveItemToPhotos(item)
+                try await saveItemToPhotos(item, onProgress: onProgress)
             },
             localFileURL: { [weak self] item in
                 guard let self else { return nil }

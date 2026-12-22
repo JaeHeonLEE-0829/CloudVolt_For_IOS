@@ -67,7 +67,7 @@ struct PlaybackOptionsSheet: View {
     }
 
     private var detents: Set<PresentationDetent> {
-        [.height(viewModel.hasLiteCopies ? 560 : 500), .large]
+        [.height(viewModel.hasLiteCopies ? 680 : 620), .large]
     }
 
     private var options: some View {
@@ -140,6 +140,13 @@ struct PlaybackOptionsSheet: View {
                 Text("작은 화면이나 PiP로 보는 동안에는 영상이 끝나도 다음 영상으로 넘어가지 않아요.")
             }
             Section {
+                Toggle(isOn: backgroundPictureInPicture) {
+                    Label("앱을 나가면 PiP로 보기", systemImage: "pip")
+                }
+            } footer: {
+                Text("끄면 재생 중에 앱을 나가도 PiP 창이 뜨지 않고 소리만 이어져요. MKV처럼 다른 재생기로 여는 영상은 PiP를 쓸 수 없어요.")
+            }
+            Section {
                 // 동영상을 아래로 쓸어내린 것과 같습니다.
                 Button {
                     viewModel.minimize()
@@ -197,6 +204,10 @@ struct PlaybackOptionsSheet: View {
 
     private var subtitleSize: Binding<SubtitleSize> {
         Binding(get: { viewModel.preferences.subtitleSize }, set: { viewModel.setSubtitleSize($0) })
+    }
+
+    private var backgroundPictureInPicture: Binding<Bool> {
+        Binding(get: { viewModel.preferences.backgroundPictureInPicture }, set: { viewModel.setBackgroundPictureInPicture($0) })
     }
 
     private var scaleMode: Binding<VideoScaleMode> {

@@ -38,6 +38,24 @@ final class MediaViewModelPiPTests: XCTestCase {
         XCTAssertEqual(viewModel.position, 0, accuracy: 0.001)
     }
 
+    func testBackgroundPictureInPictureSettingPersistsAndReachesPlayer() throws {
+        let suiteName = "cloudvault.tests.backgroundPiP.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let first = MediaViewModel(defaults: defaults)
+        XCTAssertTrue(first.preferences.backgroundPictureInPicture)
+        XCTAssertTrue(first.streamPlayer.startsPictureInPictureAutomatically)
+        first.setEndBehavior(.playNext)
+        first.setBackgroundPictureInPicture(false)
+        XCTAssertFalse(first.streamPlayer.startsPictureInPictureAutomatically)
+
+        let restored = MediaViewModel(defaults: defaults)
+        XCTAssertFalse(restored.preferences.backgroundPictureInPicture)
+        XCTAssertFalse(restored.streamPlayer.startsPictureInPictureAutomatically)
+        XCTAssertEqual(restored.preferences.endBehavior, .playNext)
+    }
+
     func testPagerSelectionNeedsUserSwipeToNeighbor() {
         let viewModel = MediaViewModel()
         viewModel.open(item: items[0], in: items)

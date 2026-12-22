@@ -467,3 +467,38 @@ git push origin main v1.0.17
   1.0.20의 태그 커밋(`1ea3c3a`)은 시험은 통과했고 SwiftLint 2건으로 CI가 실패했으며, `8d32c7a`에서 고쳤습니다.
 - main에 푸시하면 앞 커밋의 CI가 취소됩니다. macOS 러너 대기가 15분을 넘어도 취소되며, `gh run rerun --failed <run-id>`로 다시 돌립니다.
 - SwiftLint는 클래스 본문 250줄 제한과 쓰지 않는 `disable`도 오류로 봅니다.
+
+## 7. 1.0.21 — 롤백으로 빠졌던 세 가지를 지금 구조에 되살림 (2026-12-22)
+
+1.0.17 롤백이 1.0.12~1.0.16의 기능까지 지웠고, 1.0.18~1.0.20은 재생기·PiP 소유 구조만 다시 만들었습니다.
+1.0.21은 빠진 기능을 단일 `MediaStreamPlayer` 구조 위에 다시 넣었습니다. 옛 재생 화면은 되살리지 않았습니다.
+
+### 7.1 되살린 것
+- **사진 앱 저장 확인·진행률·취소**(2.6과 같은 흐름): `startSaveToPhotos()`·`cancelSaveToPhotos()`·`saveOutcome`.
+  확인 창과 안내 창은 `ViewerNoticeAlerts`, 진행률 배너는 `MediaViews+TopBar.swift`에 있습니다. 앱 계층 세 파일은 v1.0.16 그대로입니다.
+- **앱을 나가면 PiP로 보기 켜고 끄기**: `PlaybackPreferences.backgroundPictureInPicture`(기본 켬, 기억함) →
+  `MediaStreamPlayer.startsPictureInPictureAutomatically` → `canStartPictureInPictureAutomaticallyFromInline`.
+  재생 설정 창에 있습니다. 끄면 소리만 이어집니다. VLC로 여는 영상은 시스템 PiP가 없습니다.
+- **재생 시작 재시도**(2.4): `PlaybackStartRetry`로 길이 읽기를 0.35초·0.8초 뒤 두 번 더 시도하고, 취소(-999)는 알리지 않습니다.
+- **배속 유지**: `AVPlayer.defaultRate`를 맞춰 시스템 재생 단추나 PiP 창에서 다시 재생해도 고른 배속을 따릅니다.
+- 되살리지 않은 것: 앱이 그리는 조절 막대, 터치 음량 막대, "재생 문제 복구" 단추. 시스템 플레이어가 대신합니다.
+
+### 7.2 스트레스 시험에서 찾은 것
+- 저장을 시작한 바로 그 순간에 뷰어를 닫거나 공유를 누르면 저장이 시작되지 않고 결과도 오지 않았습니다.
+  `startSaveToPhotos()`가 항목을 잡고 `isSavingToPhotos`를 곧바로 켜도록 고쳤습니다.
+- Linux에서 컴파일하지 못하는 파일(`MediaStreamPlayer.swift` 등)은 쓰는 모듈의 `import`를 눈으로 확인합니다.
+  `PlaybackStartRetry`를 쓰면서 `import VaultCore`가 빠져 있었습니다.
+- 기다리는 시험 도우미는 제한 시간이 지난 뒤에도 조건을 한 번 더 봅니다. 시험 기기가 2초 넘게 멈추면 거짓 실패가 납니다
+  (빌드 3개를 함께 돌리는 동안 30번 중 2번).
+
+### 7.3 Linux에서 돌린 방법
+- 실제 `MediaViewModel*.swift`·`AppParallelRead.swift`와 사진 내보내기 함수에 AVKit·SwiftUI 대역만 붙여 한 패키지로 빌드했습니다.
+- 한 번에 저장·취소·닫기·공유를 섞은 3,000회, 작은 화면 전환 2,000회, PiP 설정 20,000회, 복사 취소 400회, 내보내기 취소 300회,
+  설정 해석 100,000회, 재시도 판정 200,000회를 돌리고 시드를 바꿔 되풀이했습니다. 실제 4MB 조각과 스레드 검사기로도 돌렸습니다.
+- 스레드 검사기는 WSL에서 `setarch $(uname -m) -R`로 주소 무작위화를 꺼야 시작합니다.
+- 확인한 것: 저장은 한 번에 하나만 돌고, 취소한 뒤 복호화한 파일이 남지 않고, 스트림을 다시 열지 않습니다.
+- **확인하지 못함**: SwiftUI·AVKit 화면(확인 창, 배너 위치, 자동 PiP)은 기기에서만 볼 수 있습니다.
+
+### 7.4 알려진 빈틈
+- 앱이 백그라운드에서 멈췄다 돌아온 뒤 스트림 주소를 다시 받지 않습니다(`LoopbackStreamServer.rebind()`를 부르는 곳이 없음).
+  모든 버전이 같습니다.
