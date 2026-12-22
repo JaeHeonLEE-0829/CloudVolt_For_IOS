@@ -336,7 +336,9 @@ final class TrashEngineTests: XCTestCase {
         XCTAssertEqual(result.failures.count, 1)
         XCTAssertTrue(service.deletedIDs.isEmpty)
     }
+}
 
+extension TrashEngineTests {
     func testRecentMarkers() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let item = VaultTrashItem(
@@ -352,9 +354,7 @@ final class TrashEngineTests: XCTestCase {
         XCTAssertTrue(marker.isRecent(now: now))
         XCTAssertFalse(marker.isRecent(now: now.addingTimeInterval(25 * 3_600)))
     }
-}
 
-extension TrashEngineTests {
     /// 상위 폴더를 확인하다 연결이 끊기면 "빈 휴지통"이나 "비웠어요"로 보이면 안 됩니다.
     func testConnectionFailureIsNotReportedAsEmptyTrash() async throws {
         let service = MockTrashService()

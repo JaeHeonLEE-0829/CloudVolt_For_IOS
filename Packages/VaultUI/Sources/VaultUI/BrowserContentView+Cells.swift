@@ -1,4 +1,4 @@
-// swiftlint:disable function_body_length opening_brace
+// swiftlint:disable function_body_length
 import SwiftUI
 import VaultCore
 
@@ -561,4 +561,4 @@ extension BrowserContentView {
     }
 }
 
-// swiftlint:enable function_body_length opening_brace
+// swiftlint:enable function_body_length
