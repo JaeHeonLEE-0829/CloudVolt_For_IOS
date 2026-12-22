@@ -1,6 +1,7 @@
 import AVFoundation
 import AVKit
 import SwiftUI
+import UIKit
 import VaultCore
 
 /// 스트리밍 URL로 만든 `AVPlayer`와 그것을 그리는 시스템 플레이어 화면을 하나씩만 가집니다.
@@ -53,8 +54,10 @@ final class MediaStreamPlayer {
         if let loadedController {
             return loadedController
         }
-        let delegate = PictureInPictureDelegate { [weak self] in self?.isPictureInPictureActive = $0 }
         let controller = AVPlayerViewController()
+        let delegate = PictureInPictureDelegate(controller: controller) { [weak self] in
+            self?.isPictureInPictureActive = $0
+        }
         controller.canStartPictureInPictureAutomaticallyFromInline = startsPictureInPictureAutomatically
         controller.delegate = delegate
         controller.player = player
@@ -391,29 +394,69 @@ private extension MediaStreamPlayer {
     }
 }
 
-/// PiP 창이 떴는지와 닫혔는지만 알려 줍니다. 나머지 동작은 시스템에 맡깁니다.
+/// PiP 창이 떴는지와 닫혔는지를 알리고, 앱을 나갈 때 저절로 뜬 창은 앱으로 돌아오면 닫아 원래 화면에서 잇습니다.
 @MainActor
 private final class PictureInPictureDelegate: NSObject, AVPlayerViewControllerDelegate {
+    private weak var controller: AVPlayerViewController?
     private let onChange: @MainActor (Bool) -> Void
+    private var isShowing = false
+    /// 앱을 나가면서 저절로 뜬 창인지 여부입니다. PiP 단추로 직접 띄운 창은 돌아와도 닫지 않습니다.
+    private var startedOnLeave = false
 
-    init(onChange: @escaping @MainActor (Bool) -> Void) {
+    init(controller: AVPlayerViewController, onChange: @escaping @MainActor (Bool) -> Void) {
+        self.controller = controller
         self.onChange = onChange
         super.init()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(appDidBecomeActive),
+            name: UIApplication.didBecomeActiveNotification,
+            object: nil
+        )
+    }
+
+    private func showingDidChange(_ isShowing: Bool) {
+        self.isShowing = isShowing
+        startedOnLeave = isShowing && UIApplication.shared.applicationState != .active
+        onChange(isShowing)
+    }
+
+    @objc private func appDidBecomeActive() {
+        Task {
+            // PiP 창의 복귀 단추로 돌아온 것이면 시스템이 스스로 닫을 시간을 줍니다.
+            try? await Task.sleep(for: .milliseconds(300))
+            guard startedOnLeave, UIApplication.shared.applicationState == .active,
+                  let controller, let player = controller.player
+            else {
+                return
+            }
+            startedOnLeave = false
+            let wasPlaying = player.rate != 0
+            // 시스템 플레이어 화면에는 PiP를 끝내는 함수가 없어, 창이 닫힐 때까지(최대 2초) 허용을 꺼 둡니다.
+            controller.allowsPictureInPicturePlayback = false
+            for _ in 0 ..< 20 where isShowing {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            controller.allowsPictureInPicturePlayback = true
+            if wasPlaying, player.rate == 0, controller.player === player {
+                player.play()
+            }
+        }
     }
 
     nonisolated func playerViewControllerWillStartPictureInPicture(_: AVPlayerViewController) {
-        MainActor.assumeIsolated { onChange(true) }
+        MainActor.assumeIsolated { showingDidChange(true) }
     }
 
     nonisolated func playerViewController(
         _: AVPlayerViewController,
         failedToStartPictureInPictureWithError _: any Error
     ) {
-        MainActor.assumeIsolated { onChange(false) }
+        MainActor.assumeIsolated { showingDidChange(false) }
     }
 
     nonisolated func playerViewControllerDidStopPictureInPicture(_: AVPlayerViewController) {
-        MainActor.assumeIsolated { onChange(false) }
+        MainActor.assumeIsolated { showingDidChange(false) }
     }
 }
 
