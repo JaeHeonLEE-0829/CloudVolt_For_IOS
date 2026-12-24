@@ -254,6 +254,9 @@ public final class ArchiveExtractViewModel {
         do {
             openedWithSavedPassword = try await vault.trySavedPasswords { try await unlock(item, $0) } != nil
             isUnlocked = openedWithSavedPassword
+            if isUnlocked {
+                try await reloadUnlockedEntries()
+            }
         } catch is ArchivePasswordVaultError {
             // 저장한 목록을 못 읽어도 직접 입력해서 풀 수 있습니다.
         }
@@ -264,6 +267,12 @@ public final class ArchiveExtractViewModel {
                 existingNames: (try? vault.list()) ?? []
             )
         }
+    }
+
+    /// 이름까지 잠긴 압축은 비밀번호를 안 뒤에야 진짜 목록을 읽을 수 있습니다.
+    private func reloadUnlockedEntries() async throws {
+        entries = try await actions.loadEntries(item, encoding) { _ in }
+        updatePlan()
     }
 
     /// 입력한 비밀번호를 확인합니다. 저장하지 못해도 푸는 일은 계속합니다.
@@ -292,8 +301,10 @@ public final class ArchiveExtractViewModel {
             extractTask = nil
         }
         do {
-            if needsPassword, try await !unlockWithInput() {
-                return
+            if needsPassword {
+                guard try await unlockWithInput() else { return }
+                try await reloadUnlockedEntries()
+                guard plan != nil else { return }
             }
             startedFileCount = try await actions.extract(request) { [weak self] update in
                 self?.progress = update

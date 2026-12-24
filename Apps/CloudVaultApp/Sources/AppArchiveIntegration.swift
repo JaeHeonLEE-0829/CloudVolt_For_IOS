@@ -1,6 +1,7 @@
 import Foundation
 import VaultAppleAdapters
 import VaultArchive
+import VaultArchiveNative
 import VaultCore
 import VaultMedia
 import VaultUI
@@ -32,7 +33,12 @@ extension AppServiceIntegration {
                 guard let self else { throw CancellationError() }
                 do {
                     let archive = try await session.open(item, provider: mediaProvider(), progress: progress)
-                    return try await Self.archiveEntries(of: archive, encoding: encoding).map(\.summary)
+                    switch archive.content {
+                    case let .builtIn(file):
+                        return try await Self.archiveEntries(of: file, encoding: encoding).map(\.summary)
+                    case let .sevenZip(file):
+                        return try await Self.sevenZipEntries(of: file, password: archive.sevenZipPassword)
+                    }
                 } catch {
                     throw Self.archiveUserError(for: error, action: "압축 파일 읽기")
                 }
@@ -58,7 +64,7 @@ extension AppServiceIntegration {
                         progress: progress
                     )
                     let count = try await Self.extractArchive(
-                        (archive, session.password(for: request.item)),
+                        archive,
                         request: request,
                         service: service,
                         box: box,
@@ -92,22 +98,37 @@ extension AppServiceIntegration {
         return try archive.entries(nameEncoding: choice)
     }
 
+    nonisolated static func sevenZipEntries(
+        of file: SevenZipFile,
+        password: String?
+    ) async throws -> [ArchiveEntrySummary] {
+        try file.entries(password: password)
+    }
+
     /// 사본을 모두 푼 뒤에만 보관함에 폴더를 만들고 큐에 넣습니다. 올릴 파일 수를 돌려줍니다.
     nonisolated static func extractArchive(
-        _ source: (archive: ArchiveFile, password: ArchivePassword?),
+        _ archive: ArchiveExtractSession.Opened,
         request: ArchiveExtractRequest,
         service: DriveVaultBrowserService,
         box: TransferEngineBox,
         progress: @escaping ArchiveExtractActions.ProgressHandler
     ) async throws -> Int {
         await progress(ArchiveExtractProgress(step: .extracting))
-        let (archive, password) = source
-        let entries = try await archiveEntries(of: archive, encoding: request.encoding)
+        let entries: [ArchiveFile.Entry]
+        let summaries: [ArchiveEntrySummary]
+        switch archive.content {
+        case let .builtIn(file):
+            entries = try await archiveEntries(of: file, encoding: request.encoding)
+            summaries = entries.map(\.summary)
+        case let .sevenZip(file):
+            entries = []
+            summaries = try await sevenZipEntries(of: file, password: archive.sevenZipPassword)
+        }
         let folderPath = VaultPath.parent(of: request.item.path)
         let destination = try await service.uploadDestination(path: folderPath)
         let plan = try ArchiveExtractPlanner.plan(
             archiveName: request.item.name,
-            entries: entries.map(\.summary),
+            entries: summaries,
             options: ArchiveExtractOptions(
                 wrapMode: request.wrapMode,
                 conflictPolicy: .keepBoth,
@@ -119,8 +140,14 @@ extension AppServiceIntegration {
             existingNames: destination.names
         )
         let staging = AppSharedStorage.uploadStagingDirectory
-        let files = try await archive.stage(entries, plan: plan, in: staging, password: password) { fraction in
-            await progress(ArchiveExtractProgress(step: .extracting, fraction: fraction))
+        let files: [String: StagedUploadFile]
+        switch archive.content {
+        case let .builtIn(file):
+            files = try await file.stage(entries, plan: plan, in: staging, password: archive.password) { fraction in
+                await progress(ArchiveExtractProgress(step: .extracting, fraction: fraction))
+            }
+        case let .sevenZip(file):
+            files = try file.stage(plan: plan, in: staging, password: archive.sevenZipPassword, progress: progress)
         }
         do {
             let paths = plan.folderPaths
@@ -152,13 +179,16 @@ extension AppServiceIntegration {
     /// 오류를 기록하고 화면에 보여 줄 문구로 바꿉니다. 문구에는 파일 이름이 들어갈 수
     /// 있어 로그에는 원래 오류의 영역과 코드만 남깁니다.
     nonisolated static func archiveUserError(for error: Error, action: String) -> Error {
-        if error is CancellationError || Task.isCancelled {
+        if error is CancellationError || Task.isCancelled || error as? NativeArchiveError == .cancelled {
             return CancellationError()
         }
         AppActivityLog.logFailure(category: .transfer, action: action, error: error)
         let nsError = error as NSError
         if nsError.domain == NSCocoaErrorDomain, nsError.code == CocoaError.Code.fileWriteOutOfSpace.rawValue {
             return ArchiveExtractUserError(message: "기기 저장 공간이 부족해서 압축을 풀 수 없어요.")
+        }
+        if let nativeError = error as? NativeArchiveError {
+            return ArchiveExtractUserError(message: SevenZipFile.message(for: nativeError))
         }
         guard let archiveError = error as? ArchiveError else {
             return error is LocalizedError
@@ -171,7 +201,7 @@ extension AppServiceIntegration {
     private nonisolated static func archiveMessage(for error: ArchiveError) -> String {
         switch error {
         case let .unsupportedFormat(format):
-            "\(format.displayName) 압축은 아직 풀 수 없어요. ZIP, TAR, GZ, BZ2 압축만 풀 수 있어요."
+            "\(format.displayName) 압축은 아직 풀 수 없어요. ZIP, 7Z, TAR, GZ, BZ2 압축만 풀 수 있어요."
         case .passwordRequired:
             "비밀번호가 필요한 압축 파일이에요. 화면을 닫고 다시 열어 비밀번호를 입력해 주세요."
         case .wrongPassword:
@@ -207,12 +237,18 @@ extension AppServiceIntegration {
 
 /// 미리보기와 풀기가 한 번 받은 압축 파일을 함께 쓰게 합니다.
 actor ArchiveExtractSession {
-    private struct Opened {
+    enum Content: Sendable {
+        case builtIn(ArchiveFile)
+        case sevenZip(SevenZipFile)
+    }
+
+    struct Opened: Sendable {
         var itemID: String
-        var archive: ArchiveFile
+        var content: Content
         /// 비밀번호를 여러 개 시도할 때 목록을 매번 다시 읽지 않게 둡니다.
         var entries: [ArchiveFile.Entry]?
         var password: ArchivePassword?
+        var sevenZipPassword: String?
     }
 
     private var opened: Opened?
@@ -221,14 +257,14 @@ actor ArchiveExtractSession {
         _ item: VaultBrowserItem,
         provider: any MediaDataProvider,
         progress: @escaping ArchiveExtractActions.ProgressHandler
-    ) async throws -> ArchiveFile {
+    ) async throws -> Opened {
         if let opened, opened.itemID == item.id {
-            return opened.archive
+            return opened
         }
         close()
         // 못 푸는 형식은 받기 전에 알립니다.
         let format = ArchiveFormatDetector.detectByExtension(fileName: item.name)
-        guard format == .unknown || format.isSupportedByBuiltInEngine else {
+        guard format == .unknown || format == .sevenZip || format.isSupportedByBuiltInEngine else {
             throw ArchiveError.unsupportedFormat(format)
         }
         let directory = AppServiceIntegration.archiveRootDirectory()
@@ -244,14 +280,23 @@ actor ArchiveExtractSession {
                 ArchiveExtractLimits.expandedByteCount,
                 max(0, available - ArchiveExtractLimits.freeSpaceMarginByteCount)
             )
-            let archive = try ArchiveFile(
-                fileURL: fileURL,
-                fileName: item.name,
-                workDirectory: directory,
-                maxExpandedBytes: Int(maxExpandedBytes)
-            )
+            let content: Content
+            do {
+                content = try .builtIn(ArchiveFile(
+                    fileURL: fileURL,
+                    fileName: item.name,
+                    workDirectory: directory,
+                    maxExpandedBytes: Int(maxExpandedBytes)
+                ))
+            } catch ArchiveError.unsupportedFormat(.sevenZip) {
+                content = .sevenZip(SevenZipFile(
+                    fileURL: fileURL,
+                    outputDirectory: directory.appendingPathComponent("extracted", isDirectory: true)
+                ))
+            }
             try Task.checkCancellation()
-            opened = Opened(itemID: item.id, archive: archive)
+            let archive = Opened(itemID: item.id, content: content)
+            opened = archive
             return archive
         } catch {
             try? FileManager.default.removeItem(at: directory)
@@ -265,18 +310,21 @@ actor ArchiveExtractSession {
         password: String,
         provider: any MediaDataProvider
     ) async throws -> Bool {
-        let archive = try await open(item, provider: provider) { _ in }
-        let entries = try opened?.entries ?? archive.entries(nameEncoding: .auto)
-        opened?.entries = entries
-        guard let confirmed = try archive.unlock(entries, password: password) else {
-            return false
+        switch try await open(item, provider: provider, progress: { _ in }).content {
+        case let .builtIn(archive):
+            let entries = try opened?.entries ?? archive.entries(nameEncoding: .auto)
+            opened?.entries = entries
+            guard let confirmed = try archive.unlock(entries, password: password) else {
+                return false
+            }
+            opened?.password = confirmed
+        case let .sevenZip(archive):
+            guard try archive.unlock(password: password) else {
+                return false
+            }
+            opened?.sevenZipPassword = password
         }
-        opened?.password = confirmed
         return true
-    }
-
-    func password(for item: VaultBrowserItem) -> ArchivePassword? {
-        opened?.itemID == item.id ? opened?.password : nil
     }
 
     func close() {

@@ -34,6 +34,9 @@ packages:
     path: Packages/VaultMedia
   VaultArchive:
     path: Packages/VaultArchive
+  # 7z 엔진입니다. 메인 앱에만 링크합니다.
+  VaultArchiveNative:
+    path: Packages/VaultArchiveNative
   VaultUI:
     path: Packages/VaultUI
 targets:
@@ -127,6 +130,8 @@ targets:
         product: VaultMedia
       - package: VaultArchive
         product: VaultArchive
+      - package: VaultArchiveNative
+        product: VaultArchiveNative
       - package: VaultUI
         product: VaultUI
       # LGPL이라 동적 프레임워크로 메인 앱에만 넣습니다. 익스텐션에는 넣지 마세요.

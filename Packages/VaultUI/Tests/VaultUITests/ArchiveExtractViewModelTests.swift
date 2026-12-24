@@ -187,4 +187,39 @@ final class ArchiveExtractViewModelTests: XCTestCase {
         XCTAssertEqual(failing.errorMessage, "실패 안내")
         XCTAssertNil(failing.startedFileCount)
     }
+
+    func testNamesLockedArchiveIsReadAgainAfterThePassword() async {
+        let gate = Recorder()
+        let real = entries
+        let viewModel = ArchiveExtractViewModel(
+            item: VaultBrowserItem(id: "a", name: "여행.7z", isDirectory: false, size: 1_000, path: "/여행.7z"),
+            actions: ArchiveExtractActions(
+                maxExpandedBytes: 1_000,
+                loadEntries: { _, _, _ in
+                    await gate.attempts.contains("맞음")
+                        ? real
+                        : [ArchiveEntrySummary(path: "잠김", uncompressedSize: 1, isEncrypted: true)]
+                },
+                passwordVault: ArchivePasswordVault(store: SecretStore()),
+                unlock: { _, password in
+                    await gate.record(attempt: password)
+                    return password == "맞음"
+                },
+                extract: { _, _ in 2 },
+                close: {}
+            )
+        )
+        await viewModel.loadEntries()
+        XCTAssertTrue(viewModel.needsPassword)
+        viewModel.password = "틀림"
+        viewModel.start()
+        await viewModel.waitUntilFinished()
+        XCTAssertNil(viewModel.startedFileCount)
+        XCTAssertTrue(viewModel.needsPassword)
+        viewModel.password = "맞음"
+        viewModel.start()
+        await viewModel.waitUntilFinished()
+        XCTAssertEqual(viewModel.entries, real)
+        XCTAssertEqual(viewModel.startedFileCount, 2)
+    }
 }
