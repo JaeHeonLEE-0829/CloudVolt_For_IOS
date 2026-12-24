@@ -46,14 +46,21 @@ enum ShareFolderCatalog {
     // MARK: - 마지막·최근 폴더
 
     static func lastUploadFolderPath() -> String {
-        normalizedFolderPath(sharedDefaults?.string(forKey: lastFolderDefaultsKey))
+        let path = normalizedFolderPath(sharedDefaults?.string(forKey: lastFolderDefaultsKey))
+        return hiddenItems.containsFolder(path) ? "/" : path
+    }
+
+    /// 앱에서 숨긴 폴더는 고르는 화면에도 보이지 않게 합니다.
+    private static var hiddenItems: PublishedHiddenItems {
+        PublishedHiddenItems.load(from: AppGroup.containerURL)
     }
 
     static func recentFolderPaths() -> [String] {
         let stored = sharedDefaults?.stringArray(forKey: recentFoldersDefaultsKey) ?? []
+        let hidden = hiddenItems
         var seen: Set<String> = []
         return stored.map(normalizedFolderPath).filter { path in
-            path != "/" && seen.insert(path).inserted
+            path != "/" && !hidden.containsFolder(path) && seen.insert(path).inserted
         }
     }
 
@@ -89,9 +96,10 @@ enum ShareFolderCatalog {
         else {
             return []
         }
+        let hidden = hiddenItems
         var seen: Set<String> = []
         return snapshot.folders.map(normalizedFolderPath)
-            .filter { $0 != "/" && seen.insert($0).inserted }
+            .filter { $0 != "/" && !hidden.containsFolder($0) && seen.insert($0).inserted }
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 

@@ -246,6 +246,12 @@ struct CloudVaultRootView: View {
                 extensionIntegration.publishFolderSnapshot(folderPaths)
             }
         }
+        .onChange(of: browserViewModel.hiddenItems, initial: true) { _, items in
+            extensionIntegration.publishHiddenItems(PublishedHiddenItems(
+                ids: Set(items.keys),
+                folderPaths: items.values.filter(\.isDirectory).map(\.path)
+            ))
+        }
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
             case .background, .inactive:

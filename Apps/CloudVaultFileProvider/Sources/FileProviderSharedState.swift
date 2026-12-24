@@ -288,7 +288,8 @@ enum FileProviderProviderFactory {
                 tokenProvider: tokenProvider
             ),
             crypt: VaultCrypt(password: password, password2: password2),
-            vaultFolderName: vaultFolderName
+            vaultFolderName: vaultFolderName,
+            hiddenIDs: { PublishedHiddenItems.load(from: AppGroup.containerURL).ids }
         )
         cache.store(provider: provider, fingerprint: fingerprint)
         return provider

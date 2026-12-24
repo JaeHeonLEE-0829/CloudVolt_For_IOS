@@ -172,6 +172,14 @@ final class AppExtensionIntegration {
         )
     }
 
+    /// 숨긴 항목을 익스텐션에 알립니다. 파일 앱에는 숨긴 것을 거두고 다시 드러난 것을 읽게 합니다.
+    func publishHiddenItems(_ items: PublishedHiddenItems) {
+        let previous = PublishedHiddenItems.load(from: AppGroup.containerURL)
+        writeSharedState(items, fileName: PublishedHiddenItems.fileName)
+        guard items.ids != previous.ids else { return }
+        FilesAppSignal.send(reimports: !previous.ids.isSubset(of: items.ids))
+    }
+
     private static func normalizedFolderPath(_ rawValue: String) -> String {
         let trimmed = rawValue
             .trimmingCharacters(in: .whitespacesAndNewlines)

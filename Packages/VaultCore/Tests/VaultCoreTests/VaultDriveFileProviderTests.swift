@@ -325,6 +325,62 @@ final class VaultDriveFileProviderTests: XCTestCase {
         XCTAssertFalse(changes.hasMore)
     }
 
+    func testHiddenItemsAreNotThereButStillCollide() async throws {
+        try addFolder("secret", name: "비밀", parent: "vault")
+        try addFolder("inner", name: "안쪽", parent: "secret")
+        let provider = VaultDriveFileProvider(
+            drive: DriveClient(tokenProvider: StubTokenProvider(), transport: drive),
+            crypt: Self.crypt,
+            vaultFolderName: "vault",
+            hiddenIDs: { ["secret"] }
+        )
+        let visible = try await provider.children(of: nil).map(\.id)
+        XCTAssertEqual(visible, ["folder"])
+        do {
+            _ = try await provider.item(id: "secret")
+            XCTFail("숨긴 항목은 없는 항목이어야 합니다")
+        } catch { XCTAssertEqual(error as? DriveError, .notFound) }
+        do {
+            _ = try await provider.children(of: "secret")
+            XCTFail("숨긴 폴더는 열리지 않아야 합니다")
+        } catch { XCTAssertEqual(error as? DriveError, .notFound) }
+        // 같은 이름으로 만들면 숨긴 폴더와 겹친다고 알립니다.
+        do {
+            _ = try await provider.create(VaultFileProviderNewItem(name: "비밀", parentID: nil, isDirectory: true)) { _ in }
+            XCTFail("이름 충돌이어야 합니다")
+        } catch let VaultFileProviderError.nameCollision(existing) {
+            XCTAssertEqual(existing.id, "secret")
+        }
+        // 공유 화면에서 전에 고른 경로로 올리는 것은 그대로 됩니다.
+        let target = try await provider.folderID(path: "비밀/안쪽")
+        XCTAssertEqual(target, "inner")
+
+        let changed = try [
+            remote("secret", name: "비밀", parent: "vault"),
+            remote("deep", name: "d.txt", parent: "inner"),
+            remote("a", name: "a.txt", parent: "folder"),
+        ].map { DriveChange(fileId: $0.id, file: $0) }
+        let body = DriveChangesResponse(changes: changed, newStartPageToken: "next")
+        drive.changesBody = try String(bytes: JSONEncoder().encode(body), encoding: .utf8) ?? ""
+        let changes = try await provider.changes(after: "1")
+        XCTAssertEqual(changes.updated.map(\.id), ["a"])
+        XCTAssertEqual(changes.deletedIDs, ["secret", "deep"])
+    }
+
+    func testPublishedHiddenItemsRoundTrip() throws {
+        XCTAssertEqual(PublishedHiddenItems.load(from: directory), PublishedHiddenItems())
+        let items = PublishedHiddenItems(ids: ["x"], folderPaths: ["/사진/비밀".decomposedStringWithCanonicalMapping])
+        let state = directory.appendingPathComponent("SharedState")
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        try JSONEncoder().encode(items).write(to: state.appendingPathComponent(PublishedHiddenItems.fileName))
+        let loaded = PublishedHiddenItems.load(from: directory)
+        XCTAssertEqual(loaded, items)
+        XCTAssertTrue(loaded.containsFolder("/사진/비밀"))
+        XCTAssertTrue(loaded.containsFolder("/사진/비밀/2026"))
+        XCTAssertFalse(loaded.containsFolder("/사진/비밀2"))
+        XCTAssertFalse(loaded.containsFolder("/사진"))
+    }
+
     func testOldChangesTokenAsksForFullListing() async {
         do {
             _ = try await provider.changes(after: "old")

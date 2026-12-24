@@ -315,7 +315,7 @@ private struct IntegrityFolderPickerView: View {
 
     private func folders(in path: String) -> [VaultBrowserItem] {
         viewModel.children(of: path)
-            .filter(\.isDirectory)
+            .filter { $0.isDirectory && !viewModel.isHidden($0) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 

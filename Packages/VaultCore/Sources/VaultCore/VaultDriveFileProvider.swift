@@ -13,17 +13,34 @@ public actor VaultDriveFileProvider: VaultFileProviding {
     private let drive: DriveClient
     private let crypt: VaultCrypt
     private let vaultFolderName: String
+    /// 이 기기에서 숨긴 항목의 ID입니다. 숨긴 것과 그 안의 것은 없는 항목으로 다룹니다.
+    private let hiddenIDs: @Sendable () -> Set<String>
     private var cachedRootFolderID: String?
 
-    public init(drive: DriveClient, crypt: VaultCrypt, vaultFolderName: String) {
+    public init(
+        drive: DriveClient,
+        crypt: VaultCrypt,
+        vaultFolderName: String,
+        hiddenIDs: @escaping @Sendable () -> Set<String> = { [] }
+    ) {
         self.drive = drive
         self.crypt = crypt
         self.vaultFolderName = vaultFolderName
+        self.hiddenIDs = hiddenIDs
     }
 
     // MARK: - 열거·조회
 
     public func children(of parentID: String?) async throws -> [VaultFileProviderItemModel] {
+        let hidden = hiddenIDs()
+        if let parentID, hidden.contains(parentID) {
+            throw DriveError.notFound
+        }
+        return try await allChildren(of: parentID).filter { !hidden.contains($0.id) }
+    }
+
+    /// 숨긴 항목도 넣은 목록입니다. 이름이 겹치는지 볼 때 씁니다.
+    private func allChildren(of parentID: String?) async throws -> [VaultFileProviderItemModel] {
         let parentDriveID = try await driveFolderID(forParentID: parentID)
         let files = try await drive.listAllFiles(
             options: DriveListOptions(parentID: parentDriveID, trashed: false)
@@ -48,6 +65,9 @@ public actor VaultDriveFileProvider: VaultFileProviding {
                 isDirectory: true,
                 size: 0
             )
+        }
+        guard !hiddenIDs().contains(id) else {
+            throw DriveError.notFound
         }
         let file = try await drive.fileMetadata(id: id)
         guard !file.trashed else {
@@ -274,7 +294,7 @@ public extension VaultDriveFileProvider {
         except id: String? = nil
     ) async throws -> VaultFileProviderItemModel? {
         let key = VaultNameValidator.nameKey(name)
-        return try await children(of: parentID).first {
+        return try await allChildren(of: parentID).first {
             $0.id != id && VaultNameValidator.nameKey($0.name) == key
         }
     }
@@ -388,7 +408,7 @@ public extension VaultDriveFileProvider {
             }
             // 암호화한 이름으로는 대소문자만 다른 폴더를 찾지 못하므로 목록에서 비교합니다.
             let key = VaultNameValidator.nameKey(segment)
-            guard let folder = try await children(of: current).first(where: {
+            guard let folder = try await allChildren(of: current).first(where: {
                 $0.isDirectory && VaultNameValidator.nameKey($0.name) == key
             }) else {
                 return nil
@@ -437,9 +457,12 @@ public extension VaultDriveFileProvider {
         }
         let rootID = try await rootFolderID()
         var parentIDs: [String: String] = [:]
+        let hidden = hiddenIDs()
         var result = VaultFileProviderChanges(nextToken: nextToken, hasMore: response.nextPageToken != nil)
+        // 숨기기는 Drive의 변경 목록에 없으므로 매번 함께 알립니다. 이미 없는 항목이면 시스템이 무시합니다.
+        result.deletedIDs = hidden.sorted()
         for change in response.changes {
-            guard let id = change.fileId ?? change.file?.id, id != rootID else {
+            guard let id = change.fileId ?? change.file?.id, id != rootID, !hidden.contains(id) else {
                 continue
             }
             // 변경 목록은 Drive 전체의 것이라 보관함 밖의 항목은 없는 것으로 알립니다.
@@ -447,7 +470,7 @@ public extension VaultDriveFileProvider {
                   let parentID = file.parents?.first,
                   let item = try? model(for: file, parentID: parentID == rootID ? nil : parentID),
                   !LiteCopyName.isCompanionName(item.name),
-                  try await isInVault(folderID: parentID, rootID: rootID, parentIDs: &parentIDs)
+                  try await isInVault(folderID: parentID, rootID: rootID, hidden: hidden, parentIDs: &parentIDs)
             else {
                 result.deletedIDs.append(id)
                 continue
@@ -457,14 +480,18 @@ public extension VaultDriveFileProvider {
         return result
     }
 
-    /// 폴더가 보관함 폴더 아래에 있는지 위로 따라가며 봅니다. 찾은 상위 폴더는 `parentIDs`에 기억합니다.
+    /// 폴더가 보관함 폴더 아래에 있고 숨긴 폴더 안이 아닌지 위로 따라가며 봅니다. 찾은 상위 폴더는 `parentIDs`에 기억합니다.
     private func isInVault(
         folderID: String,
         rootID: String,
+        hidden: Set<String>,
         parentIDs: inout [String: String]
     ) async throws -> Bool {
         var current = folderID
         while current != rootID {
+            guard !hidden.contains(current) else {
+                return false
+            }
             if parentIDs[current] == nil {
                 parentIDs[current] = try await parentFolderID(of: current) ?? ""
             }
