@@ -76,6 +76,11 @@ public struct SafetyActions: Sendable {
     /// 최신 릴리즈와 비교한 새 버전 안내 문구를 돌려줍니다(이슈 #6).
     /// 실패해도 오류를 던지지 않고 안내 문구로 알립니다.
     public var loadUpdateStatus: @Sendable () async -> String
+    /// 설치할 수 있는 버전을 새것부터 불러옵니다. 시험판은 설정에서 켰을 때만 넣습니다.
+    public var loadReleases: @Sendable () async throws -> [AppRelease]
+    /// 지금 상태를 백업한 뒤 SideStore에 설치를 맡깁니다. 백업하지 못하면 오류를 던집니다.
+    /// SideStore를 열 수 없으면 릴리스 페이지를 열고 `false`를 돌려줍니다.
+    public var installRelease: @Sendable (_ release: AppRelease) async throws -> Bool
 
     public init(
         loadSnapshots: @escaping @Sendable () async throws -> [SafetySnapshot] = { [] },
@@ -107,7 +112,9 @@ public struct SafetyActions: Sendable {
         clearActivityLog: @escaping @Sendable () async -> Void = {},
         loadUpdateStatus: @escaping @Sendable () async -> String = {
             "새 버전을 확인하지 못했어요."
-        }
+        },
+        loadReleases: @escaping @Sendable () async throws -> [AppRelease] = { [] },
+        installRelease: @escaping @Sendable (AppRelease) async throws -> Bool = { _ in true }
     ) {
         self.loadSnapshots = loadSnapshots
         self.createSnapshot = createSnapshot
@@ -125,6 +132,8 @@ public struct SafetyActions: Sendable {
         self.saveSubscriptionExpiryDate = saveSubscriptionExpiryDate
         self.clearActivityLog = clearActivityLog
         self.loadUpdateStatus = loadUpdateStatus
+        self.loadReleases = loadReleases
+        self.installRelease = installRelease
     }
 
     /// 목 액션입니다. 실제 파일·계정에 닿지 않고 예시 데이터만 돌려줍니다.
@@ -286,6 +295,8 @@ public struct SafetySettings: Equatable, Sendable {
     public var fontSize: SafetyFontSize
     /// 알림 자동 닫힘 시간(초)입니다. 5/10/20/30 중 하나를 씁니다.
     public var noteAutoHideSeconds: Int
+    /// 커밋마다 나오는 시험판도 업데이트로 받을지 여부입니다.
+    public var receivesTestReleases: Bool
 
     /// 알림 자동 닫힘으로 고를 수 있는 값(초)입니다.
     public static let noteAutoHideOptions = [5, 10, 20, 30]
@@ -295,7 +306,8 @@ public struct SafetySettings: Equatable, Sendable {
         autoLockInterval: AutoLockInterval = .immediate,
         theme: SafetyTheme = .system,
         fontSize: SafetyFontSize = .normal,
-        noteAutoHideSeconds: Int = 10
+        noteAutoHideSeconds: Int = 10,
+        receivesTestReleases: Bool = false
     ) {
         self.isBiometricLockEnabled = isBiometricLockEnabled
         self.autoLockInterval = autoLockInterval
@@ -304,6 +316,7 @@ public struct SafetySettings: Equatable, Sendable {
         self.noteAutoHideSeconds = Self.noteAutoHideOptions.contains(noteAutoHideSeconds)
             ? noteAutoHideSeconds
             : 10
+        self.receivesTestReleases = receivesTestReleases
     }
 }
 
@@ -376,6 +389,13 @@ public final class SafetyViewModel {
     /// 새 버전 확인 결과 안내 문구입니다. 확인 전에는 `nil`입니다.
     public private(set) var updateStatusText: String?
     public private(set) var isCheckingForUpdate = false
+    /// 버전 고르기 화면의 목록입니다. 새것이 먼저입니다.
+    public private(set) var releases: [AppRelease] = []
+    /// 목록이 비었거나 불러오지 못한 까닭입니다.
+    public private(set) var releaseListMessage: String?
+    public private(set) var isInstallingRelease = false
+    /// SideStore로 넘기지 못한 까닭입니다.
+    public private(set) var releaseInstallMessage: String?
 
     @ObservationIgnored
     private let actions: SafetyActions
@@ -609,6 +629,47 @@ public final class SafetyViewModel {
     }
 }
 
+/// 버전 고르기입니다.
+@MainActor
+public extension SafetyViewModel {
+    /// 지금 쓰는 앱의 버전과 빌드 번호입니다.
+    var currentRelease: AppReleaseNumber? {
+        AppBuildInfo(infoDictionary: Bundle.main.infoDictionary).releaseNumber
+    }
+
+    func loadReleases() async {
+        releaseListMessage = nil
+        do {
+            releases = try await actions.loadReleases()
+            if releases.isEmpty {
+                releaseListMessage = "설치할 수 있는 버전이 없어요."
+            }
+        } catch {
+            // 화면을 떠나 취소된 것은 알리지 않습니다.
+            guard !Task.isCancelled else { return }
+            releaseListMessage = Self.koreanMessage(for: error, fallback: "버전 목록을 불러오지 못했어요.")
+        }
+    }
+
+    func installRelease(_ release: AppRelease) async {
+        guard !isInstallingRelease else { return }
+        isInstallingRelease = true
+        defer { isInstallingRelease = false }
+        do {
+            if try await !actions.installRelease(release) {
+                releaseInstallMessage = "SideStore를 열 수 없어서 릴리스 페이지를 열었어요. SideStore가 설치되어 있는지 확인해 주세요."
+            }
+        } catch {
+            releaseInstallMessage = "지금 상태를 백업하지 못해서 설치를 시작하지 않았어요. "
+                + Self.koreanMessage(for: error, fallback: "잠시 뒤 다시 시도해 주세요.")
+        }
+    }
+
+    func dismissReleaseInstallMessage() {
+        releaseInstallMessage = nil
+    }
+}
+
 /// 설정 바꾸기와 안내 닫기입니다.
 @MainActor
 public extension SafetyViewModel {
@@ -641,6 +702,14 @@ public extension SafetyViewModel {
         newSettings.noteAutoHideSeconds = SafetySettings.noteAutoHideOptions.contains(seconds)
             ? seconds
             : settings.noteAutoHideSeconds
+        await updateSettings(newSettings)
+    }
+
+    func setReceivesTestReleases(_ isEnabled: Bool) async {
+        updateStatusText = nil
+        releases = []
+        var newSettings = settings
+        newSettings.receivesTestReleases = isEnabled
         await updateSettings(newSettings)
     }
 

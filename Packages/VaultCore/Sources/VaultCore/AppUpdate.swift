@@ -1,3 +1,4 @@
+// swiftlint:disable opening_brace
 import Foundation
 
 /// 앱 버전 비교용 값입니다(이슈 #6).
@@ -58,55 +59,144 @@ public struct AppVersion: Sendable, Equatable, Comparable, CustomStringConvertib
     }
 }
 
-/// GitHub 릴리즈에서 읽은 최신 버전 정보입니다.
-public struct LatestReleaseInfo: Sendable, Equatable {
-    public var version: AppVersion
-    public var tagName: String
-    public var htmlURL: String?
-    public var publishedAt: Date?
+/// 설치 파일 하나의 번호입니다. 버전이 같으면 빌드 번호로 새것을 가립니다.
+public struct AppReleaseNumber: Sendable, Equatable, Comparable, CustomStringConvertible {
+    /// 여기까지만 되돌릴 수 있습니다. 더 낮으면 숨긴 파일이 다시 보입니다.
+    public static let oldestInstallable = AppVersion(components: [1, 0, 26])
 
-    public init(
-        version: AppVersion,
-        tagName: String,
-        htmlURL: String? = nil,
-        publishedAt: Date? = nil
-    ) {
+    public var version: AppVersion
+    /// 모르면 0입니다. 번호를 아는 같은 버전보다 낮게 봅니다.
+    public var build: Int
+
+    public init(version: AppVersion, build: Int = 0) {
         self.version = version
-        self.tagName = tagName
-        self.htmlURL = htmlURL
-        self.publishedAt = publishedAt
+        self.build = build
     }
 
-    /// GitHub `GET /repos/{owner}/{repo}/releases/latest` 응답을 해석합니다.
-    ///
-    /// 계정 정보 없이 공개 릴리즈만 읽는 것을 전제합니다.
-    /// 태그를 버전으로 해석할 수 없으면 `nil`입니다.
-    public static func parseGitHubReleaseJSON(_ data: Data) -> LatestReleaseInfo? {
-        guard let payload = try? JSONDecoder().decode(
-                  GitHubReleasePayload.self,
-                  from: data
-              ),
-              let version = AppVersion(parsing: payload.tagName)
-        else {
+    /// 정식 `v1.0.31`과 시험판 `test-1.0.31-b130`만 받습니다.
+    public init?(tag: String) {
+        if let match = tag.wholeMatch(of: /v([0-9]+(?:\.[0-9]+){1,2})/),
+           let version = AppVersion(parsing: String(match.1))
+        {
+            self.init(version: version)
+        } else if let match = tag.wholeMatch(of: /test-([0-9]+(?:\.[0-9]+){1,2})-b([0-9]+)/),
+                  let version = AppVersion(parsing: String(match.1)),
+                  let build = Int(match.2)
+        {
+            self.init(version: version, build: build)
+        } else {
             return nil
         }
-        var publishedAt: Date?
-        if let text = payload.publishedAt {
-            publishedAt = ISO8601DateFormatter().date(from: text)
-        }
-        return LatestReleaseInfo(
-            version: version,
-            tagName: payload.tagName,
-            htmlURL: payload.htmlURL,
-            publishedAt: publishedAt
-        )
+    }
+
+    public var description: String {
+        build > 0 ? "\(version) (빌드 \(build))" : "\(version)"
+    }
+
+    public static func < (lhs: AppReleaseNumber, rhs: AppReleaseNumber) -> Bool {
+        lhs.version == rhs.version ? lhs.build < rhs.build : lhs.version < rhs.version
+    }
+
+    /// 지금 버전에서 이 번호로 내려갈 때 알릴 문구입니다. 내려가는 것이 아니면 `nil`입니다.
+    public func downgradeWarning(from current: AppReleaseNumber) -> String? {
+        guard self < current else { return nil }
+        // 파일 앱과 공유 화면은 1.0.31부터 숨긴 폴더를 가립니다.
+        let firstHidingEverywhere = AppVersion(components: [1, 0, 31])
+        return version < firstHidingEverywhere
+            ? "옛 버전에는 그 뒤에 생긴 기능이 없어요. 숨긴 폴더가 파일 앱과 공유 화면에 다시 보여요."
+            : "옛 버전에는 그 뒤에 생긴 기능이 없어요."
     }
 }
 
-/// 새 버전 확인 결과입니다. 앱이 직접 내려받아 설치하지는 않습니다.
+/// GitHub에 올라온 설치할 수 있는 버전 하나입니다.
+public struct AppRelease: Sendable, Equatable, Identifiable {
+    private static let repositoryAddress = "https://github.com/JaeHeonLEE-0829/CloudVolt_For_IOS"
+
+    public var tagName: String
+    public var number: AppReleaseNumber
+    /// 커밋마다 나오는 시험판인지 여부입니다.
+    public var isTest: Bool
+    public var publishedAt: Date?
+    /// 릴리스 본문입니다.
+    public var notes: String
+    public var ipaURL: URL
+    public var ipaBytes: Int64
+    public var pageURL: URL
+
+    public var id: String {
+        tagName
+    }
+
+    /// 예: "1.0.31", "1.0.31 시험판 (빌드 130)"
+    public var title: String {
+        isTest ? "\(number.version) 시험판 (빌드 \(number.build))" : "\(number.version)"
+    }
+
+    /// SideStore에 이 버전의 설치를 맡기는 주소입니다.
+    public var sideStoreURL: URL? {
+        Self.sideStoreInstallURL(downloadAddress: ipaURL.absoluteString)
+    }
+
+    /// 내려받을 주소의 `&`, `?`, `%`, 한글이 바깥 주소와 섞이지 않게 모두 인코딩합니다.
+    public static func sideStoreInstallURL(downloadAddress: String) -> URL? {
+        let unreserved = CharacterSet(
+            charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+        )
+        return downloadAddress.addingPercentEncoding(withAllowedCharacters: unreserved)
+            .flatMap { URL(string: "sidestore://install?url=\($0)") }
+    }
+
+    /// GitHub `GET /repos/{owner}/{repo}/releases` 응답에서 설치할 수 있는 버전을 새것부터 돌려줍니다.
+    ///
+    /// 초안, 모르는 태그, 이 저장소의 .ipa가 없는 것, 되돌릴 수 없는 옛 버전은 뺍니다.
+    /// 응답을 해석할 수 없으면 `nil`입니다.
+    public static func parseGitHubReleases(_ data: Data, includesTestReleases: Bool) -> [AppRelease]? {
+        guard let payloads = try? JSONDecoder().decode([GitHubReleasePayload].self, from: data) else {
+            return nil
+        }
+        return payloads.compactMap(AppRelease.init(payload:))
+            .filter { $0.number.version >= AppReleaseNumber.oldestInstallable }
+            .filter { includesTestReleases || !$0.isTest }
+            .sorted { $0.number > $1.number }
+    }
+
+    private init?(payload: GitHubReleasePayload) {
+        let tag = payload.tagName
+        let isTest = tag.hasPrefix("test-")
+        guard !payload.draft, payload.prerelease == isTest,
+              var number = AppReleaseNumber(tag: tag),
+              let pageURL = URL(string: "\(Self.repositoryAddress)/releases/tag/\(tag)"),
+              let asset = payload.assets.first(where: { asset in
+                  asset.name.hasSuffix(".ipa") && !asset.name.contains("/")
+                      && asset.address == "\(Self.repositoryAddress)/releases/download/\(tag)/\(asset.name)"
+              }),
+              let ipaURL = URL(string: asset.address)
+        else {
+            return nil
+        }
+        let notes = (payload.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        // 정식 태그에는 빌드 번호가 없어 본문 첫 줄 "CloudVault 1.0.31 (127), …"에서 읽습니다.
+        if !isTest,
+           let match = notes.prefix(while: { !$0.isNewline }).firstMatch(of: /\(([0-9]+)\)/),
+           let build = Int(match.1)
+        {
+            number.build = build
+        }
+        tagName = tag
+        self.number = number
+        self.isTest = isTest
+        publishedAt = payload.publishedAt.flatMap { ISO8601DateFormatter().date(from: $0) }
+        self.notes = notes
+        self.ipaURL = ipaURL
+        ipaBytes = asset.size
+        self.pageURL = pageURL
+    }
+}
+
+/// 새 버전 확인 결과입니다. 설치는 SideStore가 합니다.
 public enum UpdateAvailability: Sendable, Equatable {
     case upToDate
-    case updateAvailable(LatestReleaseInfo)
+    case updateAvailable(AppReleaseNumber)
     case unknown
 }
 
@@ -130,11 +220,11 @@ public struct UpdateCheckPolicy: Sendable {
 
     /// 현재 버전과 최신 릴리즈를 비교합니다.
     public func evaluate(
-        currentVersion: AppVersion?,
-        latest: LatestReleaseInfo?
+        current: AppReleaseNumber?,
+        latest: AppReleaseNumber?
     ) -> UpdateAvailability {
-        guard let currentVersion, let latest else { return .unknown }
-        return latest.version > currentVersion
+        guard let current, let latest else { return .unknown }
+        return latest > current
             ? .updateAvailable(latest)
             : .upToDate
     }
@@ -143,13 +233,28 @@ public struct UpdateCheckPolicy: Sendable {
 /// GitHub 릴리즈 응답 해석용 내부 모델입니다.
 private struct GitHubReleasePayload: Decodable {
     var tagName: String
-    var htmlURL: String?
+    var draft: Bool
+    var prerelease: Bool
     var publishedAt: String?
+    var body: String?
+    var assets: [GitHubAssetPayload]
 
     enum CodingKeys: String, CodingKey {
         case tagName = "tag_name"
-        case htmlURL = "html_url"
+        case draft, prerelease, body, assets
         case publishedAt = "published_at"
+    }
+}
+
+/// 릴리즈에 붙은 파일 하나입니다.
+private struct GitHubAssetPayload: Decodable {
+    var name: String
+    var size: Int64
+    var address: String
+
+    enum CodingKeys: String, CodingKey {
+        case name, size
+        case address = "browser_download_url"
     }
 }
 
@@ -184,6 +289,11 @@ public struct AppBuildInfo: Equatable, Sendable {
         )
     }
 
+    /// 새 버전과 비교할 번호입니다. 버전을 모르면 `nil`입니다.
+    public var releaseNumber: AppReleaseNumber? {
+        AppVersion(parsing: version).map { AppReleaseNumber(version: $0, build: Int(build) ?? 0) }
+    }
+
     /// 예: "0.2.5 (빌드 8, 커밋 1a2b3c4)"
     public var displayText: String {
         if let commit {
@@ -192,3 +302,5 @@ public struct AppBuildInfo: Equatable, Sendable {
         return "\(version) (빌드 \(build))"
     }
 }
+
+// swiftlint:enable opening_brace

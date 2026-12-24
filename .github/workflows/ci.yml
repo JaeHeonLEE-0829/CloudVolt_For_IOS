@@ -37,6 +37,9 @@ jobs:
           chmod +x scripts/verify-env.sh
           ./scripts/verify-env.sh --ci
 
+      - name: Test the trial build script
+        run: python3 -m unittest discover -s scripts
+
       - name: Validate project.yml syntax (if present)
         run: |
           if [ -f "project.yml" ]; then
@@ -48,7 +51,9 @@ jobs:
 
   macos-ios-verify:
     name: macOS iOS/iPadOS Build & Guardrails
-    # PR 없이 main에 바로 올리므로 푸시에서도 돌립니다. 건너뛰면 iOS 테스트·서식 검사 없이 릴리즈됩니다.
+    # 푸시마다 맥을 하나 더 쓰지 않도록 매일 예약 실행(과 PR·수동 실행)에서만 돕니다. 그래서 푸시한 커밋의
+    # iOS 테스트·서식 문제는 다음 예약 실행에서 드러납니다.
+    if: github.event_name != 'push'
     # macos-15는 자리가 없어 15분 뒤 취소되는 일이 잦았습니다(2026-12-17).
     runs-on: macos-26
     steps:

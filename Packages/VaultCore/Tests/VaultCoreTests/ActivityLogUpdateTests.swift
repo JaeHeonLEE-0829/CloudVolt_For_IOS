@@ -153,20 +153,7 @@ final class ActivityLogUpdateTests: XCTestCase {
         XCTAssertNil(AppVersion(parsing: "1..2"))
     }
 
-    func testParseGitHubReleaseJSON() {
-        let json = """
-        {"tag_name":"v0.2.0","html_url":"https://example.com/releases/v0.2.0",\
-        "published_at":"2026-12-14T00:00:00Z"}
-        """
-        let release = LatestReleaseInfo.parseGitHubReleaseJSON(Data(json.utf8))
-        XCTAssertEqual(release?.version, AppVersion(parsing: "0.2.0"))
-        XCTAssertEqual(release?.tagName, "v0.2.0")
-        XCTAssertNotNil(release?.publishedAt)
-        XCTAssertNil(LatestReleaseInfo.parseGitHubReleaseJSON(Data("{}".utf8)))
-        XCTAssertNil(LatestReleaseInfo.parseGitHubReleaseJSON(Data("nope".utf8)))
-    }
-
-    func testUpdateCheckPolicyThrottleAndEvaluate() {
+    func testUpdateCheckPolicyThrottleAndEvaluate() throws {
         let policy = UpdateCheckPolicy()
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         XCTAssertTrue(policy.shouldCheck(lastCheckedAt: nil, now: now))
@@ -183,27 +170,16 @@ final class ActivityLogUpdateTests: XCTestCase {
             )
         )
 
-        let latest = LatestReleaseInfo(
-            version: AppVersion(components: [0, 2, 0]),
-            tagName: "v0.2.0"
-        )
-        XCTAssertEqual(
-            policy.evaluate(
-                currentVersion: AppVersion(components: [0, 1, 0]),
-                latest: latest
-            ),
-            .updateAvailable(latest)
-        )
-        XCTAssertEqual(
-            policy.evaluate(
-                currentVersion: AppVersion(components: [0, 2, 0]),
-                latest: latest
-            ),
-            .upToDate
-        )
-        XCTAssertEqual(
-            policy.evaluate(currentVersion: nil, latest: latest),
-            .unknown
-        )
+        let current = AppReleaseNumber(tag: "test-0.2.0-b8")
+        for (tag, expected) in [("v0.2.1", true), ("test-0.2.0-b9", true), ("test-0.2.0-b8", false), ("v0.2.0", false)] {
+            let latest = try XCTUnwrap(AppReleaseNumber(tag: tag))
+            XCTAssertEqual(
+                policy.evaluate(current: current, latest: latest),
+                expected ? .updateAvailable(latest) : .upToDate,
+                tag
+            )
+        }
+        XCTAssertEqual(policy.evaluate(current: nil, latest: current), .unknown)
+        XCTAssertEqual(policy.evaluate(current: current, latest: nil), .unknown)
     }
 }

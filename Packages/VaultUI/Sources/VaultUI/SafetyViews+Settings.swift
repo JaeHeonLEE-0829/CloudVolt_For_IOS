@@ -104,6 +104,15 @@ extension SafetyView {
         )
     }
 
+    var receivesTestReleasesBinding: Binding<Bool> {
+        Binding(
+            get: { viewModel.settings.receivesTestReleases },
+            set: { newValue in
+                Task { await viewModel.setReceivesTestReleases(newValue) }
+            }
+        )
+    }
+
     func deleteUndoBinding(_ browserViewModel: BrowserViewModel) -> Binding<DeleteUndoDuration> {
         Binding(
             get: { browserViewModel.deleteUndoDuration },

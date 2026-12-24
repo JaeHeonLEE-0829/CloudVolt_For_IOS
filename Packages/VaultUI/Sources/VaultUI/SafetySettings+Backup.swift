@@ -12,7 +12,8 @@ public extension SafetySettings {
                 autoLockIntervalSeconds: autoLockInterval.rawValue,
                 theme: theme.rawValue,
                 fontSize: fontSize.rawValue,
-                noteAutoHideSeconds: noteAutoHideSeconds
+                noteAutoHideSeconds: noteAutoHideSeconds,
+                receivesTestReleases: receivesTestReleases
             )
         )
     }
@@ -31,7 +32,8 @@ public extension SafetySettings {
             autoLockInterval: autoLockInterval,
             theme: theme,
             fontSize: fontSize,
-            noteAutoHideSeconds: backup.noteAutoHideSeconds
+            noteAutoHideSeconds: backup.noteAutoHideSeconds,
+            receivesTestReleases: backup.receivesTestReleases ?? false
         )
     }
 }
@@ -43,4 +45,6 @@ private struct SettingsBackup: Codable {
     var theme: String
     var fontSize: String
     var noteAutoHideSeconds: Int
+    /// 1.0.31까지의 스냅샷에는 없습니다.
+    var receivesTestReleases: Bool?
 }

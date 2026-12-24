@@ -12,12 +12,22 @@ name: Release unsigned IPA (v* tag)
 # - 코드를 고치는 PR에서는 다음 버전 번호로 설치 파일을 미리 만들어 둡니다. 태그를 올리면
 #   소스가 똑같은 PR 파일을 그대로 배포하고, 없을 때만 새로 빌드합니다. macOS 러너를
 #   한 번 덜 기다립니다.
+# - main에 올린 커밋은 시험판(prerelease, test-1.0.31-b130)으로 냅니다. 버전은 마지막 정식 그대로고
+#   빌드 번호로 새것을 가립니다. 정식 태그가 붙은 커밋은 만들지 않습니다. 시험판은 최근 15개만 남깁니다.
+# - 맥을 못 받아 끝난 실행은 retry-release-ipa.yml이 다시 돌립니다(이 워크플로와 작업의 이름을 봅니다).
 # - 기존 ci.yml과 ipa-unsigned.yml은 건드리지 않습니다.
 
 on:
   push:
+    branches: [main]
     tags:
       - "v*"
+    # 태그 푸시에는 paths가 적용되지 않습니다.
+    paths:
+      - Apps/**
+      - Packages/**
+      - scripts/**
+      - project.yml
   pull_request:
     branches: [main]
     paths:
@@ -32,7 +42,7 @@ permissions:
 
 concurrency:
   group: release-ipa-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
 
 jobs:
   reuse:
@@ -45,12 +55,22 @@ jobs:
       actions: read
     outputs:
       found: ${{ steps.find.outputs.found }}
+      trial-version: ${{ steps.trial.outputs.version }}
+      trial-tag: ${{ steps.trial.outputs.tag }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Choose the trial build's version
+        id: trial
+        if: github.ref == 'refs/heads/main'
+        run: python3 scripts/trial_builds.py plan "$GITHUB_RUN_NUMBER" >>"$GITHUB_OUTPUT"
 
       - name: Find a PR build of the same source and version
         id: find
+        if: github.ref != 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -83,7 +103,8 @@ jobs:
     name: Build versioned unsigned .ipa
     needs: reuse
     # 다시 쓸 파일이 없거나 찾다가 실패하면 빌드합니다. PR에서는 reuse를 건너뛰고 빌드합니다.
-    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' }}
+    # main 푸시는 시험판 태그가 정해졌을 때만 빌드합니다.
+    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' && (github.ref != 'refs/heads/main' || needs.reuse.outputs.trial-tag != '') }}
     # macos-15는 자리가 없어 15분 뒤 취소되는 일이 잦았습니다(2026-12-17).
     runs-on: macos-26
     timeout-minutes: 45
@@ -97,8 +118,13 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
           RUN_NUMBER: ${{ github.run_number }}
+          TRIAL_TAG: ${{ needs.reuse.outputs.trial-tag }}
+          TRIAL_VERSION: ${{ needs.reuse.outputs.trial-version }}
         run: |
-          if [[ "$EVENT_NAME" == "push" ]]; then
+          if [[ -n "$TRIAL_TAG" ]]; then
+            TAG="$TRIAL_TAG"
+            VERSION="$TRIAL_VERSION"
+          elif [[ "$EVENT_NAME" == "push" ]]; then
             TAG="$REF_NAME"
             VERSION="${TAG#v}"
             # 숫자와 점만 받습니다(v1.2 또는 v1.2.3). 접미사가 붙은 태그는 릴리즈하지 않습니다.
@@ -217,7 +243,9 @@ jobs:
             exit 1
           fi
 
-          IPA_NAME="CloudVault-${APP_VERSION}.ipa"
+          # 정식은 CloudVault-1.0.31.ipa, 시험판은 CloudVault-1.0.31-b130.ipa입니다.
+          IPA_NAME="${RELEASE_TAG#v}"
+          IPA_NAME="CloudVault-${IPA_NAME#test-}.ipa"
           OUT="$RUNNER_TEMP/release"
           mkdir -p "$OUT/Payload"
           cp -R "$APP" "$OUT/Payload/"
@@ -391,7 +419,7 @@ jobs:
 
   publish:
     name: Publish GitHub Release
-    # 태그를 올렸을 때만 릴리즈를 만듭니다. PR에서는 건너뜁니다.
+    # 태그(정식)나 main(시험판)을 올렸을 때만 릴리즈를 만듭니다. PR에서는 건너뜁니다.
     if: ${{ !cancelled() && github.event_name == 'push' && (needs.reuse.outputs.found == 'true' || needs.build.result == 'success') }}
     needs: [reuse, build]
     runs-on: ubuntu-latest
@@ -406,6 +434,7 @@ jobs:
           path: release
 
       - name: Create or update the release
+        if: github.ref != 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
@@ -424,3 +453,47 @@ jobs:
               --title "CloudVault $APP_VERSION" \
               --notes-file release/release-notes.md
           fi
+
+      - name: Checkout repository
+        if: github.ref == 'refs/heads/main'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          path: source
+
+      - name: Publish the trial build and remove old ones
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.reuse.outputs.trial-tag }}
+          APP_VERSION: ${{ needs.reuse.outputs.trial-version }}
+        run: |
+          {
+            head -n 1 release/release-notes.md
+            echo ""
+            echo "바뀐 내용"
+            echo ""
+            git -C source log --no-merges --format='- %s' "v$APP_VERSION..HEAD"
+            tail -n +2 release/release-notes.md
+          } >notes.md
+          IPA="release/CloudVault-${RELEASE_TAG#test-}.ipa"
+          # 다시 돌린 실행이면 올리다 만 릴리스가 남아 있을 수 있습니다.
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$IPA" --clobber
+            gh release edit "$RELEASE_TAG" --draft=false --prerelease
+          else
+            gh release create "$RELEASE_TAG" "$IPA" \
+              --prerelease \
+              --target "$GITHUB_SHA" \
+              --title "CloudVault $APP_VERSION 시험판 (빌드 ${RELEASE_TAG##*-b})" \
+              --notes-file notes.md
+          fi
+
+          gh release list --limit 200 --json tagName,isPrerelease >releases.json
+          python3 source/scripts/trial_builds.py old <releases.json >old.txt
+          while read -r TAG; do
+            # 정식은 지우지 않도록 지우기 직전에 한 번 더 봅니다.
+            [[ "$TAG" == test-* && "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease </dev/null)" == "true" ]] || continue
+            gh release delete "$TAG" --cleanup-tag --yes </dev/null
+          done <old.txt

@@ -222,6 +222,12 @@ public struct SafetyView: View {
 
     private var updateSection: some View {
         Section {
+            Picker(selection: receivesTestReleasesBinding) {
+                Text("정식만").tag(false)
+                Text("시험판도").tag(true)
+            } label: {
+                Label("받을 버전", systemImage: "shippingbox")
+            }
             if let updateStatusText = viewModel.updateStatusText {
                 Label(updateStatusText, systemImage: "arrow.down.circle")
                     .accessibilityLabel(updateStatusText)
@@ -239,10 +245,18 @@ public struct SafetyView: View {
                 }
             }
             .disabled(viewModel.isCheckingForUpdate)
+            NavigationLink {
+                AppVersionListView(viewModel: viewModel)
+            } label: {
+                Label("버전 고르기", systemImage: "clock.arrow.circlepath")
+            }
         } header: {
             Text("앱 업데이트")
         } footer: {
-            Text("최신 릴리즈가 있는지 하루 한 번까지만 확인해요. 설치는 SideStore에서 해 주세요.")
+            Text(
+                "새 버전은 하루 한 번까지만 확인해요. 시험판은 고친 내용이 올라올 때마다 나와서 먼저 써 볼 수 있지만, 문제가 있을 수 있어요. "
+                    + "버전 고르기에서 원하는 버전을 설치하거나 옛 버전으로 되돌릴 수 있어요."
+            )
         }
     }
 

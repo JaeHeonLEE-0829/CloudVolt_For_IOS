@@ -52,9 +52,13 @@ final class SafetyViewModelTests: XCTestCase {
             autoLockInterval: .fiveMinutes,
             theme: .dark,
             fontSize: .large,
-            noteAutoHideSeconds: 20
+            noteAutoHideSeconds: 20,
+            receivesTestReleases: true
         )
         XCTAssertEqual(try SafetySettings(backupData: settings.backupData()), settings)
+        // 1.0.31까지의 스냅샷에는 받을 버전이 없습니다.
+        let old = #"{"biometricLockEnabled":false,"autoLockIntervalSeconds":0,"theme":"dark","fontSize":"large","noteAutoHideSeconds":20}"#
+        XCTAssertFalse(try SafetySettings(backupData: Data(old.utf8)).receivesTestReleases)
         XCTAssertThrowsError(try SafetySettings(backupData: Data(#"{"theme":"dark"}"#.utf8)))
 
         let browser = BrowserViewModel()
@@ -67,6 +71,32 @@ final class SafetyViewModelTests: XCTestCase {
         try await browser.restore(JSONDecoder().decode(BrowserStateBackup.self, from: data))
         XCTAssertTrue(browser.isFavorite(item))
         XCTAssertEqual(browser.preferences.viewMode, .iconsMedium)
+    }
+
+    func testInstallReleaseTellsWhyItDidNotStart() async throws {
+        let address = "https://github.com/JaeHeonLEE-0829/CloudVolt_For_IOS/releases/download/v1.0.31/a.ipa"
+        let json = #"[{"tag_name":"v1.0.31","draft":false,"prerelease":false,"#
+            + #""assets":[{"name":"a.ipa","size":1,"browser_download_url":"\#(address)"}]}]"#
+        let releases = try XCTUnwrap(AppRelease.parseGitHubReleases(Data(json.utf8), includesTestReleases: false))
+        var actions = SafetyActions.mock
+        actions.loadReleases = { releases }
+        actions.installRelease = { _ in throw SafetyBackupError.corruptedSnapshot("x") }
+        let failing = SafetyViewModel(actions: actions)
+        await failing.loadReleases()
+        XCTAssertEqual(failing.releases, releases)
+        await failing.installRelease(releases[0])
+        XCTAssertEqual(failing.releaseInstallMessage?.hasPrefix("지금 상태를 백업하지 못해서"), true)
+        XCTAssertFalse(failing.isInstallingRelease)
+
+        actions.installRelease = { _ in false }
+        let withoutSideStore = SafetyViewModel(actions: actions)
+        await withoutSideStore.installRelease(releases[0])
+        XCTAssertEqual(withoutSideStore.releaseInstallMessage?.contains("릴리스 페이지"), true)
+
+        await withoutSideStore.loadReleases()
+        await withoutSideStore.setReceivesTestReleases(true)
+        XCTAssertTrue(withoutSideStore.settings.receivesTestReleases)
+        XCTAssertTrue(withoutSideStore.releases.isEmpty)
     }
 
     func testDiagnosticReportPreviewAndShare() async {

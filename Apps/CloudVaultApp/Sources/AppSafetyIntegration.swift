@@ -43,6 +43,7 @@ final class AppSafetyIntegration {
         static let theme = "safety.theme"
         static let fontSize = "safety.fontSize"
         static let noteAutoHideSeconds = "safety.noteAutoHideSeconds"
+        static let receivesTestReleases = "update.receivesTestReleases"
         static let lastBackupBuild = "safety.lastBackupBuild"
         static let lastUpdateCheckAt = "update.lastCheckedAt"
         static let lastKnownReleaseTag = "update.lastKnownReleaseTag"
@@ -122,17 +123,27 @@ final class AppSafetyIntegration {
             clearActivityLog: { await AppActivityLog.store.clear() },
             loadUpdateStatus: { [weak self] in
                 await self?.checkForUpdate() ?? "새 버전을 확인하지 못했어요."
+            },
+            loadReleases: { [weak self] in try await self?.loadReleases() ?? [] },
+            installRelease: { [weak self] release in
+                guard let self else { throw AppSafetyError.backupUnavailable }
+                return try await installRelease(release)
             }
         )
     }
 
     func applySettings(_ newSettings: SafetySettings) {
+        if newSettings.receivesTestReleases != settings.receivesTestReleases {
+            // 받을 버전을 바꾸면 하루를 기다리지 않고 다시 확인합니다.
+            defaults.removeObject(forKey: DefaultsKey.lastUpdateCheckAt)
+        }
         settings = newSettings
         defaults.set(newSettings.isBiometricLockEnabled, forKey: DefaultsKey.biometricLockEnabled)
         defaults.set(newSettings.autoLockInterval.rawValue, forKey: DefaultsKey.autoLockInterval)
         defaults.set(newSettings.theme.rawValue, forKey: DefaultsKey.theme)
         defaults.set(newSettings.fontSize.rawValue, forKey: DefaultsKey.fontSize)
         defaults.set(newSettings.noteAutoHideSeconds, forKey: DefaultsKey.noteAutoHideSeconds)
+        defaults.set(newSettings.receivesTestReleases, forKey: DefaultsKey.receivesTestReleases)
         let wasLocked = lockMachine.isLocked
         lockMachine = AppLockStateMachine(
             isEnabled: newSettings.isBiometricLockEnabled,
@@ -232,7 +243,8 @@ final class AppSafetyIntegration {
             fontSize: SafetyFontSize(
                 rawValue: defaults.string(forKey: DefaultsKey.fontSize) ?? ""
             ) ?? .normal,
-            noteAutoHideSeconds: defaults.object(forKey: DefaultsKey.noteAutoHideSeconds) as? Int ?? 10
+            noteAutoHideSeconds: defaults.object(forKey: DefaultsKey.noteAutoHideSeconds) as? Int ?? 10,
+            receivesTestReleases: defaults.bool(forKey: DefaultsKey.receivesTestReleases)
         )
     }
 }
@@ -240,11 +252,14 @@ final class AppSafetyIntegration {
 /// 앱 안전장치 연결 오류입니다.
 enum AppSafetyError: Error, LocalizedError {
     case backupUnavailable
+    case releasesUnavailable
 
     var errorDescription: String? {
         switch self {
         case .backupUnavailable:
             "백업 저장 공간을 열지 못했어요. 앱을 다시 실행해 주세요."
+        case .releasesUnavailable:
+            "버전 목록을 불러오지 못했어요. 인터넷 연결을 확인하고 잠시 뒤 다시 시도해 주세요."
         }
     }
 }

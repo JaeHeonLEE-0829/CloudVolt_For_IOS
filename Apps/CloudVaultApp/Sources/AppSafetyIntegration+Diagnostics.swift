@@ -60,38 +60,25 @@ extension AppSafetyIntegration {
     ///
     /// 계정 정보 없이 공개 릴리즈만 읽고, 하루 한 번까지만
     /// 네트워크를 씁니다. 실패하면 조용히 안내 문구로 알립니다.
-    /// 앱이 직접 내려받아 설치하지는 않습니다.
     func checkForUpdate() async -> String {
-        let currentText = Bundle.main.object(
-            forInfoDictionaryKey: "CFBundleShortVersionString"
-        ) as? String
-        let current = currentText.flatMap { AppVersion(parsing: $0) }
         let policy = UpdateCheckPolicy()
         let lastChecked = defaults.object(
             forKey: DefaultsKey.lastUpdateCheckAt
         ) as? Date
-        var latest: LatestReleaseInfo?
-        if policy.shouldCheck(lastCheckedAt: lastChecked) {
-            latest = await Self.fetchLatestRelease()
-            defaults.set(Date(), forKey: DefaultsKey.lastUpdateCheckAt)
-            if let latest {
-                defaults.set(
-                    latest.tagName,
-                    forKey: DefaultsKey.lastKnownReleaseTag
-                )
-            }
-        } else if let tag = defaults.string(
-            forKey: DefaultsKey.lastKnownReleaseTag
-        ), let version = AppVersion(parsing: tag) {
-            latest = LatestReleaseInfo(version: version, tagName: tag)
+        let latestTag: String? = if policy.shouldCheck(lastCheckedAt: lastChecked) {
+            try? await loadReleases().first?.tagName
+        } else {
+            defaults.string(forKey: DefaultsKey.lastKnownReleaseTag)
         }
-        switch policy.evaluate(currentVersion: current, latest: latest) {
-        case let .updateAvailable(release):
+        let current = AppBuildInfo(infoDictionary: Bundle.main.infoDictionary).releaseNumber
+        let latest = latestTag.flatMap { AppReleaseNumber(tag: $0) }
+        switch policy.evaluate(current: current, latest: latest) {
+        case let .updateAvailable(number):
             AppActivityLog.log(
                 category: .app,
-                message: "새 버전 있음: \(release.tagName)"
+                message: "새 버전 있음: \(number)"
             )
-            return "새 버전 \(release.tagName)이 있어요. SideStore에서 업데이트해 주세요."
+            return "새 버전이 있어요: \(number). 버전 고르기에서 설치해 주세요."
         case .upToDate:
             return "지금 버전이 최신이에요."
         case .unknown:
@@ -99,12 +86,13 @@ extension AppSafetyIntegration {
         }
     }
 
-    static func fetchLatestRelease() async -> LatestReleaseInfo? {
+    /// 설치할 수 있는 버전을 새것부터 읽고, 맨 위의 것을 하루 한 번 확인의 결과로도 남깁니다.
+    func loadReleases() async throws -> [AppRelease] {
         guard let url = URL(
             string: "https://api.github.com/repos/"
-                + "JaeHeonLEE-0829/CloudVolt_For_IOS/releases/latest"
+                + "JaeHeonLEE-0829/CloudVolt_For_IOS/releases?per_page=50"
         ) else {
-            return nil
+            throw AppSafetyError.releasesUnavailable
         }
         var request = URLRequest(url: url)
         request.setValue("CloudVault-iOS", forHTTPHeaderField: "User-Agent")
@@ -113,10 +101,30 @@ extension AppSafetyIntegration {
                   for: request
               ),
               let http = response as? HTTPURLResponse,
-              http.statusCode == 200
+              http.statusCode == 200,
+              // 기다리는 동안 받을 버전을 바꿨을 수 있어 응답을 받은 뒤의 설정을 씁니다.
+              let releases = AppRelease.parseGitHubReleases(
+                  data,
+                  includesTestReleases: settings.receivesTestReleases
+              )
         else {
-            return nil
+            throw AppSafetyError.releasesUnavailable
         }
-        return LatestReleaseInfo.parseGitHubReleaseJSON(data)
+        defaults.set(Date(), forKey: DefaultsKey.lastUpdateCheckAt)
+        defaults.set(releases.first?.tagName, forKey: DefaultsKey.lastKnownReleaseTag)
+        return releases
+    }
+
+    /// 지금 상태를 백업한 뒤에만 SideStore로 설치를 넘깁니다.
+    /// SideStore를 열 수 없으면 릴리스 페이지를 열고 `false`를 돌려줍니다.
+    func installRelease(_ release: AppRelease) async throws -> Bool {
+        // 백업 이유를 새로 만들면 옛 버전이 그 백업을 읽지 못해 수동 백업으로 남깁니다.
+        _ = try createSnapshot()
+        AppActivityLog.log(category: .app, message: "SideStore로 설치: \(release.number)")
+        if let url = release.sideStoreURL, await UIApplication.shared.open(url) {
+            return true
+        }
+        _ = await UIApplication.shared.open(release.pageURL)
+        return false
     }
 }

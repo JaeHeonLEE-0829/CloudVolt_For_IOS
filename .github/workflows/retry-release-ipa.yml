@@ -1,0 +1,61 @@
+name: Retry release IPA when no Mac was given
+
+# 밤에는 GitHub가 맥을 배정하지 못해 15분 뒤 빌드가 끝나 버리는 일이 잦습니다.
+# 그때만 실패한 작업을 최대 12번 다시 돌립니다. 사람이 취소한 것과 진짜 빌드 실패는 그대로 둡니다.
+
+on:
+  workflow_run:
+    workflows: ["Release unsigned IPA (v* tag)"]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: retry-release-ipa-${{ github.event.workflow_run.id }}
+
+jobs:
+  retry:
+    name: Rerun until a Mac is given
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      contains(fromJSON('["cancelled", "failure"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Rerun the build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_REF: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          # GITHUB_TOKEN으로 다시 돌린 실행의 끝은 이 워크플로를 또 깨우지 않을 수 있어 여기서 끝까지 지켜봅니다.
+          while true; do
+            read -r STATUS ATTEMPT < <(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq '"\(.status) \(.run_attempt)"') \
+              || { sleep 60; continue; }
+            if [[ "$STATUS" != "completed" ]]; then
+              sleep 60
+              continue
+            fi
+            RETRY="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" \
+              | python3 scripts/trial_builds.py retry "$ATTEMPT")"
+            if [[ "$RETRY" != "yes" ]]; then
+              echo "시도 $ATTEMPT: 다시 돌리지 않습니다."
+              exit 0
+            fi
+            # 옛 시험판을 다시 돌리면 지금 도는 새 시험판이 취소됩니다.
+            NEWEST="$(gh api -X GET "repos/$GH_REPO/actions/workflows/release-ipa.yml/runs" \
+              -f branch="$RUN_REF" -f event=push -F per_page=1 --jq '.workflow_runs[0].id')"
+            if [[ "$NEWEST" != "$RUN_ID" ]]; then
+              echo "더 새로운 실행이 있어 다시 돌리지 않습니다."
+              exit 0
+            fi
+            echo "시도 $ATTEMPT: 맥을 받지 못해 다시 돌립니다."
+            gh run rerun "$RUN_ID" --failed
+            sleep 60
+          done
