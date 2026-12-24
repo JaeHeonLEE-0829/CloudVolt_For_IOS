@@ -84,7 +84,7 @@ chmod +x scripts/setup-ubuntu.sh scripts/verify-env.sh
 ./scripts/setup-ubuntu.sh
 ./scripts/verify-env.sh
 ```
-> Linux 환경에서 수정한 iOS UI/어댑터 코드는 GitHub Actions `macos-15` CI(`.github/workflows/ci.yml`)로 자동 검증됩니다.
+> Linux 환경에서 수정한 iOS UI/어댑터 코드는 main에 올릴 때 설치 파일 빌드(`.github/workflows/release-ipa.yml`)로 컴파일을 확인하고, 시험은 하루 한 번 CI(`.github/workflows/ci.yml`)가 돌립니다.
 
 ### 2. 권장 Muse Code 전역 설정 (`~/.config/muse/settings.json`)
 

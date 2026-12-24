@@ -151,6 +151,8 @@ struct ArchivePasswordsView: View {
             if let password = try await vault.password(label: label) {
                 revealed = RevealedPassword(label: label, password: password)
             }
+        } catch is CancellationError {
+            // 사용자가 직접 취소했으므로 알리지 않습니다.
         } catch {
             errorMessage = error.localizedDescription
         }

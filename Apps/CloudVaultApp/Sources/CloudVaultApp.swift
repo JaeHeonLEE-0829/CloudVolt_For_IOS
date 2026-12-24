@@ -139,7 +139,11 @@ struct CloudVaultRootView: View {
         // 불러와집니다. 샘플(목) 데이터는 표시하지 않습니다.
         var browserActions = services.makeBrowserActions()
         browserActions.authenticate = { reason in
-            try await safetyIntegration.confirmIdentity(reason: reason)
+            do {
+                return try await safetyIntegration.confirmIdentity(reason: reason)
+            } catch BiometricLockError.cancelled {
+                throw CancellationError()
+            }
         }
         let browserViewModel = BrowserViewModel(
             items: [],

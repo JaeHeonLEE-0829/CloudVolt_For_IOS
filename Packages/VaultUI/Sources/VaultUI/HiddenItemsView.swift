@@ -96,6 +96,8 @@ struct HiddenItemsView: View {
         do {
             isUnlocked = try await viewModel.actions.authenticate("숨긴 파일을 보려면 본인 확인이 필요해요.")
             lockMessage = isUnlocked ? nil : "본인 확인에 실패했어요. 다시 시도해 주세요."
+        } catch is CancellationError {
+            lockMessage = "본인 확인을 취소했어요."
         } catch {
             lockMessage = (error as? LocalizedError)?.errorDescription ?? "본인 확인에 실패했어요. 다시 시도해 주세요."
         }
