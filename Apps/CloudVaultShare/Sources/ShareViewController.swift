@@ -27,6 +27,8 @@ final class ShareViewController: UIViewController {
     /// 큐에 넣었지만 아직 올리지 않은 항목입니다.
     private var queued: [SharedItemRecord] = []
     private var uploadTask: Task<ShareDirectUploader.Result, Never>?
+    private var isCancelled = false
+    private var hasSavedLink = false
     /// 비밀번호로 키를 만드는 데 시간이 걸려 화면이 뜰 때 미리 준비합니다. 연결 정보가 없으면 `nil`입니다.
     private let providerTask = Task.detached { FileProviderProviderFactory.makeProvider() }
     /// 선택된 업로드 대상 폴더 경로입니다(`/`는 보관함 루트).
@@ -186,7 +188,12 @@ final class ShareViewController: UIViewController {
             uploadTask.cancel()
             return
         }
-        guard !isUploading else { return }
+        // 받는 중에 그만두면 앱이 나중에 올리지 않게, 이미 받은 것도 큐에서 지웁니다.
+        isCancelled = true
+        for record in queued {
+            try? Self.queue?.markHandedOff(id: record.id)
+        }
+        queued = []
         let error = NSError(
             domain: "local.cloudvault.share",
             code: 1,
@@ -212,12 +219,19 @@ final class ShareViewController: UIViewController {
 // MARK: - 올리기
 
 private extension ShareViewController {
+    /// 이 설치에 App Group이 없으면 `nil`입니다.
+    static var queue: ShareUploadQueue? {
+        AppGroup.containerURL.map {
+            ShareUploadQueue(directory: $0.appendingPathComponent("ShareUploadQueue", isDirectory: true))
+        }
+    }
+
     func setUploading(_ isUploading: Bool) {
         self.isUploading = isUploading
         // 올리는 도중에 쓸어내려 닫히지 않게 합니다.
         isModalInPresentation = isUploading
         uploadButton.isEnabled = !isUploading && !attachments.isEmpty
-        cancelButton.isEnabled = !isUploading
+        cancelButton.isEnabled = true
         folderButton.isEnabled = !isUploading
         if isUploading {
             activityIndicator.startAnimating()
@@ -228,13 +242,10 @@ private extension ShareViewController {
 
     func performUpload() async {
         defer { setUploading(false) }
-        guard let containerURL = AppGroup.containerURL else {
+        guard let queue = Self.queue else {
             statusLabel.text = "이 설치 방식에서는 공유 공간을 쓸 수 없어요. CloudVault 앱의 올리기를 써 주세요."
             return
         }
-        let queue = ShareUploadQueue(
-            directory: containerURL.appendingPathComponent("ShareUploadQueue", isDirectory: true)
-        )
         // 공유 화면이 동시에 두 개 떠도 서로 받던 파일을 지우지 않게 따로 둡니다.
         let stagingDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -286,6 +297,8 @@ private extension ShareViewController {
         for provider in attachments {
             do {
                 let staged = try await stageAttachment(provider, into: stagingDirectory)
+                guard !isCancelled else { return nil }
+                hasSavedLink = hasSavedLink || staged.fileName == Self.linkFileName
                 try queued.append(queue.enqueue(
                     movingFileAt: staged.fileURL,
                     fileName: staged.fileName,
@@ -324,7 +337,17 @@ private extension ShareViewController {
             }
         }
         uploadTask = task
+        // 올리는 중에 화면을 잠그거나 다른 앱으로 가도 iOS가 주는 시간만큼 이어서 올립니다.
+        let finished = DispatchSemaphore(value: 0)
+        ProcessInfo.processInfo.performExpiringActivity(withReason: "share-upload") { @Sendable isExpired in
+            if isExpired {
+                finished.signal()
+            } else {
+                finished.wait()
+            }
+        }
         let result = await task.value
+        finished.signal()
         uploadTask = nil
         progressView.isHidden = true
         cancelButton.setTitle("취소", for: .normal)
@@ -336,8 +359,9 @@ private extension ShareViewController {
             finish(message: "남은 항목은 CloudVault 앱을 열면 올라가요.", failureMessage: failureMessage)
         } else {
             let uploaded = result.uploadedCount > 0 ? "항목 \(result.uploadedCount)개를 올렸어요. " : ""
+            let missed = attachments.isEmpty ? "" : " 일부는 받지 못했어요. \(failureMessage ?? "")"
             showFinal(
-                "\(uploaded)\(result.remainingCount)개는 지금 올리지 못했어요. 받아 두었으니 CloudVault 앱을 열면 올라가요."
+                "\(uploaded)\(result.remainingCount)개는 지금 올리지 못했어요. 받아 두었으니 CloudVault 앱을 열면 올라가요.\(missed)"
             )
         }
     }
@@ -355,9 +379,9 @@ private extension ShareViewController {
             statusLabel.text = "\(message) 일부는 받지 못했어요. \(failureMessage ?? "")"
             return
         }
-        showFinal(message)
+        showFinal(hasSavedLink ? "\(message)\n웹페이지는 주소만 저장했어요. 이미지는 길게 눌러 공유해 주세요." : message)
         Task {
-            try? await Task.sleep(for: .seconds(1))
+            try? await Task.sleep(for: .seconds(hasSavedLink ? 4 : 1))
             closeTapped()
         }
     }
