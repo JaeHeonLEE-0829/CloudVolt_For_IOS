@@ -33,12 +33,7 @@ extension AppServiceIntegration {
                 guard let self else { throw CancellationError() }
                 do {
                     let archive = try await session.open(item, provider: mediaProvider(), progress: progress)
-                    switch archive.content {
-                    case let .builtIn(file):
-                        return try await Self.archiveEntries(of: file, encoding: encoding).map(\.summary)
-                    case let .sevenZip(file):
-                        return try await Self.sevenZipEntries(of: file, password: archive.sevenZipPassword)
-                    }
+                    return try await archive.read(encoding: encoding).summaries
                 } catch {
                     throw Self.archiveUserError(for: error, action: "압축 파일 읽기")
                 }
@@ -98,13 +93,6 @@ extension AppServiceIntegration {
         return try archive.entries(nameEncoding: choice)
     }
 
-    nonisolated static func sevenZipEntries(
-        of file: SevenZipFile,
-        password: String?
-    ) async throws -> [ArchiveEntrySummary] {
-        try file.entries(password: password)
-    }
-
     /// 사본을 모두 푼 뒤에만 보관함에 폴더를 만들고 큐에 넣습니다. 올릴 파일 수를 돌려줍니다.
     nonisolated static func extractArchive(
         _ archive: ArchiveExtractSession.Opened,
@@ -114,16 +102,7 @@ extension AppServiceIntegration {
         progress: @escaping ArchiveExtractActions.ProgressHandler
     ) async throws -> Int {
         await progress(ArchiveExtractProgress(step: .extracting))
-        let entries: [ArchiveFile.Entry]
-        let summaries: [ArchiveEntrySummary]
-        switch archive.content {
-        case let .builtIn(file):
-            entries = try await archiveEntries(of: file, encoding: request.encoding)
-            summaries = entries.map(\.summary)
-        case let .sevenZip(file):
-            entries = []
-            summaries = try await sevenZipEntries(of: file, password: archive.sevenZipPassword)
-        }
+        let (entries, summaries) = try await archive.read(encoding: request.encoding)
         let folderPath = VaultPath.parent(of: request.item.path)
         let destination = try await service.uploadDestination(path: folderPath)
         let plan = try ArchiveExtractPlanner.plan(
@@ -140,15 +119,7 @@ extension AppServiceIntegration {
             existingNames: destination.names
         )
         let staging = AppSharedStorage.uploadStagingDirectory
-        let files: [String: StagedUploadFile]
-        switch archive.content {
-        case let .builtIn(file):
-            files = try await file.stage(entries, plan: plan, in: staging, password: archive.password) { fraction in
-                await progress(ArchiveExtractProgress(step: .extracting, fraction: fraction))
-            }
-        case let .sevenZip(file):
-            files = try file.stage(plan: plan, in: staging, password: archive.sevenZipPassword, progress: progress)
-        }
+        let files = try await archive.stage(entries, plan: plan, in: staging, progress: progress)
         do {
             let paths = plan.folderPaths
             let folderIDs = try await service.createFolders(
@@ -232,6 +203,38 @@ extension AppServiceIntegration {
 
     nonisolated static func removeArchiveFiles() {
         try? FileManager.default.removeItem(at: archiveRootDirectory())
+    }
+}
+
+extension ArchiveExtractSession.Opened {
+    /// 항목 목록입니다. `entries`는 기본 엔진으로 풀 때만 씁니다.
+    func read(
+        encoding: ArchiveNameEncoding
+    ) async throws -> (entries: [ArchiveFile.Entry], summaries: [ArchiveEntrySummary]) {
+        switch content {
+        case let .builtIn(file):
+            let entries = try await AppServiceIntegration.archiveEntries(of: file, encoding: encoding)
+            return (entries, entries.map(\.summary))
+        case let .sevenZip(file):
+            return try ([], file.entries(password: sevenZipPassword))
+        }
+    }
+
+    /// 계획에 든 파일을 올릴 사본으로 만듭니다.
+    func stage(
+        _ entries: [ArchiveFile.Entry],
+        plan: ArchiveExtractPlan,
+        in directory: URL,
+        progress: @escaping ArchiveExtractActions.ProgressHandler
+    ) async throws -> [String: StagedUploadFile] {
+        switch content {
+        case let .builtIn(file):
+            try await file.stage(entries, plan: plan, in: directory, password: password) { fraction in
+                await progress(ArchiveExtractProgress(step: .extracting, fraction: fraction))
+            }
+        case let .sevenZip(file):
+            try file.stage(plan: plan, in: directory, password: sevenZipPassword, progress: progress)
+        }
     }
 }
 

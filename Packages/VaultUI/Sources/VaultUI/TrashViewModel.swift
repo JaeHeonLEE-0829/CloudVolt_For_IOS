@@ -7,17 +7,22 @@ public struct TrashActions: Sendable {
     /// 실제 Drive 휴지통에 연결된 액션인지 여부입니다.
     /// `false`이면 화면은 샘플 데이터 배너를 표시합니다.
     public var isLiveDataSource: Bool
-    public var load: @Sendable () async throws -> VaultTrashListing
+    /// 읽는 동안 지금까지의 목록을 `onPartial`로 줍니다.
+    public var load: @Sendable (
+        _ onPartial: @escaping @Sendable (VaultTrashListing) async -> Void
+    ) async throws -> VaultTrashListing
     public var restore: @Sendable (_ items: [VaultTrashItem], _ policy: TrashRestorePolicy) async -> TrashOperationResult
     public var deletePermanently: @Sendable (_ items: [VaultTrashItem]) async -> TrashOperationResult
-    public var emptyTrash: @Sendable () async throws -> Void
+    public var emptyTrash: @Sendable (
+        _ onProgress: @escaping @Sendable (TrashProgress) async -> Void
+    ) async throws -> Void
 
     public init(
         isLiveDataSource: Bool = false,
-        load: @escaping @Sendable () async throws -> VaultTrashListing,
+        load: @escaping @Sendable (@escaping @Sendable (VaultTrashListing) async -> Void) async throws -> VaultTrashListing,
         restore: @escaping @Sendable ([VaultTrashItem], TrashRestorePolicy) async -> TrashOperationResult,
         deletePermanently: @escaping @Sendable ([VaultTrashItem]) async -> TrashOperationResult,
-        emptyTrash: @escaping @Sendable () async throws -> Void
+        emptyTrash: @escaping @Sendable (@escaping @Sendable (TrashProgress) async -> Void) async throws -> Void
     ) {
         self.isLiveDataSource = isLiveDataSource
         self.load = load
@@ -26,25 +31,14 @@ public struct TrashActions: Sendable {
         self.emptyTrash = emptyTrash
     }
 
-    /// 실제 Drive 휴지통 엔진 액션입니다.
-    public static func live(engine: VaultTrashEngine) -> TrashActions {
-        TrashActions(
-            isLiveDataSource: true,
-            load: { try await engine.loadListing() },
-            restore: { items, policy in await engine.restore(items: items, policy: policy) },
-            deletePermanently: { items in await engine.deletePermanently(items: items) },
-            emptyTrash: { try await engine.emptyTrash() }
-        )
-    }
-
     /// 목 액션입니다. 네트워크 없이 화면 흐름만 검증합니다.
     public static var mock: TrashActions {
         let box = MockTrashBox(items: TrashViewModel.mockItems)
         return TrashActions(
-            load: { box.listing() },
+            load: { _ in box.listing() },
             restore: { items, _ in box.remove(items) },
             deletePermanently: { items in box.remove(items) },
-            emptyTrash: { box.removeAll() }
+            emptyTrash: { _ in box.removeAll() }
         )
     }
 }
@@ -83,11 +77,21 @@ private final class MockTrashBox: @unchecked Sendable {
 @MainActor
 @Observable
 public final class TrashViewModel {
+    /// 한 번에 목록에 넣는 줄 수입니다. 수십만 줄을 한꺼번에 넣으면 갱신할 때마다 화면이 멈춥니다.
+    static let rowsPerStep = 500
+
     public private(set) var items: [VaultTrashItem] = []
+    private var visibleRowCount = TrashViewModel.rowsPerStep
     public private(set) var undecryptableCount = 0
     public var selectedIDs: Set<String> = []
     public var restorePolicy: TrashRestorePolicy = .failOnConflict
     public private(set) var isLoading = false
+    /// 이번에 읽은 휴지통 항목 수입니다. 보관함 밖 항목과 함께 지워진 항목도 셉니다.
+    public private(set) var readCount = 0
+    /// 마지막으로 읽을 때 일부를 불러오지 못했습니다.
+    public private(set) var isIncomplete = false
+    /// 휴지통을 비우는 동안의 진행 상황입니다.
+    public private(set) var emptyProgress: TrashProgress?
     /// 복원·삭제·비우기를 하는 중입니다. 같은 작업이 두 번 돌지 않게 합니다.
     public private(set) var isWorking = false
     public private(set) var errorMessage: String?
@@ -106,6 +110,16 @@ public final class TrashViewModel {
     private let actions: TrashActions
     @ObservationIgnored
     private let clock: any BrowserClock
+    @ObservationIgnored
+    private var loadTask: Task<Void, Never>?
+    /// 새로 읽기 시작하면 앞서 읽던 결과는 버립니다.
+    @ObservationIgnored
+    private var loadID = 0
+    /// 읽는 동안 되살리거나 지운 항목입니다. 늦게 온 목록에 섞여 다시 나타나지 않게 합니다.
+    @ObservationIgnored
+    private var handledIDs: Set<String> = []
+    @ObservationIgnored
+    private var hasLeft = false
 
     public init(
         actions: TrashActions = .mock,
@@ -120,7 +134,20 @@ public final class TrashViewModel {
     }
 
     public var hasSelection: Bool {
-        !selectedItems.isEmpty
+        !selectedIDs.isEmpty
+    }
+
+    /// 지금 목록에 넣을 앞부분입니다. 끝까지 내리면 `showMoreRows()`로 늘립니다.
+    public var visibleItems: ArraySlice<VaultTrashItem> {
+        items.prefix(visibleRowCount)
+    }
+
+    public var hasMoreRows: Bool {
+        items.count > visibleRowCount
+    }
+
+    public func showMoreRows() {
+        visibleRowCount += Self.rowsPerStep
     }
 
     public func marker(for item: VaultTrashItem) -> TrashActivityMarker? {
@@ -134,16 +161,63 @@ public final class TrashViewModel {
         return deleted.isRecent(now: clock.now()) ? deleted : nil
     }
 
+    /// 휴지통을 새로 읽습니다. 지난 목록은 새 목록이 올 때까지 그대로 보여 줍니다.
     public func load() async {
+        loadTask?.cancel()
+        loadID += 1
+        let id = loadID
+        hasLeft = false
+        handledIDs = []
         isLoading = true
-        defer { isLoading = false }
+        readCount = 0
+        let task = Task { await read(id) }
+        loadTask = task
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    /// 화면을 떠나면 읽기를 멈춥니다. 읽은 목록은 남깁니다.
+    public func leave() {
+        hasLeft = true
+        loadTask?.cancel()
+    }
+
+    private func read(_ id: Int) async {
         do {
-            let listing = try await actions.load()
-            items = listing.items
-            undecryptableCount = listing.undecryptableCount
-            selectedIDs = selectedIDs.intersection(Set(items.map(\.id)))
+            let listing = try await actions.load { [weak self] partial in
+                await self?.show(partial, of: id)
+            }
+            show(listing, of: id)
+            if id == loadID {
+                isIncomplete = !listing.isComplete
+            }
         } catch {
-            errorMessage = Self.koreanMessage(for: error)
+            if id == loadID, !Task.isCancelled {
+                isIncomplete = true
+                errorMessage = Self.koreanMessage(for: error)
+            }
+        }
+        if id == loadID {
+            isLoading = false
+        }
+    }
+
+    private func show(_ listing: VaultTrashListing, of id: Int) {
+        guard id == loadID else {
+            return
+        }
+        readCount = listing.readCount
+        // 다 읽기 전에는 지난 목록보다 많아졌을 때만 바꿔, 보던 항목이 사라지지 않게 합니다.
+        guard listing.isComplete || listing.items.count > items.count else {
+            return
+        }
+        items = handledIDs.isEmpty ? listing.items : listing.items.filter { !handledIDs.contains($0.id) }
+        undecryptableCount = listing.undecryptableCount
+        if listing.isComplete {
+            selectedIDs.formIntersection(items.map(\.id))
         }
     }
 
@@ -169,7 +243,6 @@ public final class TrashViewModel {
                 TrashActivityMarker(itemID: id, kind: .restored, occurredAt: clock.now())
             )
         }
-        await load()
     }
 
     public func requestDeleteSelected() {
@@ -189,7 +262,6 @@ public final class TrashViewModel {
         defer { isWorking = false }
         let result = await actions.deletePermanently(targets)
         apply(result, successVerb: "영구 삭제")
-        await load()
     }
 
     public func requestEmptyTrash() {
@@ -202,20 +274,41 @@ public final class TrashViewModel {
             return
         }
         isWorking = true
-        defer { isWorking = false }
+        // 비우기도 목록을 처음부터 읽으므로 함께 읽지 않습니다.
+        loadTask?.cancel()
         do {
-            try await actions.emptyTrash()
+            try await actions.emptyTrash { [weak self] progress in
+                await self?.show(progress)
+            }
+            items = []
+            undecryptableCount = 0
+            selectedIDs = []
+            isIncomplete = false
             noticeMessage = "휴지통을 비웠어요."
             errorMessage = nil
         } catch {
             noticeMessage = nil
             errorMessage = Self.koreanMessage(for: error)
         }
-        await load()
+        emptyProgress = nil
+        isWorking = false
+        if !hasLeft {
+            await load()
+        }
+    }
+
+    private func show(_ progress: TrashProgress) {
+        emptyProgress = progress
     }
 
     /// 로그아웃하면 이전 계정의 파일 이름을 화면에 남기지 않습니다.
     public func reset() {
+        loadTask?.cancel()
+        loadID += 1
+        isLoading = false
+        isIncomplete = false
+        readCount = 0
+        visibleRowCount = Self.rowsPerStep
         items = []
         undecryptableCount = 0
         selectedIDs = []
@@ -240,7 +333,12 @@ public final class TrashViewModel {
             errorMessage = "\(result.failures.count)개 항목은 처리하지 못했어요. "
                 + (result.failures.first?.message ?? "")
         }
-        selectedIDs.subtract(result.succeededIDs)
+        // 목록 전체를 다시 읽으면 오래 걸리므로 끝난 항목만 뺍니다.
+        let succeededIDs = Set(result.succeededIDs)
+        handledIDs.formUnion(succeededIDs)
+        items.removeAll { succeededIDs.contains($0.id) }
+        undecryptableCount = items.count { !$0.canDecrypt }
+        selectedIDs.subtract(succeededIDs)
     }
 
     private static func koreanMessage(for error: Error) -> String {
@@ -249,9 +347,11 @@ public final class TrashViewModel {
         }
         return "휴지통을 불러오지 못했어요. 잠시 후 다시 시도해 주세요."
     }
+}
 
+public extension TrashViewModel {
     /// 미리보기/목 화면용 항목입니다. 암호화 이름은 더미 값입니다.
-    public nonisolated static var mockItems: [VaultTrashItem] {
+    nonisolated static var mockItems: [VaultTrashItem] {
         let now = Date()
         return [
             VaultTrashItem(

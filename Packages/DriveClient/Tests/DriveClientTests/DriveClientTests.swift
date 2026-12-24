@@ -482,7 +482,7 @@ final class DriveClientErrorAndUploadTests: XCTestCase {
         XCTAssertEqual(transport.requests[1].header(forField: "Content-Range"), "bytes */0")
     }
 
-    func testListTrashedFilesParsesTrashedTime() async throws {
+    func testTrashPageParsesTrashedTime() async throws {
         let transport = MockTransport(responses: [
             jsonResponse(200, """
             {"files":[
@@ -492,14 +492,14 @@ final class DriveClientErrorAndUploadTests: XCTestCase {
             ]}
             """),
         ])
-        let files = try await makeClient(transport).listTrashedFiles()
-        XCTAssertEqual(files.count, 1)
-        XCTAssertTrue(files[0].trashed)
-        XCTAssertTrue(files[0].explicitlyTrashed)
+        let time = Date(timeIntervalSince1970: 1_600_000_000)
+        let slice = DriveListSlice(.trashedFiles, from: time, to: time.addingTimeInterval(1))
+        let files = try await makeClient(transport).listPage(of: slice).files
+        XCTAssertEqual(files.map { $0.trashed && $0.explicitlyTrashed }, [true])
         XCTAssertNotNil(files[0].trashedTime)
-        let request = try XCTUnwrap(transport.requests.first)
-        let query = queryItems(of: request)
-        XCTAssertEqual(query["q"], "trashed = true")
+        let query = try queryItems(of: XCTUnwrap(transport.requests.first))
+        let range = "modifiedTime >= '2020-09-13T12:26:40.000Z' and modifiedTime < '2020-09-13T12:26:41.000Z'"
+        XCTAssertEqual(query["q"], "trashed = true and mimeType != 'application/vnd.google-apps.folder' and \(range)")
         // Drive orderBy 유효 키에 trashedTime이 없어 보내면 400이므로 없어야 합니다.
         XCTAssertNil(query["orderBy"])
         XCTAssertTrue(query["fields"]?.contains("trashedTime") == true)

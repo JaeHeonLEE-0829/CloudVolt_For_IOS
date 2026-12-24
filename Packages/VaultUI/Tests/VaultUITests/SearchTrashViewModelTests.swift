@@ -142,4 +142,112 @@ final class TrashViewModelTests: XCTestCase {
         XCTAssertFalse(viewModel.showsEmptyConfirmation)
         XCTAssertTrue(viewModel.items.isEmpty)
     }
+
+    /// 읽는 동안에도 고르고 지울 수 있고, 지운 항목은 늦게 온 목록에 다시 나타나지 않습니다.
+    func testPartialListingCanBeUsedWhileLoading() async {
+        let gate = TrashLoadGate(items: (0 ..< 1_200).map(makeItem))
+        var actions = TrashActions.mock
+        actions.load = { try await gate.load($0) }
+        actions.deletePermanently = { TrashOperationResult(succeededIDs: $0.map(\.id)) }
+        let viewModel = TrashViewModel(actions: actions)
+        let loading = Task { await viewModel.load() }
+        await gate.waitUntilPartialIsShown()
+        XCTAssertTrue(viewModel.isLoading)
+        XCTAssertEqual(viewModel.items.count, 600)
+        XCTAssertEqual(viewModel.readCount, 600)
+        XCTAssertEqual(viewModel.visibleItems.count, 500)
+        XCTAssertTrue(viewModel.hasMoreRows)
+
+        viewModel.toggleSelection(makeItem(0))
+        viewModel.toggleSelection(makeItem(1))
+        await viewModel.confirmDeleteSelected()
+        viewModel.toggleSelection(makeItem(2))
+        XCTAssertEqual(viewModel.items.count, 598)
+
+        await gate.finish()
+        await loading.value
+        XCTAssertFalse(viewModel.isLoading)
+        XCTAssertEqual(viewModel.items.count, 1_198)
+        XCTAssertFalse(viewModel.items.contains { $0.id == "item-0" })
+        XCTAssertEqual(viewModel.selectedIDs, ["item-2"])
+    }
+
+    /// 화면을 떠나면 멈추고, 다시 들어오면 지난 목록을 그대로 보여 주며 새로 읽습니다.
+    func testLeavingCancelsAndComingBackKeepsList() async {
+        let gate = TrashLoadGate(items: (0 ..< 1_200).map(makeItem))
+        var actions = TrashActions.mock
+        actions.load = { try await gate.load($0) }
+        let viewModel = TrashViewModel(actions: actions)
+        let first = Task { await viewModel.load() }
+        await gate.waitUntilPartialIsShown()
+        viewModel.leave()
+        await first.value
+        XCTAssertFalse(viewModel.isLoading)
+        XCTAssertFalse(viewModel.isIncomplete)
+        XCTAssertNil(viewModel.errorMessage)
+        XCTAssertEqual(viewModel.items.count, 600)
+
+        let second = Task { await viewModel.load() }
+        await gate.waitUntilPartialIsShown()
+        XCTAssertTrue(viewModel.isLoading)
+        XCTAssertEqual(viewModel.items.count, 600)
+        viewModel.reset()
+        await second.value
+        XCTAssertTrue(viewModel.items.isEmpty)
+        XCTAssertFalse(viewModel.isLoading)
+    }
+
+    func testIncompleteListingKeepsItemsAndOffersRetry() async {
+        var actions = TrashActions.mock
+        let items = (0 ..< 3).map(makeItem)
+        actions.load = { _ in VaultTrashListing(items: items, undecryptableCount: 0, isComplete: false) }
+        let viewModel = TrashViewModel(actions: actions)
+        await viewModel.load()
+        XCTAssertTrue(viewModel.isIncomplete)
+        XCTAssertEqual(viewModel.items.count, 3)
+    }
+
+    private nonisolated func makeItem(_ index: Int) -> VaultTrashItem {
+        VaultTrashItem(
+            id: "item-\(index)",
+            decryptedName: "\(index).txt",
+            originalPath: nil,
+            isDirectory: false,
+            encryptedName: "dummy"
+        )
+    }
+}
+
+/// 절반을 먼저 주고, 끝내라고 할 때까지 기다리는 가짜 읽기입니다.
+private actor TrashLoadGate {
+    private let items: [VaultTrashItem]
+    private var isPartialShown = false
+    private var isFinished = false
+
+    init(items: [VaultTrashItem]) {
+        self.items = items
+    }
+
+    func load(_ onPartial: @Sendable (VaultTrashListing) async -> Void) async throws -> VaultTrashListing {
+        let half = Array(items.prefix(items.count / 2))
+        await onPartial(
+            VaultTrashListing(items: half, undecryptableCount: 0, readCount: half.count, isComplete: false)
+        )
+        isPartialShown = true
+        while !isFinished {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        return VaultTrashListing(items: items, undecryptableCount: 0, readCount: items.count)
+    }
+
+    func waitUntilPartialIsShown() async {
+        while !isPartialShown {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        isPartialShown = false
+    }
+
+    func finish() {
+        isFinished = true
+    }
 }

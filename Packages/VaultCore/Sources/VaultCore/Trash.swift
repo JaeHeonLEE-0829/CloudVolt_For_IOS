@@ -64,11 +64,28 @@ public struct VaultTrashItem: Equatable, Identifiable, Sendable {
 public struct VaultTrashListing: Equatable, Sendable {
     public var items: [VaultTrashItem]
     public var undecryptableCount: Int
+    /// 지금까지 읽은 휴지통 항목 수입니다. 보여 주지 않는 항목도 셉니다.
+    public var readCount: Int
+    /// `false`이면 아직 읽는 중이거나 일부를 읽지 못했습니다.
+    public var isComplete: Bool
 
-    public init(items: [VaultTrashItem], undecryptableCount: Int) {
+    public init(
+        items: [VaultTrashItem],
+        undecryptableCount: Int,
+        readCount: Int = 0,
+        isComplete: Bool = true
+    ) {
         self.items = items
         self.undecryptableCount = undecryptableCount
+        self.readCount = readCount
+        self.isComplete = isComplete
     }
+}
+
+/// 휴지통을 비우는 진행 상황입니다.
+public enum TrashProgress: Equatable, Sendable {
+    case reading(count: Int)
+    case deleting(done: Int, total: Int)
 }
 
 /// 복원 충돌 정책입니다. 자동 덮어쓰기는 어떤 경우에도 하지 않습니다.
@@ -113,7 +130,7 @@ public struct TrashOperationResult: Equatable, Sendable {
 
 /// 휴지통 엔진이 의존하는 Drive 경계입니다. 테스트는 Mock으로 대체합니다.
 public protocol TrashDriveServicing: Sendable {
-    func listTrashedFiles() async throws -> [DriveFile]
+    func trashPage(of slice: DriveListSlice, pageToken: String?) async throws -> DriveFileListResponse
     func children(ofParentID parentID: String) async throws -> [DriveFile]
     func fileMetadata(id: String) async throws -> DriveFile
     func restoreFromTrash(fileID: String) async throws
@@ -124,13 +141,15 @@ public protocol TrashDriveServicing: Sendable {
 /// `DriveClient`를 휴지통 경계에 맞추는 어댑터입니다.
 public struct DriveClientTrashService: TrashDriveServicing {
     private let client: DriveClient
+    private let pace = DriveRequestPace.trash
 
     public init(client: DriveClient) {
         self.client = client
     }
 
-    public func listTrashedFiles() async throws -> [DriveFile] {
-        try await client.listTrashedFiles()
+    public func trashPage(of slice: DriveListSlice, pageToken: String?) async throws -> DriveFileListResponse {
+        try await pace.wait()
+        return try await client.listPage(of: slice, pageToken: pageToken)
     }
 
     public func children(ofParentID parentID: String) async throws -> [DriveFile] {
@@ -140,7 +159,8 @@ public struct DriveClientTrashService: TrashDriveServicing {
     }
 
     public func fileMetadata(id: String) async throws -> DriveFile {
-        try await client.fileMetadata(id: id)
+        try await pace.wait()
+        return try await client.fileMetadata(id: id)
     }
 
     public func restoreFromTrash(fileID: String) async throws {
@@ -152,6 +172,7 @@ public struct DriveClientTrashService: TrashDriveServicing {
     }
 
     public func deletePermanently(fileID: String) async throws {
+        try await pace.wait()
         try await client.deletePermanently(fileID: fileID)
     }
 }
@@ -169,10 +190,15 @@ public struct DriveClientTrashService: TrashDriveServicing {
 public struct VaultTrashEngine: Sendable {
     public static let maximumDepth = 60
 
-    private let service: any TrashDriveServicing
-    private let crypt: VaultCrypt
-    private let vaultRootID: String
-    private let maximumDepth: Int
+    /// 한꺼번에 지우는 항목 수입니다.
+    static let maximumConcurrentDeletes = 4
+
+    let service: any TrashDriveServicing
+    let crypt: VaultCrypt
+    let vaultRootID: String
+    let maximumDepth: Int
+    /// 기기의 이름 색인에서 폴더를 찾습니다. 목록을 보여 줄 때만 쓰고, 되살리거나 지우기 전에는 Drive에 묻습니다.
+    public var indexedFolders: @Sendable ([String]) async -> [VaultBrowserItem] = { _ in [] }
 
     public init(
         service: any TrashDriveServicing,
@@ -184,69 +210,6 @@ public struct VaultTrashEngine: Sendable {
         self.crypt = crypt
         self.vaultRootID = vaultRootID
         self.maximumDepth = max(1, maximumDepth)
-    }
-
-    /// 휴지통 목록을 복호화해 돌려줍니다. 삭제 시각 최신순입니다.
-    ///
-    /// Drive 휴지통 목록은 계정 전체를 담으므로, 부모 체인이 보관함
-    /// 루트로 이어지는 항목만 남깁니다. 체인을 확인할 수 없는 항목은
-    /// 보관함 밖으로 보고 제외합니다(보관함 밖 파일을 보여 주거나
-    /// 지우는 쪽이 더 위험합니다).
-    public func loadListing() async throws -> VaultTrashListing {
-        let allFiles = try await service.listTrashedFiles()
-        let allByID = Dictionary(allFiles.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var metadataCache: [String: DriveFile?] = [:]
-        var files: [DriveFile] = []
-        for file in allFiles {
-            let inVault = try await isInVault(
-                parentID: file.parents?.first,
-                knownByID: allByID,
-                metadataCache: &metadataCache
-            )
-            if inVault {
-                files.append(file)
-            }
-        }
-        let sorted = files.sorted {
-            ($0.trashedTime ?? .distantPast) > ($1.trashedTime ?? .distantPast)
-        }
-        // 보관함 안인지 확인하며 읽은 살아 있는 상위 폴더도 원래 경로를 보여 주는 데 씁니다.
-        let ancestors = allByID.merging(metadataCache.compactMapValues(\.self)) { trashed, _ in trashed }
-        return makeListing(files: sorted, ancestors: ancestors)
-    }
-
-    /// 정렬이 끝난 파일로 목록 항목을 만듭니다.
-    private func makeListing(files: [DriveFile], ancestors: [String: DriveFile]) -> VaultTrashListing {
-        var folderNames: [String: String] = [:]
-        var items: [VaultTrashItem] = []
-        items.reserveCapacity(files.count)
-        var undecryptableCount = 0
-        for file in files {
-            let decryptedName = try? crypt.decryptName(file.name)
-            if decryptedName == nil {
-                undecryptableCount += 1
-            }
-            let ancestry = resolveAncestry(of: file, byID: ancestors, folderNames: &folderNames)
-            let originalPath = decryptedName.flatMap { name in
-                ancestry.parentPath.map { VaultPath.appending(name, to: $0) }
-            }
-            items.append(
-                VaultTrashItem(
-                    id: file.id,
-                    decryptedName: decryptedName,
-                    originalPath: originalPath,
-                    isDirectory: file.isFolder,
-                    size: file.size ?? 0,
-                    trashedAt: file.trashedTime,
-                    modifiedAt: file.modifiedTime,
-                    parentID: file.parents?.first,
-                    encryptedName: file.name,
-                    depth: ancestry.depth,
-                    explicitlyTrashed: file.explicitlyTrashed
-                )
-            )
-        }
-        return VaultTrashListing(items: items, undecryptableCount: undecryptableCount)
     }
 
     /// 선택 항목을 원래 위치로 복원합니다.
@@ -268,7 +231,7 @@ public struct VaultTrashEngine: Sendable {
                 )
                 result.succeededIDs.append(item.id)
             } catch {
-                if Self.recordFailure(error, remaining: ordered[index...], in: &result) {
+                if Self.recordFailure(error, of: item, remaining: ordered[(index + 1)...], in: &result) {
                     break
                 }
             }
@@ -276,33 +239,60 @@ public struct VaultTrashEngine: Sendable {
         return result
     }
 
-    public func deletePermanently(items: [VaultTrashItem]) async -> TrashOperationResult {
+    /// 고른 항목을 영구 삭제합니다. 지울 때마다 `onProgress`로 끝난 개수를 알립니다.
+    public func deletePermanently(
+        items: [VaultTrashItem],
+        onProgress: @Sendable (Int) async -> Void = { _ in }
+    ) async -> TrashOperationResult {
         var result = TrashOperationResult()
-        var metadataCache: [String: DriveFile?] = [:]
+        let ancestors = TrashAncestors(service: service)
         // 폴더를 먼저 지우면 함께 고른 안의 항목이 이미 없어져 실패로 보이므로 안쪽부터 지웁니다.
-        let ordered = items.sorted { $0.depth > $1.depth }
-        for (index, item) in ordered.enumerated() {
-            do {
-                let inVault = try await isInVault(
-                    parentID: item.parentID,
-                    knownByID: [:],
-                    metadataCache: &metadataCache
-                )
-                guard inVault else {
-                    throw RestoreError.outsideVault
-                }
-                try await service.deletePermanently(fileID: item.id)
-                result.succeededIDs.append(item.id)
-            } catch DriveError.notFound {
-                // 이미 없어진 항목입니다.
-                result.succeededIDs.append(item.id)
-            } catch {
-                if Self.recordFailure(error, remaining: ordered[index...], in: &result) {
-                    break
+        // 같은 깊이끼리는 서로 품지 않아 동시에 지워도 됩니다.
+        var remaining = items.sorted { $0.depth > $1.depth }[...]
+        while let depth = remaining.first?.depth {
+            await withTaskGroup(of: (item: VaultTrashItem, error: (any Error)?).self) { group in
+                var running = 0
+                while true {
+                    while running < Self.maximumConcurrentDeletes, remaining.first?.depth == depth, let item = remaining.popFirst() {
+                        running += 1
+                        group.addTask { await (item, deleteOne(item, ancestors: ancestors)) }
+                    }
+                    guard let (item, error) = await group.next() else {
+                        break
+                    }
+                    running -= 1
+                    if let error {
+                        if Self.recordFailure(error, of: item, remaining: remaining, in: &result) {
+                            remaining = []
+                        }
+                    } else {
+                        result.succeededIDs.append(item.id)
+                    }
+                    await onProgress(result.succeededIDs.count + result.failures.count)
                 }
             }
         }
         return result
+    }
+
+    /// 지우기 직전에 Drive에 물어 보관함 안이고 아직 휴지통에 있는 항목만 지웁니다.
+    private func deleteOne(_ item: VaultTrashItem, ancestors: TrashAncestors) async -> (any Error)? {
+        do {
+            guard try await isInVault(parentID: item.parentID, ancestors: ancestors) else {
+                throw RestoreError.outsideVault
+            }
+            // 목록을 읽은 뒤 다른 기기에서 되살린 파일을 지우면 안 됩니다.
+            guard try await service.fileMetadata(id: item.id).trashed else {
+                throw RestoreError.notTrashed
+            }
+            try await service.deletePermanently(fileID: item.id)
+            return nil
+        } catch DriveError.notFound {
+            // 이미 없어진 항목입니다.
+            return nil
+        } catch {
+            return error
+        }
     }
 
     /// 보관함 휴지통 비우기입니다. 호출 전에 사용자 확인이 필요합니다.
@@ -310,12 +300,20 @@ public struct VaultTrashEngine: Sendable {
     /// 계정 전체 휴지통을 비우는 Drive API는 쓰지 않습니다. 보관함
     /// 범위로 좁힌 목록에서 명시적으로 삭제된 항목만 항목별로 영구
     /// 삭제합니다(폴더를 지우면 하위 항목도 함께 지워집니다).
+    /// 목록을 끝까지 새로 읽지 못하면 아무것도 지우지 않고,
     /// 하나라도 못 지웠으면 남은 개수와 이유를 담아 오류를 던집니다.
-    public func emptyTrash() async throws {
-        let listing = try await loadListing()
+    public func emptyTrash(onProgress: @escaping @Sendable (TrashProgress) async -> Void = { _ in }) async throws {
+        await onProgress(.reading(count: 0))
+        let (listing, failure) = try await readListing { await onProgress(.reading(count: $0.readCount)) }
+        if let failure {
+            throw failure
+        }
         let explicit = listing.items.filter(\.explicitlyTrashed)
         let targets = explicit.isEmpty ? listing.items : explicit
-        let result = await deletePermanently(items: targets)
+        await onProgress(.deleting(done: 0, total: targets.count))
+        let result = await deletePermanently(items: targets) {
+            await onProgress(.deleting(done: $0, total: targets.count))
+        }
         if let first = result.failures.first {
             throw RestoreError.emptyTrashIncomplete(count: result.failures.count, reason: first.message)
         }
@@ -329,6 +327,7 @@ public struct VaultTrashEngine: Sendable {
         case missingParent
         case parentTrashed
         case outsideVault
+        case notTrashed
         case emptyTrashIncomplete(count: Int, reason: String)
 
         var errorDescription: String? {
@@ -343,6 +342,8 @@ public struct VaultTrashEngine: Sendable {
                 "원래 폴더도 휴지통에 있어요. 그 폴더를 먼저 복원해 주세요."
             case .outsideVault:
                 "보관함 밖 항목이라 처리하지 않았어요."
+            case .notTrashed:
+                "이제 휴지통에 없는 항목이라 지우지 않았어요. 목록을 새로 고쳐 주세요."
             case let .emptyTrashIncomplete(count, reason):
                 "휴지통 항목 \(count)개가 아직 남아 있어요. \(reason)"
             }
@@ -359,19 +360,14 @@ extension VaultTrashEngine {
         guard item.depth <= maximumDepth else {
             throw RestoreError.depthExceeded
         }
-        var metadataCache: [String: DriveFile?] = [:]
-        let inVault = try await isInVault(
-            parentID: item.parentID,
-            knownByID: [:],
-            metadataCache: &metadataCache
-        )
-        guard inVault else {
+        let ancestors = TrashAncestors(service: service)
+        guard try await isInVault(parentID: item.parentID, ancestors: ancestors) else {
             throw RestoreError.outsideVault
         }
         guard let parentID = item.parentID else {
             throw RestoreError.missingParent
         }
-        guard metadataCache[parentID]??.trashed != true else {
+        if parentID != vaultRootID, try await ancestors.folder(id: parentID)?.trashed == true {
             throw RestoreError.parentTrashed
         }
         let siblings = try await service.children(ofParentID: parentID)
@@ -410,16 +406,10 @@ extension VaultTrashEngine {
         }
     }
 
-    /// 부모 체인이 보관함 루트로 이어지는지 확인합니다.
+    /// 부모 체인이 보관함 루트로 이어지는지 Drive에 물어 확인합니다.
     ///
-    /// 휴지통 목록 안의 조상은 목록으로, 살아 있는 조상 폴더는
-    /// 메타데이터 조회(캐시됨)로 따라갑니다. 순환·없어진 폴더·부모
-    /// 없음은 보관함 밖으로 판정하고, 연결 오류는 그대로 던집니다.
-    private func isInVault(
-        parentID: String?,
-        knownByID: [String: DriveFile],
-        metadataCache: inout [String: DriveFile?]
-    ) async throws -> Bool {
+    /// 순환·없어진 폴더·부모 없음은 보관함 밖으로 판정하고, 연결 오류는 그대로 던집니다.
+    private func isInVault(parentID: String?, ancestors: TrashAncestors) async throws -> Bool {
         var currentID = parentID
         var visited: Set<String> = []
         while let id = currentID {
@@ -430,64 +420,12 @@ extension VaultTrashEngine {
                 return false
             }
             visited.insert(id)
-            let parent: DriveFile?
-            if let known = knownByID[id] {
-                parent = known
-            } else if let cached = metadataCache[id] {
-                parent = cached
-            } else {
-                parent = try await ancestor(id: id)
-                metadataCache[id] = .some(parent)
-            }
-            guard let parent else {
+            guard let parent = try await ancestors.folder(id: id) else {
                 return false
             }
             currentID = parent.parents?.first
         }
         return false
-    }
-
-    /// 없거나 볼 수 없는 폴더면 `nil`입니다. 연결 오류를 "없음"으로 보면 휴지통이 빈 것처럼 보입니다.
-    private func ancestor(id: String) async throws -> DriveFile? {
-        do {
-            return try await service.fileMetadata(id: id)
-        } catch DriveError.notFound, DriveError.forbidden {
-            return nil
-        }
-    }
-
-    /// 부모 체인을 따라 원래 경로와 깊이를 구합니다. 이미 읽은 폴더만 쓰고 Drive를 더 부르지 않습니다.
-    /// 이름을 풀 수 없는 폴더가 끼어 있으면 경로는 `nil`이고 깊이만 셉니다.
-    private func resolveAncestry(
-        of file: DriveFile,
-        byID: [String: DriveFile],
-        folderNames: inout [String: String]
-    ) -> (parentPath: String?, depth: Int) {
-        var segments: [String]? = []
-        var depth = 0
-        var visited: Set<String> = [file.id]
-        var parentID = file.parents?.first
-        while let currentParentID = parentID {
-            if currentParentID == vaultRootID {
-                return (segments.map { VaultPath.normalized("/" + $0.reversed().joined(separator: "/")) }, depth)
-            }
-            guard depth < maximumDepth + 1,
-                  !visited.contains(currentParentID),
-                  let parent = byID[currentParentID]
-            else {
-                return (nil, depth + 1)
-            }
-            visited.insert(currentParentID)
-            depth += 1
-            if let name = folderNames[currentParentID] ?? (try? crypt.decryptName(parent.name)) {
-                folderNames[currentParentID] = name
-                segments?.append(name)
-            } else {
-                segments = nil
-            }
-            parentID = parent.parents?.first
-        }
-        return (nil, depth)
     }
 
     /// 실패를 기록하고, 남은 항목을 더 처리하지 말아야 하면 `true`를 돌려줍니다.
@@ -496,20 +434,25 @@ extension VaultTrashEngine {
     /// 막힌 시간만 길어집니다. 그때는 남은 항목도 모두 실패로 알립니다.
     private static func recordFailure(
         _ error: Error,
+        of item: VaultTrashItem,
         remaining: ArraySlice<VaultTrashItem>,
         in result: inout TrashOperationResult
     ) -> Bool {
-        let stops = switch error {
+        let stops = stopsEverything(error)
+        let message = koreanMessage(for: error)
+        result.failures += ([item] + (stops ? remaining : [])).map {
+            TrashOperationResult.Failure(itemID: $0.id, message: message)
+        }
+        return stops
+    }
+
+    static func stopsEverything(_ error: any Error) -> Bool {
+        switch error {
         case DriveError.rateLimited, DriveError.networkUnavailable, DriveError.unauthorized, is CancellationError:
             true
         default:
             false
         }
-        let message = koreanMessage(for: error)
-        result.failures += (stops ? remaining : remaining.prefix(1)).map {
-            TrashOperationResult.Failure(itemID: $0.id, message: message)
-        }
-        return stops
     }
 
     private static func koreanMessage(for error: Error) -> String {
@@ -517,6 +460,35 @@ extension VaultTrashEngine {
             return message
         }
         return "작업 중 문제가 생겼어요. 잠시 후 다시 시도해 주세요."
+    }
+}
+
+/// 상위 폴더를 Drive에 묻습니다. 동시에 물어도 같은 폴더는 한 번만 묻습니다.
+actor TrashAncestors {
+    private let service: any TrashDriveServicing
+    private var requests: [String: Task<DriveFile?, any Error>] = [:]
+
+    init(service: any TrashDriveServicing) {
+        self.service = service
+    }
+
+    /// 없거나 볼 수 없는 폴더면 `nil`입니다. 연결 오류를 "없음"으로 보면 휴지통이 빈 것처럼 보입니다.
+    func folder(id: String) async throws -> DriveFile? {
+        let service = service
+        let request = requests[id] ?? Task {
+            do {
+                return try await service.fileMetadata(id: id)
+            } catch DriveError.notFound, DriveError.forbidden {
+                return nil
+            }
+        }
+        requests[id] = request
+        do {
+            return try await request.value
+        } catch {
+            requests[id] = nil
+            throw error
+        }
     }
 }
 

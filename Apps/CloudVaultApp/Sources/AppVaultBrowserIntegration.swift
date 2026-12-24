@@ -217,10 +217,23 @@ extension AppServiceIntegration {
     /// 휴지통 뷰 모델입니다. 실제 Drive 휴지통 엔진에 연결됩니다.
     func makeTrashViewModel() -> TrashViewModel {
         let service = browserService()
+        let index = nameIndex()
+        let makeEngine: @Sendable () async throws -> VaultTrashEngine = {
+            var engine = try await service.trashEngine()
+            engine.indexedFolders = { folderIDs in
+                await (try? index?.items(ids: folderIDs)) ?? []
+            }
+            return engine
+        }
         let actions = TrashActions(
             isLiveDataSource: true,
-            load: {
-                try await service.trashEngine().loadListing()
+            load: { onPartial in
+                try await AppActivityLog.logged(
+                    category: .browser,
+                    action: "휴지통 불러오기",
+                    detail: { ", 확인 \($0.readCount)개, 표시 \($0.items.count)개\($0.isComplete ? "" : ", 일부 실패")" },
+                    operation: { try await makeEngine().loadListing(onPartial: onPartial) }
+                )
             },
             restore: { items, policy in
                 do {
@@ -238,8 +251,8 @@ extension AppServiceIntegration {
                     return AppServiceIntegration.trashFailureResult(items: items, error: error)
                 }
             },
-            emptyTrash: {
-                try await service.trashEngine().emptyTrash()
+            emptyTrash: { onProgress in
+                try await makeEngine().emptyTrash(onProgress: onProgress)
             }
         )
         let viewModel = TrashViewModel(actions: actions)

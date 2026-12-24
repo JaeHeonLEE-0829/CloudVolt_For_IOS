@@ -341,6 +341,7 @@ struct VaultTrashView: View {
                         .listRowInsets(EdgeInsets())
                 }
             }
+            statusSection
             if viewModel.undecryptableCount > 0 {
                 Section {
                     Label(
@@ -351,36 +352,33 @@ struct VaultTrashView: View {
                     .font(.footnote)
                 }
             }
-            Section {
-                if viewModel.isLoading, viewModel.items.isEmpty {
-                    HStack {
-                        ProgressView()
-                        Text("휴지통을 불러오는 중이에요…")
-                            .foregroundStyle(.secondary)
-                    }
-                } else if viewModel.items.isEmpty {
-                    ContentUnavailableView {
-                        Label("휴지통이 비어 있어요", systemImage: "trash")
-                    } description: {
-                        Text("삭제한 항목이 여기에 표시돼요.")
-                    }
-                } else {
-                    ForEach(viewModel.items) { item in
+            if !viewModel.items.isEmpty {
+                Section {
+                    ForEach(viewModel.visibleItems) { item in
                         trashRow(item)
                     }
+                    if viewModel.hasMoreRows {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                            // 줄이 늘 때마다 새로 나타나야 다음 줄도 이어서 넣습니다.
+                            .id(viewModel.visibleItems.count)
+                            .onAppear { viewModel.showMoreRows() }
+                    }
                 }
-            } footer: {
-                if viewModel.isWorking {
-                    Text("휴지통 항목을 처리하는 중이에요…")
-                } else if let notice = viewModel.noticeMessage {
-                    Text(notice)
+            } else if !viewModel.isLoading, !viewModel.isWorking, !viewModel.isIncomplete {
+                ContentUnavailableView {
+                    Label("휴지통이 비어 있어요", systemImage: "trash")
+                } description: {
+                    Text("삭제한 항목이 여기에 표시돼요.")
                 }
             }
         }
         .navigationTitle("휴지통")
         .toolbar { trashToolbar }
         .task { await viewModel.load() }
-        .refreshable { await viewModel.load() }
+        .onDisappear { viewModel.leave() }
+        // 오래 걸릴 수 있어 당긴 표시는 바로 돌려놓고, 진행은 맨 위에 보여 줍니다.
+        .refreshable { Task { await viewModel.load() } }
         .alert(
             "선택한 항목을 영구 삭제할까요?",
             isPresented: $viewModel.showsDeleteConfirmation
@@ -415,6 +413,60 @@ struct VaultTrashView: View {
             get: { viewModel.errorMessage != nil },
             set: { if !$0 { viewModel.dismissError() } }
         )
+    }
+
+    /// 목록이 길어도 보이게 맨 위에 둡니다.
+    @ViewBuilder
+    private var statusSection: some View {
+        if viewModel.isWorking {
+            progressSection(workingText)
+        } else if viewModel.isLoading {
+            progressSection(
+                viewModel.readCount > 0
+                    ? "휴지통을 불러오는 중이에요… \(viewModel.readCount.formatted())개 확인했어요"
+                    : "휴지통을 불러오는 중이에요…"
+            )
+        } else if viewModel.isIncomplete {
+            Section {
+                HStack {
+                    Label("일부를 불러오지 못했어요", systemImage: "exclamationmark.triangle")
+                        .font(.footnote)
+                    Spacer()
+                    Button("다시 시도") {
+                        Task { await viewModel.load() }
+                    }
+                    .accessibilityLabel("휴지통 다시 불러오기")
+                }
+            }
+        }
+        if !viewModel.isWorking, let notice = viewModel.noticeMessage {
+            Section {
+                Text(notice)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var workingText: String {
+        switch viewModel.emptyProgress {
+        case nil:
+            "휴지통 항목을 처리하는 중이에요…"
+        case let .reading(count):
+            "비울 항목을 확인하는 중이에요… \(count.formatted())개"
+        case let .deleting(done, total):
+            "휴지통을 비우는 중이에요… \(total.formatted())개 중 \(done.formatted())개"
+        }
+    }
+
+    private func progressSection(_ text: String) -> some View {
+        Section {
+            HStack {
+                ProgressView()
+                Text(text)
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 
     @ToolbarContentBuilder
