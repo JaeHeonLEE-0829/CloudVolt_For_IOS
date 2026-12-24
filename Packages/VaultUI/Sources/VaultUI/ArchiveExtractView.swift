@@ -72,6 +72,16 @@ struct ArchiveExtractView: View {
                     }
                 }
             }
+            if viewModel.openedWithSavedPassword {
+                Label("저장한 비밀번호로 열었어요.", systemImage: "key.fill")
+            }
+            if let passwordIssue = viewModel.passwordIssue {
+                Label(passwordIssue, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(CloudVaultDesignTokens.warning(for: colorScheme))
+            }
+            if viewModel.needsPassword {
+                passwordFields
+            }
             if viewModel.isExtracting {
                 Button("풀기 취소", role: .destructive) { viewModel.cancel() }
             } else if viewModel.startedFileCount == nil {
@@ -83,6 +93,19 @@ struct ArchiveExtractView: View {
                 .disabled(!viewModel.canStart)
             }
         }
+    }
+
+    private var passwordFields: some View {
+        Group {
+            ArchivePasswordField(password: $viewModel.password)
+                .onSubmit { viewModel.start() }
+            Toggle("이 비밀번호 저장", isOn: $viewModel.savesPassword)
+                .accessibilityHint("다음에 같은 비밀번호로 잠긴 압축 파일을 바로 열어요")
+            if viewModel.savesPassword {
+                TextField("비밀번호 이름", text: $viewModel.passwordName)
+            }
+        }
+        .disabled(viewModel.isExtracting)
     }
 
     private var optionsSection: some View {

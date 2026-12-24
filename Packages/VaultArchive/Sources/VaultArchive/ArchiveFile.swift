@@ -96,17 +96,50 @@ public struct ArchiveFile: Sendable {
         }
     }
 
+    /// 비밀번호가 맞으면 `stage`에 넘길 값을, 틀리면 nil을 돌려준다.
+    ///
+    /// 확인 값만으로는 틀린 비밀번호도 통과할 수 있어 가장 작은 파일을 끝까지 풀어 본다.
+    /// - Parameter entries: 이 압축 파일의 항목 목록. 어떤 인코딩으로 읽었든 상관없다.
+    public func unlock(_ entries: [Entry], password: String) throws -> ArchivePassword? {
+        let locked = entries.filter(\.summary.needsPassword)
+            .sorted { $0.summary.uncompressedSize < $1.summary.uncompressedSize }
+        // 몇 바이트짜리는 틀린 비밀번호로 풀어도 CRC가 우연히 맞을 수 있다.
+        guard let probe = locked.first(where: { $0.summary.uncompressedSize >= 16 }) ?? locked.last,
+              case let .zip(info) = probe.parsed.payload
+        else {
+            return nil
+        }
+        for candidate in ArchivePassword.candidates(for: password) {
+            do {
+                try ZipParser.extract(
+                    info, entry: probe.parsed.entry, from: data, password: candidate, maxOutputBytes: .max
+                ) { _ in try Task.checkCancellation() }
+                return candidate
+            } catch let error as ArchiveError {
+                switch error {
+                case .unsupportedFeature, .unsupportedCompressionMethod:
+                    throw error
+                default:
+                    continue
+                }
+            }
+        }
+        return nil
+    }
+
     /// 계획에 든 파일을 하나씩 풀어 올릴 사본으로 만든다.
     ///
     /// 실패하거나 취소되면 만든 사본을 모두 지운다.
     /// - Parameters:
     ///   - entries: `plan`을 세울 때 쓴 목록 그대로.
+    ///   - password: `unlock`이 확인한 비밀번호. 암호가 걸리지 않았으면 nil.
     ///   - progress: 0...1 진행률. 1% 넘게 바뀔 때만 부른다.
     /// - Returns: 계획의 `outputPath`별 사본.
     public func stage(
         _ entries: [Entry],
         plan: ArchiveExtractPlan,
         in directory: URL,
+        password: ArchivePassword? = nil,
         progress: @Sendable (Double) async -> Void = { _ in }
     ) async throws -> [String: StagedUploadFile] {
         // 계획은 겹친 폴더 항목만 합치고 파일은 순서까지 그대로 둔다.
@@ -131,6 +164,7 @@ public struct ArchiveFile: Sendable {
                 try extract(
                     file,
                     to: directory.appendingPathComponent(copy.reference),
+                    password: password,
                     maxOutputBytes: Int(plan.totalExpandedBytes - doneBytes)
                 )
                 doneBytes += target.uncompressedSize
@@ -147,13 +181,18 @@ public struct ArchiveFile: Sendable {
         return staged
     }
 
-    private func extract(_ entry: Entry, to url: URL, maxOutputBytes: Int) throws {
+    private func extract(_ entry: Entry, to url: URL, password: ArchivePassword?, maxOutputBytes: Int) throws {
         let parsed = entry.parsed
         try Self.writeFile(at: url) { sink in
             switch parsed.payload {
             case let .zip(info):
                 try ZipParser.extract(
-                    info, entry: parsed.entry, from: data, maxOutputBytes: maxOutputBytes, sink: sink
+                    info,
+                    entry: parsed.entry,
+                    from: data,
+                    password: password,
+                    maxOutputBytes: maxOutputBytes,
+                    sink: sink
                 )
             case let .tar(range):
                 guard !parsed.entry.isSymlink, !parsed.entry.isHardLink else {

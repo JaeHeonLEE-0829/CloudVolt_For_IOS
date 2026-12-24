@@ -97,9 +97,10 @@ public struct ArchiveEntry: Equatable, Sendable {
 public enum ArchiveError: Error, Equatable, Sendable, LocalizedError {
     /// 탐지는 됐지만 자체 엔진이 지원하지 않는 포맷(7z/RAR/XZ 등).
     case unsupportedFormat(ArchiveFormat)
-    /// 암호화된 항목이라 비밀번호가 필요하지만, 전통 ZipCrypto/AES
-    /// 복호화는 아직 지원하지 않는다.
+    /// 암호화된 항목인데 비밀번호를 받지 못했다.
     case passwordRequired(entryPath: String)
+    /// 비밀번호가 항목과 맞지 않는다.
+    case wrongPassword(entryPath: String)
     /// 지원하지 않는 압축 방식(ZIP method 등).
     case unsupportedCompressionMethod(method: UInt16, entryPath: String)
     /// 지원하지 않는 기능(분할 아카이브 단일 파트, 다중 디스크 등).
@@ -140,7 +141,9 @@ public enum ArchiveError: Error, Equatable, Sendable, LocalizedError {
         case let .unsupportedFormat(format):
             "\(format.displayName) 형식은 아직 지원하지 않습니다."
         case let .passwordRequired(entryPath):
-            "'\(entryPath)' 항목은 암호화되어 있어 비밀번호가 필요합니다. 전통 ZipCrypto와 AES 암호화 해제는 아직 지원하지 않습니다."
+            "'\(entryPath)' 항목은 암호화되어 있어 비밀번호가 필요합니다."
+        case let .wrongPassword(entryPath):
+            "비밀번호가 '\(entryPath)' 항목과 맞지 않습니다."
         case let .unsupportedCompressionMethod(method, entryPath):
             "'\(entryPath)' 항목의 압축 방식(\(method))은 지원하지 않습니다."
         case let .unsupportedFeature(detail):
@@ -659,6 +662,10 @@ public enum ArchiveCRC32 {
             crc = table[Int((crc ^ UInt32(byte)) & 0xFF)] ^ (crc >> 8)
         }
         return crc
+    }
+
+    static func update(_ crc: UInt32, with byte: UInt8) -> UInt32 {
+        table[Int((crc ^ UInt32(byte)) & 0xFF)] ^ (crc >> 8)
     }
 }
 

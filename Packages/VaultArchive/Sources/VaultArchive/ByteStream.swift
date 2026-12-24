@@ -8,9 +8,12 @@ struct ChunkedByteReader {
     private var chunk: [UInt8] = []
     private var chunkIndex = 0
     private var nextOffset: Int
+    private let transform: ((inout [UInt8]) -> Void)?
 
-    init(data: Data, offset: Int = 0) {
+    /// - Parameter transform: 읽은 조각을 차례로 바꾸는 단계(복호화).
+    init(data: Data, offset: Int = 0, transform: ((inout [UInt8]) -> Void)? = nil) {
         self.data = data
+        self.transform = transform
         nextOffset = offset
     }
 
@@ -28,6 +31,7 @@ struct ChunkedByteReader {
             if chunk.isEmpty {
                 return nil
             }
+            transform?(&chunk)
         }
         defer { chunkIndex += 1 }
         return chunk[chunkIndex]

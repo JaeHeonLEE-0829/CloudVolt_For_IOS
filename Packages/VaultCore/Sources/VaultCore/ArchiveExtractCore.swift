@@ -119,6 +119,11 @@ public struct ArchiveEntrySummary: Codable, Equatable, Sendable {
         self.isSymlink = isSymlink
         self.isEncrypted = isEncrypted
     }
+
+    /// 비밀번호가 있어야 풀 수 있는지 여부입니다. 빈 파일과 폴더는 암호가 걸려 있어도 그냥 풉니다.
+    public var needsPassword: Bool {
+        isEncrypted && !isDirectory && uncompressedSize > 0
+    }
 }
 
 /// 압축 해제 계획 옵션입니다.
@@ -697,6 +702,7 @@ extension ArchiveExtractPlanner {
 public enum ArchivePasswordVaultError: Error, Equatable, Sendable, LocalizedError {
     case emptyLabel
     case labelTooLong(maxLength: Int)
+    case duplicateLabel
     case emptyPassword
     case passwordTooLong(maxLength: Int)
     case vaultFull(maxCount: Int)
@@ -707,14 +713,15 @@ public enum ArchivePasswordVaultError: Error, Equatable, Sendable, LocalizedErro
         switch self {
         case .emptyLabel: "비밀번호 이름을 입력해 주세요."
         case let .labelTooLong(maxLength):
-            "비밀번호 이름은 \(maxLength)자까지 입력할 수 있습니다."
+            "비밀번호 이름은 \(maxLength)자까지 입력할 수 있어요."
+        case .duplicateLabel: "같은 이름의 비밀번호가 이미 있어요. 다른 이름을 입력해 주세요."
         case .emptyPassword: "비밀번호를 입력해 주세요."
         case let .passwordTooLong(maxLength):
-            "비밀번호는 \(maxLength)자까지 입력할 수 있습니다."
+            "비밀번호는 \(maxLength)자까지 입력할 수 있어요."
         case let .vaultFull(maxCount):
-            "저장할 수 있는 비밀번호는 최대 \(maxCount)개입니다."
-        case .corruptedData: "저장된 비밀번호 정보를 읽을 수 없습니다."
-        case .storageFailed: "비밀번호를 저장하지 못했습니다."
+            "비밀번호는 \(maxCount)개까지 저장할 수 있어요. 안 쓰는 비밀번호를 지워 주세요."
+        case .corruptedData: "저장한 비밀번호를 읽을 수 없어요."
+        case .storageFailed: "저장한 비밀번호를 읽거나 바꾸지 못했어요. 잠시 후 다시 시도해 주세요."
         }
     }
 
@@ -727,6 +734,7 @@ public enum ArchivePasswordVaultError: Error, Equatable, Sendable, LocalizedErro
 ///
 /// 실제 저장은 `SecretStoring`(어댑터의 Keychain)이 맡고, 코어는
 /// JSON 직렬화와 한도 검증만 합니다. 목록 조회는 라벨만 돌려줍니다.
+/// 목록은 최근에 쓰거나 저장한 비밀번호가 앞에 옵니다.
 public actor ArchivePasswordVault {
     public static let storageKey = "cloudvault.archivePasswords.v1"
     public static let maximumCount = 50
@@ -746,16 +754,9 @@ public actor ArchivePasswordVault {
         self.key = key
     }
 
-    /// 비밀번호를 저장합니다. 같은 라벨이 있으면 교체합니다.
+    /// 비밀번호를 저장합니다. 다른 비밀번호를 덮어쓰지 않도록 같은 라벨은 거절합니다.
     public func add(label: String, password: String) async throws {
-        let normalizedLabel = VaultNameNormalizer()
-            .normalizedName(label.trimmingCharacters(in: .whitespacesAndNewlines))
-        guard !normalizedLabel.isEmpty else {
-            throw ArchivePasswordVaultError.emptyLabel
-        }
-        guard normalizedLabel.count <= Self.maximumLabelLength else {
-            throw ArchivePasswordVaultError.labelTooLong(maxLength: Self.maximumLabelLength)
-        }
+        let normalizedLabel = try Self.validatedLabel(label)
         guard !password.isEmpty else {
             throw ArchivePasswordVaultError.emptyPassword
         }
@@ -763,16 +764,33 @@ public actor ArchivePasswordVault {
             throw ArchivePasswordVaultError.passwordTooLong(maxLength: Self.maximumPasswordLength)
         }
         var entries = try await loadEntries()
-        let labelKey = VaultNameValidator.nameKey(normalizedLabel)
-        if let index = entries.firstIndex(where: { VaultNameValidator.nameKey($0.label) == labelKey }) {
-            entries[index] = StoredEntry(label: normalizedLabel, password: password)
-        } else {
-            guard entries.count < Self.maximumCount else {
-                throw ArchivePasswordVaultError.vaultFull(maxCount: Self.maximumCount)
-            }
-            entries.append(StoredEntry(label: normalizedLabel, password: password))
+        guard Self.index(of: normalizedLabel, in: entries) == nil else {
+            throw ArchivePasswordVaultError.duplicateLabel
         }
+        guard entries.count < Self.maximumCount else {
+            throw ArchivePasswordVaultError.vaultFull(maxCount: Self.maximumCount)
+        }
+        entries.insert(StoredEntry(label: normalizedLabel, password: password), at: 0)
         try await saveEntries(entries)
+    }
+
+    /// 라벨을 바꿉니다. 비밀번호와 순서는 그대로입니다.
+    public func rename(label: String, to newLabel: String) async throws {
+        let normalizedLabel = try Self.validatedLabel(newLabel)
+        var entries = try await loadEntries()
+        guard let index = Self.index(of: label, in: entries) else { return }
+        let existing = Self.index(of: normalizedLabel, in: entries)
+        guard existing == nil || existing == index else {
+            throw ArchivePasswordVaultError.duplicateLabel
+        }
+        entries[index].label = normalizedLabel
+        try await saveEntries(entries)
+    }
+
+    /// 저장된 비밀번호입니다. 본인 확인을 거친 화면에서만 부르세요.
+    public func password(label: String) async throws -> String? {
+        let entries = try await loadEntries()
+        return Self.index(of: label, in: entries).map { entries[$0].password }
     }
 
     /// 저장된 라벨 목록만 돌려줍니다. 비밀번호는 노출하지 않습니다.
@@ -789,31 +807,54 @@ public actor ArchivePasswordVault {
     @discardableResult
     public func remove(label: String) async throws -> Bool {
         var entries = try await loadEntries()
-        let labelKey = VaultNameValidator.nameKey(
-            label.trimmingCharacters(in: .whitespacesAndNewlines)
-        )
-        let before = entries.count
-        entries.removeAll { VaultNameValidator.nameKey($0.label) == labelKey }
-        guard entries.count != before else {
+        guard let index = Self.index(of: label, in: entries) else {
             return false
         }
+        entries.remove(at: index)
         try await saveEntries(entries)
         return true
     }
 
-    /// 저장된 비밀번호를 순서대로 시도하고, 성공한 라벨을 돌려줍니다.
+    /// 저장된 비밀번호를 최근에 쓴 순서로 시도하고, 성공한 라벨을 돌려줍니다.
+    /// 성공한 비밀번호는 다음에 먼저 시도하도록 맨 앞으로 옮깁니다.
     ///
     /// 비밀번호는 시도 클로저에만 전달되며 오류나 결과에 담기지 않습니다.
     public func trySavedPasswords(
-        using attempt: @Sendable (String) async -> Bool
+        using attempt: @Sendable (String) async throws -> Bool
     ) async throws -> String? {
         for entry in try await loadEntries() {
             try Task.checkCancellation()
-            if await attempt(entry.password) {
+            if try await attempt(entry.password) {
+                try? await moveToFront(label: entry.label)
                 return entry.label
             }
         }
         return nil
+    }
+
+    private func moveToFront(label: String) async throws {
+        // 시도하는 동안 목록이 바뀌었을 수 있어 다시 읽습니다.
+        var entries = try await loadEntries()
+        guard let index = Self.index(of: label, in: entries), index > 0 else { return }
+        entries.insert(entries.remove(at: index), at: 0)
+        try await saveEntries(entries)
+    }
+
+    private static func validatedLabel(_ label: String) throws -> String {
+        let label = VaultNameNormalizer()
+            .normalizedName(label.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !label.isEmpty else {
+            throw ArchivePasswordVaultError.emptyLabel
+        }
+        guard label.count <= maximumLabelLength else {
+            throw ArchivePasswordVaultError.labelTooLong(maxLength: maximumLabelLength)
+        }
+        return label
+    }
+
+    private static func index(of label: String, in entries: [StoredEntry]) -> Int? {
+        let key = VaultNameValidator.nameKey(label.trimmingCharacters(in: .whitespacesAndNewlines))
+        return entries.firstIndex { VaultNameValidator.nameKey($0.label) == key }
     }
 
     private func loadEntries() async throws -> [StoredEntry] {

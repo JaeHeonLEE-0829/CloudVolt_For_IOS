@@ -4,9 +4,22 @@ import VaultCore
 /// 최근 버전을 골라 설치하거나 되돌리는 화면입니다.
 struct AppVersionListView: View {
     let viewModel: SafetyViewModel
+    /// 릴리스와 커밋마다 나오는 시험판을 따로 보여 줍니다.
+    @State private var showsTestReleases = false
+
+    private var releases: [AppRelease] {
+        viewModel.releases.filter { $0.isTest == showsTestReleases }
+    }
 
     var body: some View {
         VaultList {
+            Section {
+                Picker("버전 종류", selection: $showsTestReleases) {
+                    Text("릴리스(정식)").tag(false)
+                    Text("커밋(시험판)").tag(true)
+                }
+                .pickerStyle(.segmented)
+            }
             if let message = viewModel.releaseListMessage {
                 Section {
                     Label(message, systemImage: "exclamationmark.triangle")
@@ -23,7 +36,11 @@ struct AppVersionListView: View {
             }
             if !viewModel.releases.isEmpty {
                 Section {
-                    ForEach(viewModel.releases) { release in
+                    if releases.isEmpty {
+                        Text("고를 수 있는 버전이 없어요.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(releases) { release in
                         NavigationLink {
                             AppVersionDetailView(viewModel: viewModel, release: release)
                         } label: {
@@ -47,6 +64,10 @@ struct AppVersionListView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(release.title)
                 .font(.headline)
+            if let lastCommit = release.lastCommit {
+                Text(lastCommit)
+                    .font(.subheadline)
+            }
             if let publishedAt = release.publishedAt {
                 Text(publishedAt.formatted(date: .abbreviated, time: .shortened))
                     .font(.caption)

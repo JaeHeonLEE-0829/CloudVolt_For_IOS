@@ -248,7 +248,7 @@ final class AppServiceIntegration {
             try? await coordinator.clear()
         }
         var firstError: Error?
-        for key in KeychainKey.all {
+        for key in KeychainKey.all + [ArchivePasswordVault.storageKey] {
             do {
                 try await secretStore.setSecret(nil, forKey: key)
             } catch {

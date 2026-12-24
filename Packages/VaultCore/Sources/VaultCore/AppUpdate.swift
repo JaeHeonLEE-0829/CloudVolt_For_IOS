@@ -132,6 +132,14 @@ public struct AppRelease: Sendable, Equatable, Identifiable {
         isTest ? "\(number.version) 시험판 (빌드 \(number.build))" : "\(number.version)"
     }
 
+    /// 시험판을 만든 커밋의 제목입니다. 바뀐 내용의 첫 항목(`- …`, 새것이 먼저)에서 읽습니다.
+    public var lastCommit: String? {
+        guard isTest else { return nil }
+        return notes.split(whereSeparator: \.isNewline)
+            .first { $0.hasPrefix("- ") }
+            .map { $0.dropFirst(2).trimmingCharacters(in: .whitespaces) }
+    }
+
     /// SideStore에 이 버전의 설치를 맡기는 주소입니다.
     public var sideStoreURL: URL? {
         Self.sideStoreInstallURL(downloadAddress: ipaURL.absoluteString)

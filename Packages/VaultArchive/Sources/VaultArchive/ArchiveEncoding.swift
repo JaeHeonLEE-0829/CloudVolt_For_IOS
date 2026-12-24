@@ -200,6 +200,23 @@ enum LegacyEncodingTables {
         return String(String.UnicodeScalarView(scalars))
     }
 
+    /// CP949로 적을 수 없는 글자가 있으면 nil.
+    static func encodeCP949(_ text: String) -> [UInt8]? {
+        var bytes: [UInt8] = []
+        for scalar in text.precomposedStringWithCanonicalMapping.unicodeScalars {
+            if scalar.isASCII {
+                bytes.append(UInt8(scalar.value))
+            } else if let value = UInt16(exactly: scalar.value), let index = cp949Table.firstIndex(of: value) {
+                let trail = UInt8(index % 188)
+                bytes.append(UInt8(0x81 + index / 188))
+                bytes.append(trail < 62 ? 0x41 + trail : 0x81 + (trail - 62))
+            } else {
+                return nil
+            }
+        }
+        return bytes
+    }
+
     static func decodeShiftJIS(bytes: [UInt8]) throws -> String {
         guard !shiftJISTable.isEmpty else { throw ArchiveError.invalidNameEncoding }
         var scalars: [Unicode.Scalar] = []

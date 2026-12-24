@@ -5,9 +5,8 @@ import Foundation
 ///
 /// 7z/RAR/XZ는 `ArchiveError.unsupportedFormat`으로 명시적으로
 /// 거부하며, 향후 어댑터는 `ArchiveEngineProviding` 뒤에 연결한다.
-/// 비밀번호를 받는 API는 두지 않는다. 암호화 항목은
-/// `ArchiveError.passwordRequired`로 알리고, 비밀번호 평문이
-/// 오류·로그에 남을 경로 자체를 만들지 않는다.
+/// 암호화 항목은 `ArchiveError.passwordRequired`로 알린다. 비밀번호로
+/// 푸는 일은 앱이 쓰는 `ArchiveFile`이 맡는다.
 public struct ArchiveReader: ArchiveEngineProviding {
     /// 목록과 업로드 큐가 감당할 수 있는 항목 수의 상한.
     static let maxEntryCount = 10_000
@@ -301,7 +300,11 @@ struct ZipEntryInfo {
     var flags: UInt16
     var localHeaderOffset: UInt64
     var compressedSize: UInt64
+    /// 수정 시각(DOS 형식). ZipCrypto가 비밀번호 확인에 쓴다.
+    var modificationTime: UInt16
     var isAES: Bool
+    /// WinZip AES 확장 필드. 값이 올바르지 않으면 nil이다.
+    var aes: (strength: Int, method: UInt16)?
 }
 
 // MARK: - 바이트 읽기 도우미
@@ -362,7 +365,8 @@ enum ZipParser {
             }
             let flags = try reader.u16(at: offset + 8)
             let method = try reader.u16(at: offset + 10)
-            let crc = try reader.u32(at: offset + 16)
+            let modificationTime = try reader.u16(at: offset + 12)
+            var crc: UInt32? = try reader.u32(at: offset + 16)
             var compressedSize = try UInt64(reader.u32(at: offset + 20))
             var size = try UInt64(reader.u32(at: offset + 24))
             let nameLength = try Int(reader.u16(at: offset + 28))
@@ -378,7 +382,8 @@ enum ZipParser {
             )
 
             // ZIP64 extra(0x0001): 0xFFFFFFFF인 필드만 순서대로 채운다.
-            var isAES = false
+            var isAES = method == 99
+            var aes: (strength: Int, method: UInt16)?
             var extraOffset = 0
             let extraReader = ByteReader(bytes: Data(extra))
             while extraOffset + 4 <= extra.count {
@@ -410,6 +415,13 @@ enum ZipParser {
                     }
                 } else if tag == 0x9901 {
                     isAES = true
+                    if length >= 7, (1 ... 3).contains(extra[bodyStart + 4]) {
+                        aes = try (Int(extra[bodyStart + 4]), extraReader.u16(at: bodyStart + 5))
+                        // AE-2는 CRC를 적지 않고 HMAC으로만 확인한다.
+                        if try extraReader.u16(at: bodyStart) == 2 {
+                            crc = nil
+                        }
+                    }
                 }
                 extraOffset = bodyStart + length
             }
@@ -445,7 +457,9 @@ enum ZipParser {
                     flags: flags,
                     localHeaderOffset: localHeaderOffset,
                     compressedSize: compressedSize,
-                    isAES: isAES
+                    modificationTime: modificationTime,
+                    isAES: isAES,
+                    aes: aes
                 ))
             ))
             offset += 46 + nameLength + extraLength + commentLength
@@ -525,21 +539,28 @@ enum ZipParser {
         }
         return (Int(directoryOffset), Int(count))
     }
+}
 
+extension ZipParser {
     static func extract(
         _ info: ZipEntryInfo,
         entry: ArchiveEntry,
         from data: Data,
+        password: ArchivePassword? = nil,
         maxOutputBytes: Int,
         sink: @escaping ([UInt8]) throws -> Void
     ) throws {
         if entry.isSymlink || entry.isHardLink {
             throw ArchiveError.linkBlocked(entryPath: entry.path)
         }
-        if entry.isEncrypted {
-            throw ArchiveError.passwordRequired(entryPath: entry.path)
-        }
         if entry.isDirectory {
+            return
+        }
+        if entry.isEncrypted, password == nil {
+            // 빈 파일은 풀 내용이 없어 비밀번호 없이도 된다.
+            guard entry.size == 0 else {
+                throw ArchiveError.passwordRequired(entryPath: entry.path)
+            }
             return
         }
         guard entry.size <= UInt64(maxOutputBytes) else {
@@ -576,17 +597,32 @@ enum ZipParser {
             crc = ArchiveCRC32.update(crc, with: chunk)
             try sink(chunk)
         }
-        switch info.method {
-        case 0:
-            try bytes.forEachChunk(in: range, checkedSink)
-        case 8:
-            // 출력량은 `checkedSink`가 적힌 크기로 막는다.
-            _ = try Inflate.decompress(bytes[range], maxOutputBytes: .max, sink: checkedSink)
-        default:
-            throw ArchiveError.unsupportedCompressionMethod(
-                method: info.method, entryPath: entry.path
+        var decryptor: (any ZipDecryptor)?
+        if entry.isEncrypted, let password {
+            decryptor = try ZipDecryption.makeDecryptor(
+                password: password, info: info, entry: entry, data: bytes, range: range
             )
         }
+        let contents = decryptor?.contents ?? range
+        let method = info.aes?.method ?? info.method
+        switch method {
+        case 0:
+            try bytes.forEachChunk(in: contents) { chunk in
+                var chunk = chunk
+                decryptor?.decrypt(&chunk)
+                try checkedSink(chunk)
+            }
+        case 8:
+            // 출력량은 `checkedSink`가 적힌 크기로 막는다.
+            _ = try Inflate.decompress(
+                bytes[contents], maxOutputBytes: .max, transform: decryptor?.decrypt, sink: checkedSink
+            )
+        default:
+            throw ArchiveError.unsupportedCompressionMethod(
+                method: method, entryPath: entry.path
+            )
+        }
+        try decryptor?.finish(from: bytes)
         guard byteCount == entry.size else {
             throw sizeMismatch
         }

@@ -14,6 +14,10 @@ public struct ArchiveExtractActions: Sendable {
         _ encoding: ArchiveNameEncoding,
         _ progress: @escaping ProgressHandler
     ) async throws -> [ArchiveEntrySummary]
+    /// 저장해 둔 압축 비밀번호입니다.
+    public var passwordVault: ArchivePasswordVault
+    /// 비밀번호가 맞는지 확인하고, 맞으면 `extract`가 쓰도록 기억합니다.
+    public var unlock: @Sendable (_ item: VaultBrowserItem, _ password: String) async throws -> Bool
     /// 압축을 풀어 업로드 큐에 넣고, 올리기 시작한 파일 수를 돌려줍니다.
     public var extract: @Sendable (
         _ request: ArchiveExtractRequest,
@@ -27,11 +31,15 @@ public struct ArchiveExtractActions: Sendable {
         loadEntries: @escaping @Sendable (
             VaultBrowserItem, ArchiveNameEncoding, @escaping ProgressHandler
         ) async throws -> [ArchiveEntrySummary],
+        passwordVault: ArchivePasswordVault,
+        unlock: @escaping @Sendable (VaultBrowserItem, String) async throws -> Bool,
         extract: @escaping @Sendable (ArchiveExtractRequest, @escaping ProgressHandler) async throws -> Int,
         close: @escaping @Sendable () async -> Void
     ) {
         self.maxExpandedBytes = maxExpandedBytes
         self.loadEntries = loadEntries
+        self.passwordVault = passwordVault
+        self.unlock = unlock
         self.extract = extract
         self.close = close
     }
@@ -60,6 +68,7 @@ public struct ArchiveExtractProgress: Equatable, Sendable {
     public enum Step: Equatable, Sendable {
         case receiving
         case reading
+        case checkingPassword
         case extracting
         case creatingFolders
 
@@ -67,6 +76,7 @@ public struct ArchiveExtractProgress: Equatable, Sendable {
             switch self {
             case .receiving: "압축 파일을 받는 중이에요…"
             case .reading: "압축 파일 내용을 읽는 중이에요…"
+            case .checkingPassword: "비밀번호를 확인하는 중이에요…"
             case .extracting: "압축을 푸는 중이에요…"
             case .creatingFolders: "보관함에 폴더를 만드는 중이에요…"
             }
@@ -120,6 +130,15 @@ public final class ArchiveExtractViewModel {
     public private(set) var errorMessage: String?
     /// 올리기 시작한 파일 수입니다. 끝나기 전에는 `nil`입니다.
     public private(set) var startedFileCount: Int?
+    /// 저장한 비밀번호로 열었는지 여부입니다.
+    public private(set) var openedWithSavedPassword = false
+    /// 비밀번호가 틀렸거나 저장하지 못했을 때의 안내입니다.
+    public private(set) var passwordIssue: String?
+
+    public var password = ""
+    public var savesPassword = false
+    /// 저장할 비밀번호의 이름입니다.
+    public var passwordName = ""
 
     public var encoding: ArchiveNameEncoding = .auto
     public var folderChoice: ArchiveFolderChoice = .automatic {
@@ -134,6 +153,9 @@ public final class ArchiveExtractViewModel {
     private let actions: ArchiveExtractActions
     @ObservationIgnored
     private var extractTask: Task<Void, Never>?
+    private var isUnlocked = false
+    @ObservationIgnored
+    private var hasTriedSavedPasswords = false
 
     public init(item: VaultBrowserItem, actions: ArchiveExtractActions) {
         self.item = item
@@ -142,6 +164,17 @@ public final class ArchiveExtractViewModel {
 
     public var canStart: Bool {
         plan != nil && !isLoading && !isExtracting && startedFileCount == nil
+            && (!needsPassword || hasPasswordInput)
+    }
+
+    /// 비밀번호를 입력받아야 풀 수 있는지 여부입니다.
+    public var needsPassword: Bool {
+        !isUnlocked && !isLoading && entries.contains(where: \.needsPassword)
+    }
+
+    private var hasPasswordInput: Bool {
+        !password.isEmpty
+            && (!savesPassword || !passwordName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     /// 고른 인코딩으로 항목 목록을 읽습니다.
@@ -159,8 +192,12 @@ public final class ArchiveExtractViewModel {
                 self?.progress = update
             }
             updatePlan()
+            if plan != nil {
+                try await trySavedPasswords()
+            }
         } catch {
             entries = []
+            plan = nil
             if !Self.isCancellation(error) {
                 issue = Self.message(for: error)
             }
@@ -172,6 +209,7 @@ public final class ArchiveExtractViewModel {
         guard canStart else { return }
         isExtracting = true
         errorMessage = nil
+        passwordIssue = nil
         let request = ArchiveExtractRequest(item: item, encoding: encoding, wrapMode: wrapMode)
         extractTask = Task { await run(request) }
     }
@@ -184,6 +222,7 @@ public final class ArchiveExtractViewModel {
     /// 화면을 닫을 때 부릅니다. 하던 일을 멈추고 받아 둔 파일을 지웁니다.
     public func close() {
         cancel()
+        password = ""
         let close = actions.close
         Task { await close() }
     }
@@ -205,6 +244,47 @@ public final class ArchiveExtractViewModel {
         }
     }
 
+    /// 저장한 비밀번호를 최근에 쓴 순서로 한 번만 시도합니다.
+    private func trySavedPasswords() async throws {
+        guard !isUnlocked, !hasTriedSavedPasswords, entries.contains(where: \.needsPassword) else { return }
+        progress = ArchiveExtractProgress(step: .checkingPassword)
+        let vault = actions.passwordVault
+        let unlock = actions.unlock
+        let item = item
+        do {
+            openedWithSavedPassword = try await vault.trySavedPasswords { try await unlock(item, $0) } != nil
+            isUnlocked = openedWithSavedPassword
+        } catch is ArchivePasswordVaultError {
+            // 저장한 목록을 못 읽어도 직접 입력해서 풀 수 있습니다.
+        }
+        hasTriedSavedPasswords = true
+        if !isUnlocked {
+            passwordName = await MoveConflictPlanner.uniqueName(
+                for: String((item.name as NSString).deletingPathExtension.prefix(50)),
+                existingNames: (try? vault.list()) ?? []
+            )
+        }
+    }
+
+    /// 입력한 비밀번호를 확인합니다. 저장하지 못해도 푸는 일은 계속합니다.
+    private func unlockWithInput() async throws -> Bool {
+        progress = ArchiveExtractProgress(step: .checkingPassword)
+        guard try await actions.unlock(item, password) else {
+            passwordIssue = "비밀번호가 맞지 않아요. 다시 입력해 주세요. 맞는 비밀번호인데도 안 되면 압축 파일이 손상된 것일 수 있어요."
+            return false
+        }
+        isUnlocked = true
+        if savesPassword {
+            do {
+                try await actions.passwordVault.add(label: passwordName, password: password)
+            } catch {
+                passwordIssue = "비밀번호는 맞지만 저장하지 못했어요. \(Self.message(for: error))"
+            }
+        }
+        password = ""
+        return true
+    }
+
     private func run(_ request: ArchiveExtractRequest) async {
         defer {
             isExtracting = false
@@ -212,6 +292,9 @@ public final class ArchiveExtractViewModel {
             extractTask = nil
         }
         do {
+            if needsPassword, try await !unlockWithInput() {
+                return
+            }
             startedFileCount = try await actions.extract(request) { [weak self] update in
                 self?.progress = update
             }
@@ -228,7 +311,7 @@ public final class ArchiveExtractViewModel {
         guard !entries.isEmpty || issue == nil else { return }
         issue = nil
         do {
-            let plan = try ArchiveExtractPlanner.plan(
+            plan = try ArchiveExtractPlanner.plan(
                 archiveName: item.name,
                 entries: entries,
                 options: ArchiveExtractOptions(
@@ -236,11 +319,6 @@ public final class ArchiveExtractViewModel {
                     maxExpandedBytes: actions.maxExpandedBytes
                 )
             )
-            if plan.hasEncryptedEntries {
-                issue = "암호가 걸린 압축 파일은 아직 풀 수 없어요."
-            } else {
-                self.plan = plan
-            }
         } catch {
             issue = Self.message(for: error)
         }

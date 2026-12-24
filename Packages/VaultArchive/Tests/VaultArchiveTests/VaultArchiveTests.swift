@@ -306,7 +306,6 @@ final class VaultArchiveTests: XCTestCase {
                     return XCTFail("passwordRequired 오류가 필요합니다: \(error)")
                 }
                 XCTAssertTrue(description.contains("비밀번호가 필요합니다"))
-                XCTAssertTrue(description.contains("지원하지 않습니다"))
             }
         }
     }

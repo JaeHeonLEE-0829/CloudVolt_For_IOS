@@ -1,4 +1,5 @@
 import Foundation
+import VaultAppleAdapters
 import VaultArchive
 import VaultCore
 import VaultMedia
@@ -36,6 +37,15 @@ extension AppServiceIntegration {
                     throw Self.archiveUserError(for: error, action: "압축 파일 읽기")
                 }
             },
+            passwordVault: ArchivePasswordVault(store: KeychainSecretStore()),
+            unlock: { [weak self] item, password in
+                guard let self else { throw CancellationError() }
+                do {
+                    return try await session.unlock(item, password: password, provider: mediaProvider())
+                } catch {
+                    throw Self.archiveUserError(for: error, action: "압축 비밀번호 확인")
+                }
+            },
             extract: { [weak self] request, progress in
                 guard let self else { throw CancellationError() }
                 do {
@@ -48,7 +58,7 @@ extension AppServiceIntegration {
                         progress: progress
                     )
                     let count = try await Self.extractArchive(
-                        archive,
+                        (archive, session.password(for: request.item)),
                         request: request,
                         service: service,
                         box: box,
@@ -84,13 +94,14 @@ extension AppServiceIntegration {
 
     /// 사본을 모두 푼 뒤에만 보관함에 폴더를 만들고 큐에 넣습니다. 올릴 파일 수를 돌려줍니다.
     nonisolated static func extractArchive(
-        _ archive: ArchiveFile,
+        _ source: (archive: ArchiveFile, password: ArchivePassword?),
         request: ArchiveExtractRequest,
         service: DriveVaultBrowserService,
         box: TransferEngineBox,
         progress: @escaping ArchiveExtractActions.ProgressHandler
     ) async throws -> Int {
         await progress(ArchiveExtractProgress(step: .extracting))
+        let (archive, password) = source
         let entries = try await archiveEntries(of: archive, encoding: request.encoding)
         let folderPath = VaultPath.parent(of: request.item.path)
         let destination = try await service.uploadDestination(path: folderPath)
@@ -108,7 +119,7 @@ extension AppServiceIntegration {
             existingNames: destination.names
         )
         let staging = AppSharedStorage.uploadStagingDirectory
-        let files = try await archive.stage(entries, plan: plan, in: staging) { fraction in
+        let files = try await archive.stage(entries, plan: plan, in: staging, password: password) { fraction in
             await progress(ArchiveExtractProgress(step: .extracting, fraction: fraction))
         }
         do {
@@ -162,7 +173,9 @@ extension AppServiceIntegration {
         case let .unsupportedFormat(format):
             "\(format.displayName) 압축은 아직 풀 수 없어요. ZIP, TAR, GZ, BZ2 압축만 풀 수 있어요."
         case .passwordRequired:
-            "암호가 걸린 압축 파일은 아직 풀 수 없어요."
+            "비밀번호가 필요한 압축 파일이에요. 화면을 닫고 다시 열어 비밀번호를 입력해 주세요."
+        case .wrongPassword:
+            "비밀번호가 다른 파일이 섞여 있어서 풀 수 없어요."
         case let .outputTooLarge(limitBytes) where Int64(limitBytes) < ArchiveExtractLimits.expandedByteCount:
             // 상한이 줄어든 것은 남은 저장 공간이 그보다 적었기 때문입니다.
             "기기 저장 공간이 부족해서 압축을 풀 수 없어요."
@@ -194,7 +207,15 @@ extension AppServiceIntegration {
 
 /// 미리보기와 풀기가 한 번 받은 압축 파일을 함께 쓰게 합니다.
 actor ArchiveExtractSession {
-    private var opened: (itemID: String, archive: ArchiveFile)?
+    private struct Opened {
+        var itemID: String
+        var archive: ArchiveFile
+        /// 비밀번호를 여러 개 시도할 때 목록을 매번 다시 읽지 않게 둡니다.
+        var entries: [ArchiveFile.Entry]?
+        var password: ArchivePassword?
+    }
+
+    private var opened: Opened?
 
     func open(
         _ item: VaultBrowserItem,
@@ -230,12 +251,32 @@ actor ArchiveExtractSession {
                 maxExpandedBytes: Int(maxExpandedBytes)
             )
             try Task.checkCancellation()
-            opened = (item.id, archive)
+            opened = Opened(itemID: item.id, archive: archive)
             return archive
         } catch {
             try? FileManager.default.removeItem(at: directory)
             throw error
         }
+    }
+
+    /// 비밀번호가 맞으면 풀 때 쓰도록 기억하고 `true`를 돌려줍니다.
+    func unlock(
+        _ item: VaultBrowserItem,
+        password: String,
+        provider: any MediaDataProvider
+    ) async throws -> Bool {
+        let archive = try await open(item, provider: provider) { _ in }
+        let entries = try opened?.entries ?? archive.entries(nameEncoding: .auto)
+        opened?.entries = entries
+        guard let confirmed = try archive.unlock(entries, password: password) else {
+            return false
+        }
+        opened?.password = confirmed
+        return true
+    }
+
+    func password(for item: VaultBrowserItem) -> ArchivePassword? {
+        opened?.itemID == item.id ? opened?.password : nil
     }
 
     func close() {

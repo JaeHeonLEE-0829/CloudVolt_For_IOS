@@ -56,6 +56,11 @@ public struct SafetyView: View {
                 lockSection
                 appearanceSection
                 playbackCacheSection
+                if let browserViewModel {
+                    Section("압축") {
+                        ArchivePasswordsLink(browserViewModel: browserViewModel)
+                    }
+                }
                 updateSection
                 snapshotSection
                 diagnosticSection
@@ -112,7 +117,7 @@ public struct SafetyView: View {
     }
 
     private var logoutMessage: String {
-        let message = "이 기기에서 로그인 토큰과 보관함 비밀번호, 설정 백업을 지워요. Google Drive의 보관함 파일은 그대로 남고, 복구키트와 Client ID로 다시 연결할 수 있어요."
+        let message = "이 기기에서 로그인 토큰과 보관함 비밀번호, 저장한 압축 비밀번호, 설정 백업을 지워요. Google Drive의 보관함 파일은 그대로 남고, 복구키트와 Client ID로 다시 연결할 수 있어요."
         guard unfinishedTransferCount > 0 else {
             return message
         }

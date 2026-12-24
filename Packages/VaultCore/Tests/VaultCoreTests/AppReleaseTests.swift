@@ -45,6 +45,7 @@ final class AppReleaseTests: XCTestCase {
         XCTAssertEqual(all.map(\.number.build), [131, 130, 128, 127])
         XCTAssertEqual(all[1].notes, "- 버전 고르기")
         XCTAssertEqual(all[2].notes, "")
+        XCTAssertEqual(all.map(\.lastCommit), [nil, "버전 고르기", nil, nil])
         XCTAssertEqual(all[3].ipaBytes, 23_515_308)
         XCTAssertEqual(all[3].ipaURL.absoluteString, "\(Self.download)/v1.0.31/CloudVault.ipa")
         XCTAssertEqual(

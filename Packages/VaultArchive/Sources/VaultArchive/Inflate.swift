@@ -21,12 +21,16 @@ public enum Inflate {
 
     /// 푼 내용을 조각으로 나눠 `sink`에 넘기고, 소비한 입력 바이트 수(바이트 경계로 올림)를 돌려준다.
     /// 입력이 mmap된 파일이면 항목이 커도 메모리는 몇 MiB만 쓴다.
+    /// `transform`은 압축을 풀기 전에 입력 조각을 차례로 복호화한다.
     static func decompress(
         _ data: Data,
         maxOutputBytes: Int,
+        transform: ((inout [UInt8]) -> Void)? = nil,
         sink: @escaping ([UInt8]) throws -> Void
     ) throws -> Int {
-        var decoder = Decoder(data: data, maxOutputBytes: maxOutputBytes, sink: sink)
+        var decoder = Decoder(
+            reader: BitReader(data: data, transform: transform), maxOutputBytes: maxOutputBytes, sink: sink
+        )
         try decoder.run()
         return decoder.consumedBytes
     }
@@ -37,8 +41,8 @@ private struct BitReader {
     private var bitBuffer: UInt32 = 0
     private var bitCount = 0
 
-    init(data: Data) {
-        input = ChunkedByteReader(data: data)
+    init(data: Data, transform: ((inout [UInt8]) -> Void)?) {
+        input = ChunkedByteReader(data: data, transform: transform)
     }
 
     /// 지금까지 소비한 바이트 수(읽다 만 바이트 포함, 버퍼에 남은 비트 제외).
@@ -163,8 +167,8 @@ private struct Decoder {
     private var output: [UInt8] = []
     private var flushedByteCount = 0
 
-    init(data: Data, maxOutputBytes: Int, sink: @escaping ([UInt8]) throws -> Void) {
-        reader = BitReader(data: data)
+    init(reader: BitReader, maxOutputBytes: Int, sink: @escaping ([UInt8]) throws -> Void) {
+        self.reader = reader
         self.maxOutputBytes = maxOutputBytes
         self.sink = sink
     }

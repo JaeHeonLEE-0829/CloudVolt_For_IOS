@@ -363,11 +363,21 @@ final class ArchivePasswordVaultTests: XCTestCase {
         try await vault.add(label: "회사 자료", password: "secret-1")
         try await vault.add(label: "사진", password: "secret-2")
         let labels = try await vault.list()
-        XCTAssertEqual(labels, ["회사 자료", "사진"])
+        XCTAssertEqual(labels, ["사진", "회사 자료"])
         XCTAssertFalse(labels.joined().contains("secret"))
 
-        // 같은 라벨은 교체됩니다.
-        try await vault.add(label: "사진", password: "secret-3")
+        // 같은 라벨로는 저장된 비밀번호를 덮어쓰지 않습니다.
+        await XCTAssertThrowsErrorAsync(try await vault.add(label: "사진", password: "secret-3")) {
+            XCTAssertEqual($0 as? ArchivePasswordVaultError, .duplicateLabel)
+        }
+        await XCTAssertThrowsErrorAsync(try await vault.rename(label: "회사 자료", to: " 사진 ")) {
+            XCTAssertEqual($0 as? ArchivePasswordVaultError, .duplicateLabel)
+        }
+        let kept = try await vault.password(label: "사진")
+        XCTAssertEqual(kept, "secret-2")
+
+        try await vault.rename(label: "사진", to: "여행 사진")
+        try await vault.rename(label: "여행 사진", to: "사진")
         let count = try await vault.count()
         XCTAssertEqual(count, 2)
 
@@ -407,8 +417,8 @@ final class ArchivePasswordVaultTests: XCTestCase {
             )
             XCTAssertFalse((error as? ArchivePasswordVaultError)?.koreanMessage.contains("pw") ?? true)
         }
-        // 가득 차 있어도 기존 라벨 교체는 됩니다.
-        try await vault.add(label: "라벨0", password: "new")
+        // 가득 차 있어도 이름은 바꿀 수 있습니다.
+        try await vault.rename(label: "라벨0", to: "새 라벨")
     }
 
     func testTrySavedPasswordsSequentially() async throws {
@@ -424,7 +434,10 @@ final class ArchivePasswordVaultTests: XCTestCase {
         }
         XCTAssertEqual(label, "둘째")
         let attempts = await recorder.attempts
-        XCTAssertEqual(attempts, ["wrong-1", "correct"])
+        XCTAssertEqual(attempts, ["wrong-2", "correct"])
+        // 맞은 비밀번호를 다음에는 먼저 시도합니다.
+        let labels = try await vault.list()
+        XCTAssertEqual(labels, ["둘째", "셋째", "첫째"])
 
         let none = try await vault.trySavedPasswords { _ in false }
         XCTAssertNil(none)

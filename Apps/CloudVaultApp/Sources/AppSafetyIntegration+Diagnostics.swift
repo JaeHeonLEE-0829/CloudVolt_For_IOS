@@ -65,11 +65,10 @@ extension AppSafetyIntegration {
         let lastChecked = defaults.object(
             forKey: DefaultsKey.lastUpdateCheckAt
         ) as? Date
-        let latestTag: String? = if policy.shouldCheck(lastCheckedAt: lastChecked) {
-            try? await loadReleases().first?.tagName
-        } else {
-            defaults.string(forKey: DefaultsKey.lastKnownReleaseTag)
+        if policy.shouldCheck(lastCheckedAt: lastChecked), await (try? loadReleases()) == nil {
+            return "아직 공개 릴리즈가 없거나 새 버전을 확인하지 못했어요."
         }
+        let latestTag = defaults.string(forKey: DefaultsKey.lastKnownReleaseTag)
         let current = AppBuildInfo(infoDictionary: Bundle.main.infoDictionary).releaseNumber
         let latest = latestTag.flatMap { AppReleaseNumber(tag: $0) }
         switch policy.evaluate(current: current, latest: latest) {
@@ -86,7 +85,7 @@ extension AppSafetyIntegration {
         }
     }
 
-    /// 설치할 수 있는 버전을 새것부터 읽고, 맨 위의 것을 하루 한 번 확인의 결과로도 남깁니다.
+    /// 설치할 수 있는 버전을 새것부터 읽습니다. 받을 버전 설정에 맞는 맨 위의 것은 하루 한 번 확인의 결과로도 남깁니다.
     func loadReleases() async throws -> [AppRelease] {
         guard let url = URL(
             string: "https://api.github.com/repos/"
@@ -102,16 +101,14 @@ extension AppSafetyIntegration {
               ),
               let http = response as? HTTPURLResponse,
               http.statusCode == 200,
-              // 기다리는 동안 받을 버전을 바꿨을 수 있어 응답을 받은 뒤의 설정을 씁니다.
-              let releases = AppRelease.parseGitHubReleases(
-                  data,
-                  includesTestReleases: settings.receivesTestReleases
-              )
+              let releases = AppRelease.parseGitHubReleases(data, includesTestReleases: true)
         else {
             throw AppSafetyError.releasesUnavailable
         }
         defaults.set(Date(), forKey: DefaultsKey.lastUpdateCheckAt)
-        defaults.set(releases.first?.tagName, forKey: DefaultsKey.lastKnownReleaseTag)
+        // 기다리는 동안 받을 버전을 바꿨을 수 있어 응답을 받은 뒤의 설정을 씁니다.
+        let followed = releases.first { settings.receivesTestReleases || !$0.isTest }
+        defaults.set(followed?.tagName, forKey: DefaultsKey.lastKnownReleaseTag)
         return releases
     }
 
