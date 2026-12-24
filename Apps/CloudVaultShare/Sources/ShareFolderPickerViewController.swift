@@ -204,6 +204,7 @@ final class ShareFolderManualEntryViewController: UIViewController {
         textField.placeholder = "/ (보관함 루트)"
         textField.text = initialFolderPath == "/" ? "" : initialFolderPath
         textField.borderStyle = .roundedRect
+        textField.clearButtonMode = .whileEditing
         textField.autocorrectionType = .no
         textField.autocapitalizationType = .none
         textField.accessibilityLabel = "올릴 폴더 경로"

@@ -262,6 +262,7 @@ struct CloudVaultRootView: View {
                 transferKeeper.didBecomeActive()
                 safetyIntegration.createSnapshotIfNeeded()
                 Task {
+                    extensionIntegration.syncExtensionSecrets()
                     await safetyIntegration.checkShareQueueHandoff()
                     if extensionIntegration.isAuthenticated {
                         services.syncIndexInBackground()

@@ -17,7 +17,7 @@ final class AppSafetyIntegration {
     private(set) var settings: SafetySettings
     private(set) var lockErrorMessage: String?
     private(set) var isAuthenticating = false
-    /// Share Extension이 적재해 둔 업로드 대기 항목 수입니다.
+    /// Share Extension이 적재해 둔 업로드 대기 항목 수입니다. 익스텐션이 직접 올리는 중인 것은 뺍니다.
     private(set) var pendingShareCount = 0
     private(set) var isUploadingShares = false
 
@@ -25,6 +25,8 @@ final class AppSafetyIntegration {
     private var lockMachine: AppLockStateMachine
     @ObservationIgnored
     private let biometricAdapter = BiometricLockAdapter()
+    @ObservationIgnored
+    private var shareRecheckTask: Task<Void, Never>?
     @ObservationIgnored
     let defaults: UserDefaults
     @ObservationIgnored
@@ -180,8 +182,11 @@ final class AppSafetyIntegration {
             return
         }
         isUploadingShares = true
-        defer { isUploadingShares = false }
-        pendingShareCount = (try? queue.pending().count) ?? 0
+        defer {
+            isUploadingShares = false
+            recheckClaimedSharesLater(in: queue)
+        }
+        pendingShareCount = (try? queue.unclaimed().count) ?? 0
         guard pendingShareCount > 0, extensionIntegration.isAuthenticated else {
             return
         }
@@ -190,7 +195,23 @@ final class AppSafetyIntegration {
         } catch {
             AppActivityLog.logFailure(category: .transfer, action: "공유로 받은 파일 올리기", error: error)
         }
-        pendingShareCount = (try? queue.pending().count) ?? 0
+        pendingShareCount = (try? queue.unclaimed().count) ?? 0
+    }
+
+    /// 익스텐션이 올리다 꺼지면 점유가 만료된 뒤 앱이 이어받도록, 점유된 항목이 있으면 한 번 더 확인합니다.
+    private func recheckClaimedSharesLater(in queue: ShareUploadQueue) {
+        guard shareRecheckTask == nil,
+              let pendingCount = try? queue.pending().count,
+              let unclaimedCount = try? queue.unclaimed().count,
+              pendingCount > unclaimedCount
+        else {
+            return
+        }
+        shareRecheckTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(ShareUploadQueue.claimLifetime + 1))
+            self?.shareRecheckTask = nil
+            await self?.checkShareQueueHandoff()
+        }
     }
 
     func dismissPendingShareNotice() {

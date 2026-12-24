@@ -7,8 +7,10 @@ import VaultCore
 ///
 /// - 인증 상태: 비밀값 없이 `isAuthenticated`와 보관함 폴더 이름만
 ///   App Group `SharedState/auth-state.json`에 게시합니다. File Provider
-///   익스텐션은 이 상태와 공유 Keychain(토큰·보관함 비밀번호)을 함께
+///   익스텐션은 이 상태와 Keychain 사본(토큰·보관함 비밀번호)을 함께
 ///   확인해 제공자를 만들지 결정합니다.
+/// - Keychain 사본: SideStore 설치본에는 앱과 익스텐션이 함께 쓰는 그룹이
+///   App Group뿐이라, 연결 정보를 그 그룹에 다른 서비스 이름으로 복사해 둡니다.
 /// - 도메인: 인증이 끝나면 `파일` 앱 도메인을 등록하고, 로그아웃하면
 ///   해제합니다.
 /// - 폴더 스냅샷: 보관함 폴더 경로 목록을
@@ -23,6 +25,13 @@ final class AppExtensionIntegration {
 
     @ObservationIgnored
     private let domainRegistrar = FileProviderDomainRegistrar()
+
+    /// 서비스·그룹은 익스텐션의 `FileProviderKeychain`과 같아야 합니다.
+    @ObservationIgnored
+    private let extensionSecretStore = KeychainSecretStore(
+        service: "local.cloudvault.extension",
+        accessGroup: AppGroup.identifier
+    )
 
     /// 게시할 인증 상태입니다. 비밀값은 절대 담지 않습니다.
     private struct AuthState: Codable {
@@ -49,6 +58,7 @@ final class AppExtensionIntegration {
             return
         }
         isAuthenticated = true
+        syncExtensionSecrets()
         // 공유 익스텐션이 보는 공용 폴더에도 지금 상태를 둡니다.
         publishAuthState(
             isAuthenticated: true,
@@ -60,21 +70,22 @@ final class AppExtensionIntegration {
     /// 로그인·보관함 열기가 끝났을 때 호출합니다.
     ///
     /// 인증 상태를 게시하고 `파일` 앱 도메인을 등록합니다. 토큰과
-    /// 보관함 비밀번호는 공유 Keychain 그룹에 저장돼 있어야
-    /// File Provider가 실제로 동작합니다.
+    /// 보관함 비밀번호는 이미 앱 Keychain에 저장돼 있어야
+    /// 익스텐션용 사본이 만들어집니다.
     func handleSetupCompleted(
         vaultFolderName: String = VaultCoreModule.defaultVaultFolderName
     ) async {
         publishAuthState(isAuthenticated: true, vaultFolderName: vaultFolderName)
         isAuthenticated = true
+        syncExtensionSecrets()
         try? await domainRegistrar.registerDomain()
     }
 
     /// 로그아웃·연결 해제 시 호출합니다.
     ///
-    /// 인증 상태를 내리고 도메인을 해제합니다. Keychain 비밀값 삭제는
-    /// 호출하는 쪽(로그아웃 흐름)이 함께 수행해야 합니다. 상태만
-    /// 내려도 File Provider는 즉시 `notAuthenticated`로 거절합니다.
+    /// 인증 상태를 내리고 익스텐션용 Keychain 사본을 지운 뒤 도메인을
+    /// 해제합니다. 앱의 Keychain 비밀값 삭제는 호출하는 쪽(로그아웃 흐름)이
+    /// 함께 수행해야 합니다. 상태만 내려도 File Provider는 즉시 `notAuthenticated`로 거절합니다.
     func handleLogout() async {
         publishAuthState(
             isAuthenticated: false,
@@ -82,6 +93,7 @@ final class AppExtensionIntegration {
         )
         publishFolderSnapshot([])
         isAuthenticated = false
+        removeExtensionSecrets()
         try? await domainRegistrar.unregisterDomain()
     }
 
@@ -102,6 +114,43 @@ final class AppExtensionIntegration {
             updatedAt: Date()
         )
         writeSharedState(state, fileName: "auth-state.json")
+    }
+
+    // MARK: - 익스텐션용 Keychain 사본
+
+    /// 앱의 연결 정보를 익스텐션용 사본에 맞춥니다. 앱의 원래 항목은 읽기만 합니다.
+    ///
+    /// 중간에 로그아웃이 끼어들어 지운 사본이 되살아나지 않게 기다림 없이 한 번에 합니다.
+    func syncExtensionSecrets() {
+        guard isAuthenticated, AppGroup.containerURL != nil else { return }
+        let source = KeychainSecretStore()
+        do {
+            // 하나라도 읽지 못하면 사본을 건드리지 않게 먼저 모두 읽습니다.
+            let secrets = try KeychainKey.all.map { key in
+                try (key: key, value: source.secretValue(forKey: key))
+            }
+            for secret in secrets {
+                guard try extensionSecretStore.secretValue(forKey: secret.key) != secret.value else { continue }
+                if let value = secret.value {
+                    try extensionSecretStore.setSecretValue(value, forKey: secret.key)
+                } else {
+                    try extensionSecretStore.deleteSecret(forKey: secret.key)
+                }
+            }
+        } catch {
+            AppActivityLog.logFailure(category: .auth, action: "익스텐션용 연결 정보 복사", error: error)
+        }
+    }
+
+    private func removeExtensionSecrets() {
+        guard AppGroup.containerURL != nil else { return }
+        for key in KeychainKey.all {
+            do {
+                try extensionSecretStore.deleteSecret(forKey: key)
+            } catch {
+                AppActivityLog.logFailure(category: .auth, action: "익스텐션용 연결 정보 삭제", error: error)
+            }
+        }
     }
 
     // MARK: - 폴더 스냅샷

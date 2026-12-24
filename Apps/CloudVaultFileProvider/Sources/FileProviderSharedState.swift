@@ -8,21 +8,21 @@ import VaultCrypto
 /// 메인 앱이 App Group에 게시한 인증 상태입니다.
 ///
 /// JSON 형식은 메인 앱(`AppExtensionIntegration`)과 공유하는 계약입니다.
-/// 비밀값은 담지 않습니다. 토큰·보관함 비밀번호는 공유 Keychain
-/// 그룹(`keychain-access-groups`)에서 읽습니다.
+/// 비밀값은 담지 않습니다. 토큰·보관함 비밀번호는 메인 앱이
+/// App Group 이름으로 둔 Keychain 사본에서 읽습니다.
 struct FileProviderAuthState: Decodable {
     var isAuthenticated: Bool
     var vaultFolderName: String?
     var updatedAt: Date?
 }
 
-/// 공유 Keychain 조회 경계입니다.
+/// 메인 앱이 익스텐션용으로 둔 Keychain 사본의 조회 경계입니다.
 ///
-/// 서비스·키 이름은 메인 앱 어댑터(`VaultAppleAdaptersModule`,
-/// `KeychainKey`)와 같은 값을 써야 합니다. 익스텐션은 Tier 1 모듈만
+/// 서비스 이름은 메인 앱 `AppExtensionIntegration`, 키 이름은
+/// `KeychainKey`와 같은 값을 써야 합니다. 익스텐션은 Tier 1 모듈만
 /// 링크하므로 어댑터를 가져오지 않고 Security 프레임워크로 직접 읽습니다.
 enum FileProviderKeychain {
-    static let service = "local.cloudvault"
+    static let service = "local.cloudvault.extension"
     static let tokenSetKey = "google.oauth.tokenSet"
     static let clientIDKey = "google.oauth.clientID"
     static let clientSecretKey = "google.oauth.clientSecret"
@@ -35,6 +35,7 @@ enum FileProviderKeychain {
             kSecAttrService as String: service,
             kSecAttrAccount as String: key,
             kSecAttrSynchronizable as String: false,
+            kSecAttrAccessGroup as String: AppGroup.identifier,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
@@ -48,25 +49,20 @@ enum FileProviderKeychain {
     }
 
     /// 갱신된 토큰 묶음을 같은 항목에 다시 저장합니다(실패해도 무시).
+    /// 그사이 로그아웃해 지워진 항목은 되살리지 않도록 새로 만들지 않습니다.
     static func saveSecret(_ value: String, forKey key: String) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: key,
             kSecAttrSynchronizable as String: false,
+            kSecAttrAccessGroup as String: AppGroup.identifier,
         ]
         let attributes: [String: Any] = [
             kSecValueData as String: Data(value.utf8),
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
         ]
-        if SecItemUpdate(query as CFDictionary, attributes as CFDictionary) == errSecSuccess {
-            return
-        }
-        var addQuery = query
-        for (name, attribute) in attributes {
-            addQuery[name] = attribute
-        }
-        _ = SecItemAdd(addQuery as CFDictionary, nil)
+        _ = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
     }
 }
 
@@ -86,8 +82,8 @@ struct StoredOAuthTokenSet: Codable, Sendable {
 
 /// 익스텐션용 액세스 토큰 공급자입니다.
 ///
-/// 만료가 임박하면 Refresh Token으로 갱신하고, 갱신 결과를 공유
-/// Keychain에 다시 저장해 메인 앱과 상태를 맞춥니다. 토큰 값은
+/// 만료가 임박하면 Refresh Token으로 갱신하고, 갱신 결과를
+/// Keychain 사본에만 다시 저장합니다(메인 앱은 자기 토큰을 따로 갱신합니다). 토큰 값은
 /// 로그·오류 메시지에 넣지 않습니다.
 actor FileProviderTokenProvider: DriveAccessTokenProviding {
     private var tokenSet: StoredOAuthTokenSet
@@ -221,7 +217,7 @@ enum FileProviderTokenError: Error, LocalizedError {
 /// 다음 조건을 모두 만족할 때만 제공자를 돌려줍니다.
 /// 하나라도 어긋나면 `nil`이라 모든 요청이 `notAuthenticated`가 됩니다.
 /// - 메인 앱이 게시한 인증 상태가 `isAuthenticated == true`
-/// - 공유 Keychain에 토큰 묶음·Client ID·보관함 비밀번호가 있음
+/// - Keychain 사본에 토큰 묶음·Client ID·보관함 비밀번호가 있음
 ///
 /// 제공자는 인증 상태 지문이 바뀔 때만 새로 만듭니다(키 파생 비용 절약).
 /// 로그아웃으로 상태가 바뀌면 캐시가 비워져 즉시 거절로 돌아갑니다.
@@ -229,15 +225,15 @@ enum FileProviderProviderFactory {
     private final class Cache: @unchecked Sendable {
         private let lock = NSLock()
         private var fingerprint: String?
-        private var provider: (any VaultFileProviding)?
+        private var provider: VaultDriveFileProvider?
 
-        func cachedProvider(forFingerprint fingerprint: String) -> (any VaultFileProviding)? {
+        func cachedProvider(forFingerprint fingerprint: String) -> VaultDriveFileProvider? {
             lock.withLock {
                 self.fingerprint == fingerprint ? provider : nil
             }
         }
 
-        func store(provider: any VaultFileProviding, fingerprint: String) {
+        func store(provider: VaultDriveFileProvider, fingerprint: String) {
             lock.withLock {
                 self.provider = provider
                 self.fingerprint = fingerprint
@@ -254,7 +250,7 @@ enum FileProviderProviderFactory {
 
     private static let cache = Cache()
 
-    static func makeProvider() -> (any VaultFileProviding)? {
+    static func makeProvider() -> VaultDriveFileProvider? {
         guard let stateData = authStateData(),
               let state = try? JSONDecoder().decode(FileProviderAuthState.self, from: stateData),
               state.isAuthenticated,

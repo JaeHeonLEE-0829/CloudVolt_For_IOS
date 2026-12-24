@@ -11,7 +11,7 @@ private struct StubTokenProvider: DriveAccessTokenProviding {
 }
 
 /// 파일을 메모리에 두는 가짜 Drive입니다.
-private final class FakeDrive: DriveHTTPTransport, @unchecked Sendable {
+final class FakeDrive: DriveHTTPTransport, @unchecked Sendable {
     private let lock = NSLock()
     private var files: [String: DriveFile] = [:]
     private var contents: [String: Data] = [:]
@@ -20,6 +20,8 @@ private final class FakeDrive: DriveHTTPTransport, @unchecked Sendable {
     private var createdCount = 0
     /// 켜면 내용 전송(PUT)이 실패합니다.
     var failsUpload = false
+    /// 내용 전송(PUT) 전에 암호화된 이름으로 부릅니다. 상태 코드를 돌려주면 그 응답으로 실패합니다.
+    var beforeUpload: (@Sendable (String) async throws -> Int?)?
     var changesBody = "{}"
 
     func add(_ file: DriveFile, data: Data? = nil) {
@@ -43,7 +45,13 @@ private final class FakeDrive: DriveHTTPTransport, @unchecked Sendable {
     }
 
     func send(_ request: DriveHTTPRequest) async throws -> DriveHTTPResponse {
-        try lock.withLock { try respond(to: request) }
+        if request.url.host == "upload.example", let beforeUpload,
+           let name = lock.withLock({ uploads[request.url.lastPathComponent]?.name }),
+           let status = try await beforeUpload(name)
+        { // swiftlint:disable:this opening_brace
+            return DriveHTTPResponse(statusCode: status)
+        }
+        return try lock.withLock { try respond(to: request) }
     }
 
     private func respond(to request: DriveHTTPRequest) throws -> DriveHTTPResponse {

@@ -26,9 +26,10 @@ extension AppServiceIntegration {
     }
 
     /// 공유 시트로 받은 파일을 올리기 시작합니다. 전송 큐에 넣은 뒤에만 받은 사본을 지웁니다.
+    /// 공유 익스텐션이 지금 직접 올리는 파일은 건드리지 않습니다.
     func uploadSharedItems(from queue: ShareUploadQueue) async throws {
         try await transferEngineBox().prepare()
-        for (folder, records) in try Dictionary(grouping: queue.pending(), by: \.targetFolderPath) {
+        for (folder, records) in try Dictionary(grouping: queue.unclaimed(), by: \.targetFolderPath) {
             var folderPath = VaultPath.normalized(folder)
             do {
                 _ = try await browserService().uploadDestination(path: folderPath)

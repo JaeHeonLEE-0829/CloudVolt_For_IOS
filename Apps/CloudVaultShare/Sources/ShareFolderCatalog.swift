@@ -3,7 +3,7 @@ import VaultCore
 
 /// 공유 폴더 피커가 보여줄 폴더 목록의 출처입니다.
 ///
-/// - 최근 사용 폴더: 이 익스텐션이 업로드에 성공할 때마다 App Group
+/// - 최근 사용 폴더: 이 익스텐션에서 폴더를 고를 때마다 App Group
 ///   기본값에 기록합니다.
 /// - 보관함 폴더 스냅샷: 메인 앱이 App Group 컨테이너
 ///   `SharedState/folder-snapshot.json`에 게시한 폴더 경로 목록입니다.
@@ -57,7 +57,7 @@ enum ShareFolderCatalog {
         }
     }
 
-    /// 업로드 성공 시 마지막 폴더와 최근 목록을 갱신합니다.
+    /// 폴더를 골랐을 때 마지막 폴더와 최근 목록을 갱신합니다.
     static func rememberUploadFolderPath(_ path: String) {
         let normalized = normalizedFolderPath(path)
         sharedDefaults?.set(normalized, forKey: lastFolderDefaultsKey)

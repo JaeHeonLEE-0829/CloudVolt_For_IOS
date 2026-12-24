@@ -79,7 +79,7 @@
 - [ ] 성능 단계(`보통` / `빠르게` / `최대`) 및 업로드/다운로드 속도 상한(MB/s)
 - [ ] 오프라인 감지·자동 재연결 재개 및 403/429 할당량 대기(`waiting-quota`) 자동 재개
 - [x] iOS 26 이상 `BGContinuedProcessingTask` 백그라운드 전송 + iOS가 보여 주는 Live Activity 진행률 (그 아래 버전은 약 30초)
-- [x] `CloudVaultShare` Share Extension (외부 앱 공유 → 폴더 피커 → 업로드 큐 적재)
+- [x] `CloudVaultShare` Share Extension (외부 앱 공유 → 폴더 피커 → 앱을 열지 않고 바로 암호화 업로드, 못 올린 항목은 큐에 남아 앱이 이어서 올림)
 - [ ] `rememberUploadPlace` (마지막 업로드 폴더 기억) & 기본 다운로드 폴더 설정
 
 ## 8. Apple `파일` 앱 통합 (`CloudVaultFileProvider`)

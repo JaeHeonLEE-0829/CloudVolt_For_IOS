@@ -368,6 +368,53 @@ private struct KeepingOldContentsSink: TransferChunkSink {
     }
 }
 
+// MARK: - 공유 시트에서 바로 올리기
+
+public extension VaultDriveFileProvider {
+    /// 보관함 안 폴더 경로("사진/2026", 루트는 "" 또는 "/")의 Drive 폴더 ID입니다. 없으면 `nil`입니다.
+    func folderID(path: String) async throws -> String? {
+        var current = try await rootFolderID()
+        for segment in VaultPath.segments(of: path) {
+            let encryptedName = try crypt.encryptName(segment)
+            let matches = try await drive.listAllFiles(options: DriveListOptions(
+                parentID: current,
+                nameEquals: encryptedName,
+                mimeType: DriveFile.folderMimeType,
+                trashed: false
+            ))
+            if let exact = matches.first(where: { $0.isFolder && $0.name == encryptedName }) {
+                current = exact.id
+                continue
+            }
+            // 암호화한 이름으로는 대소문자만 다른 폴더를 찾지 못하므로 목록에서 비교합니다.
+            let key = VaultNameValidator.nameKey(segment)
+            guard let folder = try await children(of: current).first(where: {
+                $0.isDirectory && VaultNameValidator.nameKey($0.name) == key
+            }) else {
+                return nil
+            }
+            current = folder.id
+        }
+        return current
+    }
+
+    /// 폴더의 해독되는 모든 직속 이름입니다. 충돌 검사에 쓰므로 경량 사본도 넣습니다.
+    func names(inFolderID folderID: String) async throws -> [String] {
+        try await drive.listAllFiles(options: DriveListOptions(parentID: folderID, trashed: false))
+            .compactMap { try? crypt.decryptName($0.name) }
+    }
+
+    /// 이름이 겹치지 않는다고 이미 확인한 새 파일을 올립니다.
+    func uploadNew(
+        _ contents: URL,
+        name: String,
+        folderID: String,
+        progress: @escaping @Sendable (Double) -> Void
+    ) async throws {
+        _ = try await upload(contents, name: crypt.encryptName(name), parentID: folderID, progress: progress)
+    }
+}
+
 // MARK: - 바뀐 내용
 
 public extension VaultDriveFileProvider {
